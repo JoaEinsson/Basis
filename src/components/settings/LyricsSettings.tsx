@@ -51,7 +51,6 @@ export function LyricsSettings() {
     >
       <div>
         <h2 id="lyrics-settings">Lyrics</h2>
-        <p>Control optional network work performed outside the Lyrics view.</p>
       </div>
       <Toggle
         className="system-theme-toggle"
@@ -59,20 +58,8 @@ export function LyricsSettings() {
         disabled={!policy || busy}
         onChange={(event) => void changePrefetch(event.target.checked)}
       >
-        <span>
-          <span>Prefetch lyrics for the next track</span>
-          <small>
-            When enabled, Basis may contact LRCLIB for only the next queued
-            track. Results stay in a disposable local cache.
-          </small>
-        </span>
+        Prefetch lyrics for the next track
       </Toggle>
-      {policy && (
-        <p className="update-secondary">
-          Cache limit: {policy.cacheEntryLimit} lookups,{" "}
-          {Math.round(policy.cacheBytesLimit / 1024 / 1024)} MiB.
-        </p>
-      )}
       {error && (
         <p className="inline-error" role="alert">
           {error}

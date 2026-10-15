@@ -41,6 +41,8 @@ it("requires explicit confirmation before installing an available update", async
     </UpdateContext.Provider>,
   );
 
+  const toggle = screen.getByRole("switch", { name: "Check automatically" });
+  expect(toggle.closest("label")?.querySelector("small")).toBeNull();
   fireEvent.click(
     await screen.findByRole("button", { name: "Download and install" }),
   );

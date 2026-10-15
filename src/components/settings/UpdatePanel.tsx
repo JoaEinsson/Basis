@@ -58,10 +58,7 @@ export function UpdatePanel() {
           void updater.setAutomaticChecks(event.target.checked)
         }
       >
-        <span>
-          <span>Check automatically</span>
-          <small>At startup, at most once every 24 hours.</small>
-        </span>
+        Check automatically
       </Toggle>
 
       {updater.policy?.lastCheckAt && (

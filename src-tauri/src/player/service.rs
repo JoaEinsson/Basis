@@ -3,7 +3,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
@@ -50,6 +50,7 @@ pub struct PlayerService {
     library_database: Mutex<Option<IndexDatabase>>,
     device_id: Uuid,
     sessions_dir: PathBuf,
+    restore_position: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -108,6 +109,7 @@ impl PlayerService {
             library_database: Mutex::new(None),
             device_id: device_id(app_data_dir)?,
             sessions_dir: app_data_dir.join("basis").join("sessions"),
+            restore_position: AtomicBool::new(true),
         }))
     }
 
@@ -151,6 +153,11 @@ impl PlayerService {
             }
             restored.library_id = Some(library_id);
             restored.root_instance_hash = Some(root_instance_hash);
+            if !self.restore_position.load(Ordering::Relaxed) {
+                restored.position_ms = 0.0;
+                restored.listened_ms = 0.0;
+                restored.history_closed = false;
+            }
             if restored.current_item().is_some() {
                 restored.status = PlaybackStatus::Paused;
             }
@@ -174,11 +181,15 @@ impl PlayerService {
         Ok(core.snapshot())
     }
 
+    pub fn configure_resume_position(&self, restore: bool) {
+        self.restore_position.store(restore, Ordering::Relaxed);
+    }
+
     pub fn lyrics_prefetch_track_id(&self) -> Result<Option<Uuid>, String> {
         Ok(self.core()?.lyrics_prefetch_track_id())
     }
 
-    pub(super) fn media_state(&self) -> Result<super::media_controls::MediaState, String> {
+    pub(crate) fn media_state(&self) -> Result<super::media_controls::MediaState, String> {
         let core = self.core()?;
         Ok(super::media_controls::MediaState {
             track: core.current_item().map(|item| item.track.clone()),
@@ -1606,6 +1617,20 @@ mod tests {
         assert_eq!(snapshot.current_track.unwrap().track.id, first_track.id);
         assert_eq!(snapshot.position_ms, 3_250.0);
         assert_eq!(snapshot.duration_ms, 185_000.0);
+        let from_start = PlayerService::load(app_data.path()).unwrap();
+        from_start.configure_resume_position(false);
+        from_start
+            .attach_library(
+                PathBuf::from("first-root"),
+                library_id,
+                "a".repeat(64),
+                None,
+            )
+            .unwrap();
+        let fresh = from_start.snapshot().unwrap();
+        assert_eq!(fresh.status, PlaybackStatus::Paused);
+        assert_eq!(fresh.position_ms, 0.0);
+        assert_eq!(fresh.current_track.unwrap().track.id, first_track.id);
         assert!(app_data
             .path()
             .join("basis/sessions")

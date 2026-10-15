@@ -468,7 +468,7 @@ export function NowPlaying() {
                           Math.max(
                             0,
                             Math.min(
-                              snapshot.durationMs,
+                              snapshot.durationMs ?? track.durationMs ?? 0,
                               line.timestampMs + (resolution.offsetMs ?? 0),
                             ),
                           ),

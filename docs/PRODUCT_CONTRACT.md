@@ -1,6 +1,6 @@
 # Current product contract
 
-Published baseline: Basis 0.3.1; next source release candidate: 0.4.0. This is
+Published baseline: Basis 0.4.0. This is
 the active summary, not a new specification or permission to implement every
 roadmap item.
 
@@ -100,6 +100,27 @@ Mute preserves the selected volume and persists locally. Clearing upcoming items
 preserves current playback and history. Native media commands share PlayerService
 and never navigate/focus the app. Saving the displayed queue, including repeats,
 as a named independent playlist is optional only if existing code makes it small.
+
+## V1.4 scoped decisions (2026-10-15)
+
+The owner reports startup performance improved after removing repeated startup
+fetching. V1.1 is partially resolved by that real-machine report; further
+optimization remains measurement-driven rather than a prerequisite.
+
+Mini-player reuses the main window and PlayerService; returning to the full
+window preserves the routed canvas. Normal/mini window bounds, shortcuts,
+notification opt-in, and resume-position preference are device-local.
+Startup always remains paused; the resume option chooses saved position or
+the beginning of the current track. Sleep timer pauses via Rust, survives
+WebView throttling/suspension within the running process, and cancels on exit.
+Shortcuts are configurable in-app; native media keys remain owned by MPRIS/SMTC.
+
+Notifications are optional, off by default, and do not focus/navigate the app.
+File registration adds Basis to the per-user Open With choices without changing
+the default player. Registration/removal are explicit and reversible. OS/file
+picker requests are reviewed before playback, resolve only inside the active
+indexed library, and never choose another root implicitly. Files outside that
+library get actionable feedback and leave the existing queue untouched.
 
 ## Documentation maintenance
 

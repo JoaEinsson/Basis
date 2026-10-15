@@ -20,7 +20,7 @@ folders, saved views, playlists, search, and playback; a rebuildable SQLite
 index keeps those operations fast while user-authored state remains portable.
 
 > [!IMPORTANT]
-> Basis is an early `0.1.x` release. Back up any library you care about before
+> Basis is early `0.x` software. Back up any library you care about before
 > evaluating new software. Basis does not move, rename, edit, or delete audio
 > files, but it does create a hidden `.musiclib/` directory inside the folder
 > selected as the library.
@@ -37,6 +37,8 @@ index keeps those operations fast while user-authored state remains portable.
 - **Real desktop playback.** Queue, play/pause, seek, volume, next/previous,
   shuffle, repeat, session restore, media keys, and gapless priming when the
   audio path supports it.
+- **Desktop tools.** Mini-player, sleep timer, configurable shortcuts, listening
+  history, optional track notifications, and explicit Open With registration.
 - **Static and smart playlists.** Playlist definitions use portable relative
   paths or queries; the playback queue remains a separate transient concept.
 - **Synchronized lyrics.** Resolve lyrics through LRCLIB with conservative
@@ -80,14 +82,19 @@ release page before continuing.
 Download the x86-64 AppImage, mark it executable, and run it:
 
 ```bash
-chmod +x ./Basis*.AppImage
-./Basis*.AppImage
+chmod +x ./Basis.AppImage
+./Basis.AppImage
 ```
 
 The AppImage targets ordinary x86-64 processors; `x86_64`/`amd64` names describe
 the instruction-set architecture and work on supported 64-bit Intel and AMD
-CPUs. Distribution-specific desktop-menu integration is not automated in the
-current release.
+CPUs. Optional per-user desktop integration is available in Settings; launching
+the AppImage does not install a menu entry automatically. Integration uses
+`~/.local/bin/Basis.AppImage` so updates keep the same launcher target.
+
+Settings also offers optional Open With registration without changing the
+system's default player. Opened audio files are reviewed against the active
+indexed library before playback; files elsewhere do not switch the library.
 
 ## First run
 
@@ -133,7 +140,13 @@ artist:"Massive Attack" year:>=1998 favorite:true
 | `Ctrl/Cmd + K` | Open the command palette |
 | `Space` | Play or pause when focus is outside an editable control |
 | Media play/next/previous keys | Control playback |
+| `Ctrl + Shift + M` | Toggle mini-player |
+| `Ctrl + O` | Open audio files |
+| `Ctrl + H` | Open listening history |
+| `Ctrl + M` | Mute or unmute |
 | `Esc` | Close the active menu, palette, or transient interaction |
+
+In-app playback and desktop shortcuts can be changed in Settings.
 
 ## Privacy and security
 
@@ -142,8 +155,8 @@ artist:"Massive Attack" year:>=1998 favorite:true
   untrusted input and pass through bounded Rust-side parsing and validation.
 - The webview has a restrictive content security policy and a minimal Tauri
   capability set.
-- LRCLIB is contacted only when lyrics are requested; resolved synchronized
-  lyrics can be reused offline.
+- LRCLIB is contacted when lyrics are requested, or for the next queued track
+  if optional prefetch is enabled. Resolved lyrics can be reused offline.
 - Update checks use the signed stable channel on this repository. Signature
   verification is never bypassed after a network failure.
 
@@ -158,7 +171,7 @@ artist:"Massive Attack" year:>=1998 favorite:true
 
 The Ubuntu 22.04 release job additionally installs
 `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, and
-`libasound2-dev`. Use the equivalent packages for your distribution.
+`libasound2-dev`, and `libdbus-1-dev`. Use the equivalent packages for your distribution.
 
 ### Run locally
 
@@ -234,11 +247,12 @@ The main engineering references are:
 
 ## Project status and scope
 
-The `0.1.0` MVP gates M0–M8 are complete. The published `0.3.1` release contains
-the post-MVP UI/UX polish work through P8. The `0.4.0` source release candidate
-adds desktop media controls, queue actions, manual LRCLIB selection, per-track
-lyric timing, and optional next-track prefetch; packaged native checks remain
-open. Current non-goals
+The MVP and P0–P8 are historical baselines. Published `0.4.0` adds desktop media
+controls, queue actions, manual LRCLIB selection, per-track lyric timing, and
+optional next-track prefetch. The `0.5.0` source release candidate adds everyday
+desktop tools; full packaged native checks remain open. See the
+[release notes](docs/releases/0.5.0.md) and [current evidence](docs/STATUS.md).
+Current non-goals
 include EQ/DSP, exclusive or verified bit-perfect output, manual output-device
 selection, cloud accounts, automatic metadata enrichment, word-by-word lyrics,
 and recommendation radio.

@@ -504,6 +504,7 @@ pub fn built_in_views() -> Vec<ViewDefinition> {
                     QueryField::Artist,
                     QueryField::Album,
                     QueryField::LastPlayed,
+                    QueryField::PlayCount,
                 ],
             },
             pin_to_sidebar: false,

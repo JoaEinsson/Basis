@@ -40,6 +40,19 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/tauri", () => ({
+  getDesktopState: vi.fn().mockResolvedValue({
+    preferences: {
+      restorePosition: true,
+      trackNotifications: false,
+      miniAlwaysOnTop: false,
+      shortcuts: [{ action: "playPause", chord: "Space" }],
+    },
+    mini: false,
+    sleepDeadlineMs: null,
+    pendingOpen: false,
+    error: null,
+  }),
+  onDesktopState: vi.fn().mockResolvedValue(vi.fn()),
   chooseLibraryRoot: mocks.chooseLibraryRoot,
   getLibraryStatus: mocks.getLibraryStatus,
   listViews: mocks.listViews,

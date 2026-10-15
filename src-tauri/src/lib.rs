@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 mod app_state;
 mod commands;
+mod desktop;
 mod domain;
 mod index;
 mod library;
@@ -31,13 +32,49 @@ pub fn run() {
         .manage(app_state::AppState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let paths =
+                desktop::files::launch_paths(args.into_iter().skip(1), std::path::Path::new(&cwd));
+            if !paths.is_empty() {
+                if let Some(desktop) = app.try_state::<Arc<desktop::service::DesktopService>>() {
+                    desktop.receive_files(app, paths);
+                }
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
         }))
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if matches!(
+                event,
+                tauri::WindowEvent::Moved(_)
+                    | tauri::WindowEvent::Resized(_)
+                    | tauri::WindowEvent::CloseRequested { .. }
+            ) {
+                if let (Some(service), Some(webview)) = (
+                    window
+                        .app_handle()
+                        .try_state::<Arc<desktop::service::DesktopService>>(),
+                    window.app_handle().get_webview_window("main"),
+                ) {
+                    service.capture(&webview);
+                    if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                        let _ = service.flush();
+                    }
+                }
+            }
+        })
         .invoke_handler(bindings.invoke_handler())
         .setup(move |app| {
             bindings.mount_events(app);
@@ -45,10 +82,20 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .map_err(|error| format!("Could not resolve Basis application data: {error}"))?;
+            let desktop = desktop::service::DesktopService::load(&app_data_dir);
+            app.manage(Arc::clone(&desktop));
             let player = player::service::PlayerService::load(&app_data_dir)?;
+            player.configure_resume_position(desktop.restore_position());
             app.manage(Arc::clone(&player));
             if let Err(error) = player::media_controls::start(app.handle(), &player) {
+                desktop.media_controls_status(
+                    app.handle(),
+                    false,
+                    Some(format!("System media controls are unavailable: {error}")),
+                );
                 eprintln!("Basis system media controls are unavailable: {error}");
+            } else {
+                desktop.media_controls_status(app.handle(), true, None);
             }
             app.manage(Arc::new(lyrics::LyricsService::new(&app_data_dir)?));
             if let Err(error) = library::service::restore_recent_library(app.handle()) {
@@ -62,6 +109,17 @@ pub fn run() {
                     Some(active.database),
                 )?;
             }
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(e) = desktop.apply_window(&window) {
+                    eprintln!("Could not restore the Basis window: {e}");
+                }
+            }
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let paths = desktop::files::launch_paths(std::env::args().skip(1), &cwd);
+            if !paths.is_empty() {
+                desktop.receive_files(app.handle(), paths);
+            }
+            desktop.start(app.handle(), &player);
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -72,6 +130,15 @@ fn api_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             commands::app::app_health,
+            commands::desktop::desktop_state,
+            commands::desktop::desktop_set_preferences,
+            commands::desktop::desktop_set_mini,
+            commands::desktop::desktop_sleep_timer,
+            commands::desktop::desktop_open_files,
+            commands::desktop::desktop_dismiss_files,
+            commands::desktop::desktop_file_registration,
+            commands::desktop::desktop_reveal_track,
+            commands::desktop::desktop_track_destinations,
             commands::app::updater_policy,
             commands::app::updater_begin_check,
             commands::app::updater_set_automatic_checks,
@@ -137,6 +204,7 @@ fn api_builder() -> Builder<tauri::Wry> {
             domain::player::PlayerTrackChangedEvent,
             domain::player::PlayerQueueChangedEvent,
             domain::player::PlayerErrorEvent,
+            domain::desktop::DesktopState,
         ])
 }
 

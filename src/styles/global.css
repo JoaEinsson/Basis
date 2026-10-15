@@ -1,5 +1,141 @@
 @import "./tokens.css";
 
+.full-window {
+  width: 100%;
+  height: 100%;
+}
+.full-window[hidden] {
+  display: none;
+}
+.mini-player {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mv-space-2);
+  padding: var(--mv-space-3);
+  overflow-y: auto;
+}
+.mini-toolbar,
+.mini-transport,
+.desktop-action-row {
+  display: flex;
+  align-items: center;
+  gap: var(--mv-space-1);
+}
+.mini-toolbar button {
+  flex: 0 0 auto;
+}
+.mini-drag {
+  flex: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  user-select: none;
+  font-weight: var(--mv-font-weight-strong);
+}
+.mini-track {
+  display: flex;
+  align-items: center;
+  gap: var(--mv-space-3);
+  min-height: 0;
+  flex: 1;
+}
+.mini-artwork-button {
+  padding: 0;
+  width: clamp(64px, 22vw, 100px);
+  aspect-ratio: 1;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: var(--mv-shape-radius-artwork);
+}
+.mini-artwork-button .artwork-placeholder {
+  width: 100%;
+  height: 100%;
+}
+.mini-track-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mv-space-1);
+}
+.mini-track-copy > strong,
+.mini-track-copy > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mini-track-copy > span {
+  color: var(--mv-color-text-secondary);
+  font-size: var(--mv-font-size-sm);
+}
+.mini-transport {
+  flex-wrap: wrap;
+}
+.mini-timeline {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--mv-space-2);
+  font-size: var(--mv-font-size-xs);
+  color: var(--mv-color-text-secondary);
+}
+.mini-timeline input {
+  width: 100%;
+}
+.desktop-field {
+  display: grid;
+  gap: var(--mv-space-2);
+  margin-block: var(--mv-space-3);
+}
+.desktop-checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--mv-space-3);
+  padding-block: var(--mv-space-3);
+}
+.desktop-shortcuts {
+  display: grid;
+  gap: var(--mv-space-2);
+}
+.desktop-shortcut {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(130px, 1fr) auto;
+  align-items: center;
+  gap: var(--mv-space-3);
+}
+.desktop-shortcut input {
+  width: 100%;
+  min-width: 0;
+}
+.desktop-file-review {
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.desktop-file-review small {
+  color: var(--mv-color-text-secondary);
+}
+.desktop-message {
+  position: fixed;
+  inset-inline: var(--mv-space-3);
+  bottom: var(--mv-space-3);
+  z-index: 100;
+  padding: var(--mv-space-3);
+  background: var(--mv-color-bg-surface);
+  border: var(--mv-border-width) solid var(--mv-color-border);
+  border-radius: var(--mv-shape-radius-control);
+  box-shadow: var(--mv-elevation-surface);
+}
+@media (max-width: 600px) {
+  .desktop-shortcut {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .desktop-shortcut label {
+    grid-column: 1 / -1;
+  }
+}
+
 *,
 *::before,
 *::after {

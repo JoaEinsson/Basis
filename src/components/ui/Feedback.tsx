@@ -61,13 +61,15 @@ export function Progress({
 export function InlineStatus({
   children,
   tone = "neutral",
+  className,
 }: {
   children: ReactNode;
   tone?: "error" | "neutral" | "success";
+  className?: string;
 }) {
   return (
     <span
-      className="ui-inline-status"
+      className={["ui-inline-status", className].filter(Boolean).join(" ")}
       data-tone={tone}
       role={tone === "error" ? "alert" : "status"}
     >

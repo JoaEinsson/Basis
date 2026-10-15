@@ -1,4 +1,6 @@
 import type { InvokeArgs } from "@tauri-apps/api/core";
+import { DEFAULT_DESKTOP_PREFERENCES } from "../components/desktop/shortcuts";
+import type { DesktopState } from "../lib/types";
 import type {
   AlbumDto,
   ArtistDto,
@@ -170,6 +172,15 @@ const smartPlaylist: Playlist = {
 let activeMode: FixtureMode = "library";
 let playerSnapshot = snapshotFor("library");
 let activeThemeId = "builtin:nocturne";
+let desktopState: DesktopState = {
+  systemControlsAvailable: true,
+  preferences: DEFAULT_DESKTOP_PREFERENCES,
+  mini: false,
+  sleepDeadlineMs: null,
+  pendingOpen: false,
+  openRequestVersion: 0,
+  error: null,
+};
 
 export async function installVisualFixture(requestedMode: string) {
   const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
@@ -194,9 +205,48 @@ export async function installVisualFixture(requestedMode: string) {
 
 export function handleFixtureCommand(
   command: string,
-  payload: InvokeArgs = {},
+  input: InvokeArgs = {},
 ): unknown {
+  const payload = (
+    !Array.isArray(input) && !(input instanceof ArrayBuffer) ? input : {}
+  ) as Record<string, unknown>;
   switch (command) {
+    case "desktop_state":
+      return desktopState;
+    case "desktop_set_mini":
+      desktopState = { ...desktopState, mini: Boolean(payload.mini) };
+      return desktopState;
+    case "desktop_set_preferences":
+      desktopState = {
+        ...desktopState,
+        preferences: payload.preferences as DesktopState["preferences"],
+      };
+      return desktopState;
+    case "desktop_sleep_timer":
+      desktopState = {
+        ...desktopState,
+        sleepDeadlineMs:
+          payload.minutes == null
+            ? null
+            : Date.now() + Number(payload.minutes) * 60_000,
+      };
+      return desktopState;
+    case "desktop_file_registration":
+      return { supported: true, registered: Boolean(payload.enabled) };
+    case "desktop_track_destinations":
+      return {
+        albumKey: albums[0].albumKey,
+        artistKey: artists[0].artistKey,
+        folder: "Northbound/Glass Signals",
+      };
+    case "desktop_open_files":
+      return {
+        tracks: tracks.slice(0, 2),
+        unavailable: ["Other folder/Missing.flac"],
+      };
+    case "desktop_dismiss_files":
+    case "desktop_reveal_track":
+      return null;
     case "app_health":
       return { appName: "Basis", version: "0.1.0", status: "ok" };
     case "updater_policy":

@@ -285,7 +285,7 @@ fn atomic_copy(source: &std::path::Path, destination: &std::path::Path) -> Resul
 }
 
 #[cfg(target_os = "linux")]
-fn atomic_write(destination: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write(destination: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
 
     let parent = destination
@@ -334,7 +334,7 @@ fn same_path(first: &std::path::Path, second: &std::path::Path) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn quote_desktop_exec(path: &std::path::Path) -> String {
+pub(crate) fn quote_desktop_exec(path: &std::path::Path) -> String {
     let quoted = path
         .to_string_lossy()
         .chars()

@@ -1,109 +1,91 @@
 # Current status
 
-Updated: 2026-09-24. Published baseline: `v0.3.1`. The `v0.4.0` tag exists,
-but its quality job failed on RUSTSEC-2026-0285; no `v0.4.0` release exists.
+Updated: 2026-10-15. Published baseline: `v0.4.0`. The prepared V1.4 source
+candidate is `0.5.0` (new desktop features, not a fixes-only patch).
+No commit, tag, push, or release was performed by the agent.
 
-## Delivered baseline
+## Baseline and current scope
 
-- MVP M0–M8 is complete; the user accepted library indexing, playback, lyrics,
-  synchronization behavior, and the packaged Arch application in prior work.
-- P0–P8 polish implementation is present. This does not imply every final
-  packaged verification item was completed.
-- Historical automated/browser P8 evidence is preserved in
-  [P8_VERIFICATION.md](legacy/polish-p0-p8/P8_VERIFICATION.md), including 77
-  frontend tests and the presentation/interaction matrix. These are historical
-  results, not tests rerun during this documentation change.
+- MVP M0–M8 and P0–P8 are historical baselines, not reopened milestones.
+- V1.2 player/system controls and V1.3 lyric selection, timing offsets, and
+  bounded optional prefetch are implemented. Their earlier automated evidence
+  is [archived](legacy/v1-2-v1-3/STATUS_2026-09-24.md); publication does not
+  substitute for the outstanding packaged checks below.
+- V1.1 is partially resolved by the owner's report of acceptable startup on
+  the HDD notebook after repeated startup fetching was removed. No measured
+  performance budget or general optimization program is claimed.
+- Authorized work is V1.4 desktop use and integration.
 
-## Outstanding native evidence
+## V1.4 implementation
 
-Do not infer completion from the general user acceptance above.
+- Same-window mini-player retains the full canvas and uses the existing player;
+  separate window bounds and optional always-on-top are machine-local.
+- Rust sleep timer pauses playback, supports cancellation, and cancels on exit.
+- Configurable in-app shortcuts reject conflicts; native media keys remain
+  separate. Listening history and current-track album/artist/folder actions
+  reuse existing queries and navigation.
+- Local preferences control paused resume position and optional background
+  track notifications, disabled by default.
+- Explicit per-user Open With registration is reversible and does not change
+  the default player. Audio-open requests are reviewed against the active
+  indexed library before changing the queue.
+- Copy review removed explanatory settings subtext, readiness/success copy,
+  implementation details, and redundant navigation/dialog instructions.
+  Labels, actionable failures, relevant values, and destructive consequences
+  remain. The rule is explicit in [DESIGN_UX](DESIGN_UX.md#interface-copy).
 
-- Final P8 artifacts: complete Windows and Arch/KDE native window, keyboard,
-  resize/scale, queue/playlist reorder, lyric scrolling, and continuous-audio matrix.
-- Real large-library performance on the i3-6006U/4 GB Arch/KDE machine;
-  slow startup was reported but its cost breakdown is not yet measured.
-- Installed older-to-new signed Arch update through explicit desktop integration:
-  preserve `Basis.AppImage` path, executable permission, desktop entry, icon,
-  relaunch behavior, and user data.
-- Final release-asset verification and release screenshots/notes associated
-  with that packaged matrix. A repository tag alone is not publication evidence.
+## Verification
 
-Use the archived [packaged matrix](legacy/polish-p0-p8/P8_VERIFICATION.md#final-packaged-matrix)
-and current [release runbook](RELEASE_AND_SIGNING.md) to collect evidence.
-Native hardware and installed signed artifacts are needed for these checks;
-browser fixtures and unit tests cannot substitute for them.
+On 2026-10-15:
 
-## Current task and next work
+- Frontend: 26 suites / 92 tests passed; TypeScript project build, ESLint,
+  production build, release configuration, and 10 updater/release-note tests passed.
+  Regression assertions cover concise settings labels without explanatory subtext.
+- The production bundle still emits Vite's >500 kB chunk warning; it is not
+  suppressed and does not fail the build.
+- RustSec audit passed with eight previously allowed upstream warnings.
+  Production npm audit reported no known vulnerabilities.
+  Targeted lockfile updates use rustls `0.23.46` and quinn-proto `0.11.18`;
+  no advisory was ignored to pass validation.
+- With the final lockfile, Rust all-targets passed 79 library tests with two
+  hardware tests ignored, plus the updater-signature integration test. Clippy
+  passed with warnings denied. Prettier, Rust formatting, and `git diff --check`
+  passed.
+- Isolated Windows dev smoke opened the native mini-player and verified pin
+  preference persistence without selecting or altering a music library.
+  Custom shortcut injection, restart bounds, and real-audio behavior are not
+  yet a completed native matrix.
 
-V1.1 performance work is deferred: the reported slow reference machine has an
-old HDD, and the product owner chose not to open an optimization program without
-evidence of a general product problem.
+## Remaining checks and next priority
 
-V1.2 source implementation is ready for native smoke testing:
+1. Finish V1.4 native Windows smoke: shortcut capture/dispatch, normal/mini
+   restart bounds, multi-monitor/DPI recovery, timer expiry/cancel with audio,
+   notifications while unfocused, and explicit Open With registration/removal.
+   Repeat on packaged Arch/KDE; this host cannot prove Linux behavior.
+2. Carry V1.2 checks forward: unfocused SMTC/MPRIS metadata/artwork and media
+   keys without duplicate commands; output disconnect/default-output recovery,
+   paused suspension restoration, restart mute, and queue actions with audio.
+3. Carry V1.3 checks forward: live/offline provider selection, offset survival
+   through restart/reindex, and next-track prefetch cancellation after rapid
+   queue changes.
+4. Complete the outstanding [packaged P8 matrix](legacy/polish-p0-p8/P8_VERIFICATION.md#final-packaged-matrix)
+   and an installed older-to-new signed Arch update, preserving the stable
+   AppImage path, executable permission, launcher/icon, relaunch, and user data.
 
-- Linux MPRIS and Windows SMTC use the same PlayerService as in-app controls for
-  play, pause/toggle, stop, previous/next, bounded seek, and volume on MPRIS;
-- system metadata carries title, artist, album, duration, position, and a bounded
-  local artwork cache with Basis fallback;
-- WebView media-key listeners were removed to prevent double dispatch;
-- mute persists separately from the selected volume;
-- output loss or successful rebind pauses and requires explicit Play;
-- Clear upcoming retains history/current playback; Save as playlist reuses the
-  static-playlist flow and preserves displayed order and repeated tracks;
-- Ubuntu release jobs install the DBus development dependency required by MPRIS.
+Next priority is native V1.4 verification, not V1.5 audio features or a release
+claim based on mocks. Use the [release runbook](RELEASE_AND_SIGNING.md) for
+packaged validation; retain unresolved checks until evidence exists.
 
-Evidence on 2026-09-08: 23 frontend suites/81 tests passed; Rust all-targets
-passed with 65 library tests, 2 hardware tests ignored, and the updater-signature
-integration test; production frontend build, TypeScript, ESLint, Clippy with
-warnings denied, release configuration/manifest tests, `git diff --check`, and
-RustSec audit passed. RustSec reported the same 18 explicitly allowed upstream
-warnings and no new blocking vulnerability. Browser inspection verified the mute
-state, queue actions, playlist dialog, retained current item after clearing, and
-no console warning/error. Version remains 0.3.1 and no release was published.
+## Release preparation
 
-Open V1.2 evidence: on packaged Windows, verify SMTC metadata/artwork and every
-media key while unfocused; on packaged Arch/KDE, verify MPRIS using the panel and
-`playerctl`; on both, disconnect/change the default output while playing, confirm
-it remains paused at the preserved position, then press Play and confirm recovery.
-Also repeat restart mute persistence and queue/playlist actions with real audio.
-
-V1.3 source implementation is ready for packaged/live-provider smoke testing:
-
-- Now Playing can search LRCLIB with editable recording metadata, review every
-  result deliberately, choose a source, and return to automatic matching;
-- the chosen provider identity and safe lyric document live under the relative
-  track path in portable `.musiclib` data and survive a local index-ID rebuild;
-- synchronized lyrics have per-track ±15-second timing adjustment in 500 ms
-  steps with reset, persistent feedback, highlighting, and timestamp seeking;
-- optional next-track prefetch is explicit, disabled by default, active only
-  during playback, limited to one play-order target, and cancels/discards stale
-  queue targets;
-- provider cache is disposable app-data bounded to 64 entries/8 MiB; opening
-  prefetched synchronized lyrics promotes it through the existing local LRC path;
-- automatic original/live/acoustic/remix matching remains conservative and no
-  song-specific production branch was added.
-
-V1.3 evidence on 2026-09-09: 25 frontend suites/86 tests passed; Rust all-targets
-passed with 73 library tests, 2 hardware tests ignored, and the updater-signature
-integration test. TypeScript, ESLint, Prettier, production build, Clippy with
-warnings denied, release configuration/manifest tests, and `git diff --check`
-passed. The remaining manual gate is a packaged online/offline LRCLIB smoke:
-choose a nonautomatic version, adjust timing, restart/reindex, confirm offline
-reuse, then enable prefetch and rapidly change/reorder the next queue item.
-
-The next release uses `0.4.0` because it adds player and lyrics features since
-`0.3.1`; `0.3.2` would describe a fixes-only release. The three manifests and
-the Basis entry in Cargo.lock have been aligned. On 2026-09-24,
-`cargo metadata --locked --offline`, release configuration validation with
-`GITHUB_REF_NAME=v0.4.0`, the five updater-manifest tests, Prettier, and
-`git diff --check` passed. On 2026-09-24, the failed release audit traced
-RUSTSEC-2026-0285 to rustls 0.23.43 through reqwest and the Tauri updater.
-Updating only rustls to 0.23.45 in Cargo.lock made `cargo audit` pass with
-eight pre-existing allowed warnings; 73 Rust library tests, the updater
-signature test, and Clippy with warnings denied passed. The corrected lockfile
-must be committed and included in the tag before re-running the release
-workflow. Packaged V1.2/V1.3 checks follow the generated release artifacts.
-
-Keep this file as a current snapshot: replace stale entries, add concrete
-commands/results to completed checks, and archive closed-cycle detail. Never
-store credentials, private keys, or personal library data here.
+The Node, Cargo, lockfile, and Tauri versions are aligned to `0.5.0`.
+[Versioned notes](releases/0.5.0.md) explicitly retain outstanding native checks;
+the final workflow applies them to the GitHub release and updater manifest.
+Release validation now requires those notes and the matching Basis lockfile
+version. CI Rust tests and Clippy use `--locked`. Existing cross-platform
+signing, stable AppImage naming, and final signature verification are unchanged.
+All listed automated checks were repeated with version `0.5.0`, including
+positive/negative tag validation and frozen Cargo metadata. Rust tests requiring
+atomic replacement of temporary files passed outside the Windows sandbox after
+its temporary-directory permissions denied those operations; no data or safety
+check was disabled. The new tag push remains the owner's release action.

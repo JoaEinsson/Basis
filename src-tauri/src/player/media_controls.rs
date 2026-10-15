@@ -18,7 +18,7 @@ use crate::{
     library::artwork::read_cached_thumbnail,
 };
 
-pub(super) struct MediaState {
+pub(crate) struct MediaState {
     pub track: Option<TrackDto>,
     pub status: PlaybackStatus,
     pub position_ms: f64,
@@ -121,6 +121,15 @@ pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String>
             };
             if let Err(error) = controls.set_playback(playback) {
                 eprintln!("Basis media controls disconnected: {error}");
+                if let Some(desktop) =
+                    app.try_state::<Arc<crate::desktop::service::DesktopService>>()
+                {
+                    desktop.media_controls_status(
+                        &app,
+                        false,
+                        Some(format!("System media controls disconnected: {error}")),
+                    );
+                }
                 break;
             }
             #[cfg(target_os = "linux")]

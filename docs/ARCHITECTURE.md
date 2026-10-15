@@ -303,6 +303,34 @@ item. A device-loss/rebind event latches playback paused until an explicit Play;
 the recovered adapter is repositioned before resuming. Saving a queue materializes
 its displayed order into an independent static playlist, including repetitions.
 
+## Desktop use (V1.4)
+
+DesktopService owns schema-v1 app-data `basis/desktop.json`: normal/mini bounds,
+window mode, paused resume-position policy, notifications, always-on-top, and
+validated per-action in-app shortcuts. A single native window retains the same
+React canvas and PlayerService in both modes. Bounds are clamped to connected
+monitor work areas and writes are coalesced; invalid/newer files are preserved.
+
+A Rust worker checks the process-local sleep deadline independently of the
+WebView and pauses PlayerService once it expires, including after suspension.
+The deadline is cancelled by process exit. Background track notifications use
+the official Tauri plugin and are opt-in; they never focus or navigate. Media
+control availability is projected into DesktopState, including bridge failure.
+
+Recently Played remains a paginated Query/View Engine projection with last-played
+time and play count. Current-track destinations query the existing album identity
+and primary artist relation; folder navigation uses the existing folder facet.
+
+Native file selection/launch arguments are bounded to 200 audio paths and resolved
+by canonical containment against the active library and its index. A pending
+request survives frontend mounting and is reviewed before materializing a queue.
+Outside/unindexed paths remain unavailable until the user explicitly chooses a
+root/indexes and refreshes the request. The opener plugin is called only from a
+Rust command resolving an indexed track, without generic frontend path access.
+Explicit Open With registration writes only Basis-owned per-user entries (HKCU
+on Windows; a NoDisplay XDG desktop entry on Linux), never UserChoice/default MIME
+handlers. Removal leaves other applications' registrations intact.
+
 ## Lyrics and network
 
 Resolution order: an explicit portable user selection -> `.lrc` sidecar ->

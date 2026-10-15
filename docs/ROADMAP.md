@@ -1,8 +1,7 @@
 # Basis roadmap
 
-Published baseline: 0.3.1; next source release candidate: 0.4.0, after MVP
-M0–M8 and polish P0–P8.
-Status: V1.2 and V1.3 implemented in source; native/live-provider verification remains.
+Published baseline: 0.4.0, including V1.2/V1.3 after MVP and P0–P8.
+Current authorized work: V1.4 desktop use and integration.
 
 The next program improves everyday playback, lyrics, and desktop integration
 without sacrificing local-first behavior or responsiveness on modest hardware.
@@ -18,8 +17,10 @@ verified release cut is ready; do not bump versions just for this roadmap.
 
 ### V1.1 — Startup performance and reliability
 
-Deferred by the product owner: the reference notebook uses an old HDD. Do not
-start an optimization program or make this cycle a prerequisite for V1.2.
+Partially resolved: on 2026-10-15 the owner reported acceptable performance
+on the reference HDD notebook and attributed the prior delay to fetching at
+every startup. This is real-use feedback, not a measured performance budget.
+Further optimization remains deferred until a reproducible issue warrants it.
 
 - Measure cold/warm launch, time to responsive shell and usable library,
   database open/query/projection work, peak memory, and UI stalls separately.
@@ -94,6 +95,7 @@ feasibility/licensing decisions; they are not promised in this cycle.
 ### V1.4 — Everyday desktop use
 
 Builds on V1.2; lyric-aware presentation uses V1.3 where relevant.
+Authorized by the owner on 2026-10-15, including the Windows/Linux controls audit.
 
 - Mini-player with accessible controls and reliable window-state persistence.
 - Sleep timer with cancel/remaining-time feedback and no surprise autoplay.

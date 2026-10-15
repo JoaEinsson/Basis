@@ -269,7 +269,7 @@ describe("Now Playing lyrics", () => {
     );
     const rectSpy = vi
       .spyOn(Element.prototype, "getBoundingClientRect")
-      .mockImplementation(function () {
+      .mockImplementation(function (this: Element) {
         const artworkOnly =
           this instanceof HTMLElement &&
           this.classList.contains("now-playing-artwork") &&

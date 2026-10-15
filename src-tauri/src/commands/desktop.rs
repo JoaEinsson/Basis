@@ -1,0 +1,149 @@
+use crate::{
+    app_state::AppState,
+    desktop::{files, service::DesktopService},
+    domain::desktop::*,
+    portable::paths::resolve_inside_root,
+};
+use std::{
+    path::PathBuf,
+    sync::{mpsc, Arc},
+};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use uuid::Uuid;
+
+#[tauri::command]
+#[specta::specta]
+pub fn desktop_state(desktop: State<'_, Arc<DesktopService>>) -> Result<DesktopState, String> {
+    desktop.state()
+}
+#[tauri::command]
+#[specta::specta]
+pub fn desktop_set_preferences(
+    app: AppHandle,
+    desktop: State<'_, Arc<DesktopService>>,
+    player: State<'_, Arc<crate::player::service::PlayerService>>,
+    preferences: DesktopPreferences,
+) -> Result<DesktopState, String> {
+    let state = desktop.preferences(&app, preferences)?;
+    player.configure_resume_position(state.preferences.restore_position);
+    Ok(state)
+}
+#[tauri::command]
+#[specta::specta]
+pub fn desktop_set_mini(
+    app: AppHandle,
+    desktop: State<'_, Arc<DesktopService>>,
+    mini: bool,
+) -> Result<DesktopState, String> {
+    desktop.set_mini(&app, mini)
+}
+#[tauri::command]
+#[specta::specta]
+pub fn desktop_sleep_timer(
+    app: AppHandle,
+    desktop: State<'_, Arc<DesktopService>>,
+    minutes: Option<u32>,
+) -> Result<DesktopState, String> {
+    desktop.timer(&app, minutes)
+}
+#[tauri::command]
+#[specta::specta]
+pub fn desktop_dismiss_files(
+    app: AppHandle,
+    desktop: State<'_, Arc<DesktopService>>,
+) -> Result<(), String> {
+    desktop.dismiss_files(&app)
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn desktop_open_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    desktop: State<'_, Arc<DesktopService>>,
+    choose: bool,
+) -> Result<OpenFilesReview, String> {
+    if choose {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        app.dialog()
+            .file()
+            .set_title("Open audio files")
+            .add_filter(
+                "Audio",
+                &["mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav"],
+            )
+            .pick_files(move |paths| {
+                let _ = sender.send(paths);
+            });
+        let paths = tauri::async_runtime::spawn_blocking(move || receiver.recv())
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        if let Some(paths) = paths {
+            let paths = paths
+                .into_iter()
+                .map(PathBuf::try_from)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            desktop.receive_files(&app, paths);
+        } else {
+            return Ok(OpenFilesReview {
+                tracks: vec![],
+                unavailable: vec![],
+            });
+        }
+    }
+    let paths = desktop.pending_files()?;
+    let library = state.active_library()?;
+    tauri::async_runtime::spawn_blocking(move || files::review(library, paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn desktop_file_registration(
+    app: AppHandle,
+    enabled: Option<bool>,
+) -> Result<FileRegistration, String> {
+    tauri::async_runtime::spawn_blocking(move || files::registration(&app, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn desktop_reveal_track(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track_id: Uuid,
+) -> Result<(), String> {
+    let library = state
+        .active_library()?
+        .ok_or("Choose a music folder first")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let track = library.database.tracks_by_ids(&[track_id])?.remove(0);
+        let path = resolve_inside_root(&library.root, &track.rel_path)?;
+        app.opener()
+            .reveal_item_in_dir(path)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn desktop_track_destinations(
+    state: State<'_, AppState>,
+    track_id: Uuid,
+) -> Result<TrackDestinations, String> {
+    let library = state
+        .active_library()?
+        .ok_or("Choose a music folder first")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        library
+            .database
+            .track_destinations(track_id, library.summary.library_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

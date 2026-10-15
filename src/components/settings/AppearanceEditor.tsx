@@ -269,7 +269,6 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       <div className="settings-section-heading">
         <div>
           <h2 id="appearance-settings">Appearance</h2>
-          <p>Choose a built-in Theme or customize a portable copy.</p>
         </div>
         <button
           type="button"
@@ -281,9 +280,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       </div>
 
       {!libraryReady && (
-        <p className="inline-error">
-          Add a music folder before managing portable themes.
-        </p>
+        <p className="inline-error">Add a music folder to manage themes.</p>
       )}
       {(error ?? theme.error) && (
         <p className="inline-error" role="alert">
@@ -309,12 +306,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
           void perform(() => theme.setFollowSystem(event.target.checked))
         }
       >
-        <span>
-          <strong>Follow system appearance</strong>
-          <small>
-            Use the saved light or dark Theme when the operating system changes.
-          </small>
-        </span>
+        Follow system appearance
       </Toggle>
 
       <div className="theme-card-grid" aria-label="Available Themes">
@@ -542,7 +534,6 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
           onClose={() => setConfirmingDelete(false)}
         >
           <h2 id="delete-theme-title">Delete “{editing.name}”?</h2>
-          <p>This removes the custom Theme file. Your music is not changed.</p>
           {error && (
             <p className="inline-error" role="alert">
               {error}
@@ -569,7 +560,6 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
           onClose={() => setConfirmingDiscard(false)}
         >
           <h2 id="discard-theme-title">Discard unsaved changes?</h2>
-          <p>Your saved Theme will not be changed.</p>
           <DialogActions>
             <button type="button" onClick={() => setConfirmingDiscard(false)}>
               Keep editing

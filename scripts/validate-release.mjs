@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { readReleaseNotes } from "./release-notes.mjs";
 
 const packageJson = JSON.parse(await readFile("package.json", "utf8"));
 const tauri = JSON.parse(await readFile("src-tauri/tauri.conf.json", "utf8"));
@@ -28,6 +29,16 @@ if (packageJson.version !== tauri.version || cargoVersion !== tauri.version) {
   errors.push(
     "package.json, Cargo.toml, and tauri.conf.json versions must match",
   );
+}
+if (lockedCargoVersion(cargoLock, "basis") !== tauri.version) {
+  errors.push(
+    "the Basis version in Cargo.lock must match the source manifests",
+  );
+}
+try {
+  await readReleaseNotes(`v${tauri.version}`);
+} catch (error) {
+  errors.push(`release notes are missing or invalid: ${error.message}`);
 }
 if (tauri.identifier !== "io.github.joaeinsson.basis") {
   errors.push("the locked bundle identifier changed");
@@ -167,6 +178,8 @@ for (const requiredWorkflowText of [
   "gh release delete-asset",
   "pnpm audit --prod",
   "cargo audit --file src-tauri/Cargo.lock",
+  '--notes-file "docs/releases/${GITHUB_REF_NAME#v}.md"',
+  "cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets",
 ]) {
   if (!workflow.includes(requiredWorkflowText)) {
     errors.push(`release workflow is missing ${requiredWorkflowText}`);

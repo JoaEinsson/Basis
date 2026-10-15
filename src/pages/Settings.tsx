@@ -11,6 +11,7 @@ import { useState } from "react";
 import { AppearanceEditor } from "../components/settings/AppearanceEditor";
 import { LinuxDesktopIntegration } from "../components/settings/LinuxDesktopIntegration";
 import { LyricsSettings } from "../components/settings/LyricsSettings";
+import { DesktopSettings } from "../components/settings/DesktopSettings";
 import { UpdatePanel } from "../components/settings/UpdatePanel";
 import { useLibraryContext } from "../components/shell/LibraryContext";
 import { Button, Dialog, DialogActions } from "../components/ui";
@@ -110,7 +111,6 @@ export function Settings() {
     <section className="page settings-page" aria-labelledby="settings-title">
       <div className="page-heading">
         <div>
-          <p className="page-kicker">Basis</p>
           <h1 id="settings-title">Settings</h1>
         </div>
       </div>
@@ -126,6 +126,9 @@ export function Settings() {
         </SettingsSectionButton>
         <SettingsSectionButton target="settings-lyrics">
           Lyrics
+        </SettingsSectionButton>
+        <SettingsSectionButton target="settings-desktop">
+          Desktop
         </SettingsSectionButton>
         <SettingsSectionButton target="settings-updates">
           Updates
@@ -175,6 +178,7 @@ export function Settings() {
         )}
       </section>
       <AppearanceEditor libraryReady={library !== null} />
+      <DesktopSettings />
       <section
         className="settings-section"
         id="settings-navigation"
@@ -182,15 +186,9 @@ export function Settings() {
       >
         <div>
           <h2 id="navigation-settings">Primary navigation</h2>
-          <p>
-            Choose and order the Views shown in the top toolbar. Hidden Views
-            remain available here.
-          </p>
         </div>
         {library === null && (
-          <p className="inline-error">
-            Add a music folder before changing portable navigation settings.
-          </p>
+          <p className="inline-error">Add a music folder to edit navigation.</p>
         )}
         {error && (
           <p className="inline-error" role="alert">
@@ -291,10 +289,6 @@ export function Settings() {
           onClose={() => setDeleting(null)}
         >
           <h2 id="delete-view-title">Delete “{deleting.name}”?</h2>
-          <p>
-            This removes the custom View file. It does not change or delete
-            music.
-          </p>
           <DialogActions>
             <Button onClick={() => setDeleting(null)}>Cancel</Button>
             <Button

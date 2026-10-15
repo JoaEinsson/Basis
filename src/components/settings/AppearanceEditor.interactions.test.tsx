@@ -93,6 +93,13 @@ beforeEach(() => {
 
 it("shows dirty feedback and confirms before discarding theme edits", async () => {
   render(<AppearanceEditor libraryReady />);
+  const toggle = screen.getByRole("switch", {
+    name: "Follow system appearance",
+  });
+  expect(toggle.closest("label")?.querySelector("small")).toBeNull();
+  expect(
+    screen.queryByText("Choose a built-in Theme or customize a portable copy."),
+  ).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
 
   const name = await screen.findByRole("textbox", { name: "Theme name" });

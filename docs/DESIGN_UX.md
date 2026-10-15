@@ -560,6 +560,24 @@ state and its retry action.
 
 ## Responsive recomposition
 
+### Mini-player (V1.4)
+
+An explicit mini-player action recomposes the same main window into compact
+artwork, track identity, transport, seek, and mute/timer controls. The full
+canvas remains mounted and hidden; restoring it returns to the same route,
+scroll, and input state. Mini mode has its own local bounds and optional
+always-on-top setting. Its toolbar provides drag, restore, minimize, and close.
+Keyboard shortcuts and system media controls operate the same PlayerService.
+This is an explicit window mode, not the responsive layout of a narrow full
+window. Automatic playback/notifications never enter mini mode or restore/focus
+the full window.
+
+Desktop settings include paused resume-position
+choice, notifications, Open With registration, and keyboard assignments. Shell
+search/palette shortcuts and OS-reserved keys cannot be reassigned. Open requests
+are presented for review with explicit Play/Add to queue; unavailable files do
+not silently replace the active library.
+
 Basis is desktop-first and supports resizable windows. Breakpoints are layout
 guidance; components must also react to actual available space.
 
@@ -590,6 +608,17 @@ Themes may tune validated dimensions, but may not change these structural
 rules.
 
 ## Visual composition rules
+
+### Interface copy
+
+Use concise English labels without explanatory subtext on settings checkboxes
+or toggles. Do not announce normal readiness, describe implementation details,
+or restate what an adjacent control already says. This applies to new and
+existing surfaces, including desktop controls, navigation, themes, and lyrics.
+Keep actionable errors, necessary empty/loading states, relevant values such
+as paths and remaining time, and material consequences in confirmations.
+
+### Composition
 
 Prefer semantic hierarchy, content order, artwork proportion, alignment, and
 tokenized spacing over unnecessary containers. Cards are appropriate only when

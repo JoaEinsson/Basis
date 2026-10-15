@@ -596,14 +596,15 @@ export function StaticPlaylistEditor({
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [removingIndex, setRemovingIndex] = useState<number | null>(null);
-  const playlist = resolved.playlist;
-  if (playlist.type !== "static") return null;
   const virtualizer = useVirtualizer({
     count: resolved.items.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 62,
     overscan: 10,
   });
+  const candidate = resolved.playlist;
+  if (candidate.type !== "static") return null;
+  const playlist = candidate;
 
   function reorder(from: number, to: number) {
     if (from === to || to < 0 || to >= playlist.items.length) return;
@@ -733,10 +734,12 @@ export function StaticPlaylistEditor({
                     type="button"
                     disabled={saving}
                     onClick={() => {
+                      const suggested = resolvedItem.suggested_path;
+                      if (!suggested) return;
                       const items = [...playlist.items];
                       items[row.index] = {
                         ...items[row.index],
-                        path: resolvedItem.suggested_path,
+                        path: suggested,
                       };
                       void onSave({ ...playlist, items });
                     }}

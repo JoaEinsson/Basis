@@ -45,7 +45,10 @@ it("installs Linux desktop integration only after an explicit action", async () 
   await waitFor(() =>
     expect(installLinuxDesktopIntegration).toHaveBeenCalled(),
   );
-  expect(screen.getByText("Installed for this user")).toBeInTheDocument();
+  expect(
+    await screen.findByRole("button", { name: "Refresh" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Installed for this user")).not.toBeInTheDocument();
 });
 
 it("requires confirmation before removing managed files", async () => {

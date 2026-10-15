@@ -6,7 +6,7 @@ import {
   removeLinuxDesktopIntegration,
 } from "../../lib/tauri";
 import type { LinuxDesktopIntegration as IntegrationState } from "../../lib/types";
-import { Button, Dialog, DialogActions, InlineStatus } from "../ui";
+import { Button, Dialog, DialogActions } from "../ui";
 
 export function LinuxDesktopIntegration() {
   const [state, setState] = useState<IntegrationState | null>(null);
@@ -54,9 +54,6 @@ export function LinuxDesktopIntegration() {
       <div className="settings-section-heading">
         <div>
           <h2 id="linux-integration-title">Linux desktop integration</h2>
-          <p>
-            Launch Basis from your application menu with a stable AppImage path.
-          </p>
         </div>
         {state.installed ? (
           <Button
@@ -86,9 +83,7 @@ export function LinuxDesktopIntegration() {
         )}
       </div>
 
-      {state.installed ? (
-        <InlineStatus tone="success">Installed for this user</InlineStatus>
-      ) : !state.canInstall ? (
+      {!state.installed && !state.canInstall ? (
         <p className="update-secondary">
           {state.pathConflict
             ? "A file already uses the desktop integration path. It was not changed."
@@ -132,10 +127,7 @@ export function LinuxDesktopIntegration() {
           onClose={() => setConfirmingRemoval(false)}
         >
           <h2 id="remove-integration-title">Remove desktop integration?</h2>
-          <p>
-            This removes the managed AppImage, launcher, and icon. Your library
-            and settings are not changed.
-          </p>
+          <p>Removes the installed AppImage, launcher, and icon.</p>
           <DialogActions>
             <Button onClick={() => setConfirmingRemoval(false)}>Cancel</Button>
             <Button

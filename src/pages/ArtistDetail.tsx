@@ -148,7 +148,7 @@ export function ArtistDetail() {
   );
 
   async function playArtist(startTrackId?: string, shuffle = false) {
-    if (!startTrackId) return;
+    if (!startTrackId || !detail) return;
     if (shuffle) await player.setShuffle(true);
     const started = await player.playCollection(
       detail.tracks.map((track) => track.id),

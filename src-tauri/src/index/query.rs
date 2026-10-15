@@ -21,6 +21,34 @@ const MAX_PAGE_SIZE: u32 = 500;
 const MAX_SEARCH_SECTION_SIZE: u32 = 50;
 
 impl IndexDatabase {
+    pub fn track_destinations(
+        &self,
+        id: Uuid,
+        library_id: Uuid,
+    ) -> Result<crate::domain::desktop::TrackDestinations, String> {
+        let track = self.tracks_by_ids(&[id])?.remove(0);
+        let connection = self.connect()?;
+        let album: String = connection
+            .query_row(
+                "SELECT album_key FROM tracks WHERE id = ?1",
+                [id.to_string()],
+                |r| r.get(0),
+            )
+            .map_err(sql_error)?;
+        Ok(crate::domain::desktop::TrackDestinations {
+            album_key: Uuid::parse_str(&album).ok(),
+            artist_key: track
+                .artists
+                .first()
+                .map(|artist| artist_key(library_id, artist)),
+            folder: track
+                .rel_path
+                .rsplit_once('/')
+                .map(|(folder, _)| folder)
+                .unwrap_or("")
+                .to_owned(),
+        })
+    }
     pub fn tracks_by_ids(&self, ids: &[Uuid]) -> Result<Vec<TrackDto>, String> {
         let connection = self.connect()?;
         let mut statement = connection

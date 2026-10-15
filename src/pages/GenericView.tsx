@@ -261,6 +261,7 @@ export function GenericView() {
   }
 
   async function applyFilter() {
+    if (!view) return;
     const value = filterValue.trim();
     if (!value) return;
     try {
@@ -279,6 +280,7 @@ export function GenericView() {
   }
 
   async function persistCurrentView(name: string) {
+    if (!view || !entry) return;
     try {
       const target = view.id.startsWith("builtin:")
         ? await duplicateView(view.id, name)

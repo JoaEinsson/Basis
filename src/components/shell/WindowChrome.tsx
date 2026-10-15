@@ -106,7 +106,7 @@ export function WindowChrome({
           >
             <IconSwap
               active={maximized}
-              inactive={
+              inactiveIcon={
                 <Square aria-hidden="true" size={13} strokeWidth={1.8} />
               }
               activeIcon={

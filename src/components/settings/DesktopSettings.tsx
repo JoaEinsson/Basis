@@ -1,0 +1,198 @@
+import { useEffect, useState } from "react";
+import { Button, Checkbox, TextInput } from "../ui";
+import { fileRegistration } from "../../lib/tauri";
+import type { FileRegistration, ShortcutAction } from "../../lib/types";
+import { useDesktop } from "../desktop/DesktopContext";
+import {
+  DEFAULT_SHORTCUTS,
+  displayChord,
+  SHORTCUT_LABELS,
+  shortcutChord,
+  shortcutConflict,
+} from "../desktop/shortcuts";
+
+export function DesktopSettings() {
+  const desktop = useDesktop();
+  const [registration, setRegistration] = useState<FileRegistration | null>(
+    null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [registering, setRegistering] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void fileRegistration()
+      .then((s) => {
+        if (active) setRegistration(s);
+      })
+      .catch((e) => {
+        if (active) setError(String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (!desktop) return null;
+  if (!desktop.ready)
+    return (
+      <section className="settings-section" id="settings-desktop">
+        <h2>Desktop and playback</h2>
+        <p role="status">{desktop.error ?? "Loading desktop settings…"}</p>
+        {desktop.error && (
+          <Button onClick={() => void desktop.reload()}>Retry</Button>
+        )}
+      </section>
+    );
+  const prefs = desktop.state.preferences;
+  async function register(enabled: boolean) {
+    setRegistering(true);
+    setError(null);
+    try {
+      setRegistration(await fileRegistration(enabled));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setRegistering(false);
+    }
+  }
+  function bind(action: ShortcutAction, chord: string) {
+    const conflict = shortcutConflict(prefs.shortcuts, action, chord);
+    if (conflict) {
+      setError(conflict);
+      return;
+    }
+    setError(null);
+    void desktop!.preferences({
+      ...prefs,
+      shortcuts: prefs.shortcuts.map((b) =>
+        b.action === action ? { ...b, chord } : b,
+      ),
+    });
+  }
+  return (
+    <section
+      className="settings-section"
+      id="settings-desktop"
+      aria-labelledby="desktop-settings-title"
+    >
+      <div className="settings-section-heading">
+        <div>
+          <h2 id="desktop-settings-title">Desktop and playback</h2>
+        </div>
+        <Button onClick={() => void desktop.mini(true)}>
+          Open mini-player
+        </Button>
+      </div>
+      <Checkbox
+        className="desktop-checkbox"
+        checked={prefs.restorePosition}
+        disabled={desktop.busy}
+        onChange={(e) =>
+          void desktop.preferences({
+            ...prefs,
+            restorePosition: e.target.checked,
+          })
+        }
+      >
+        Restore saved playback position
+      </Checkbox>
+      <Checkbox
+        className="desktop-checkbox"
+        checked={prefs.miniAlwaysOnTop}
+        disabled={desktop.busy}
+        onChange={(e) =>
+          void desktop.preferences({
+            ...prefs,
+            miniAlwaysOnTop: e.target.checked,
+          })
+        }
+      >
+        Keep mini-player on top
+      </Checkbox>
+      <Checkbox
+        className="desktop-checkbox"
+        checked={prefs.trackNotifications}
+        disabled={desktop.busy}
+        onChange={(e) =>
+          void desktop.preferences({
+            ...prefs,
+            trackNotifications: e.target.checked,
+          })
+        }
+      >
+        Show track notifications
+      </Checkbox>
+      <div className="settings-section-heading">
+        <div>
+          <h3>Open With</h3>
+        </div>
+        {registration?.supported && (
+          <Button
+            disabled={registering}
+            onClick={() => void register(!registration.registered)}
+          >
+            {registration.registered
+              ? "Remove from Open With"
+              : "Add to Open With"}
+          </Button>
+        )}
+      </div>
+      <div className="settings-section-heading">
+        <div>
+          <h3>Keyboard shortcuts</h3>
+        </div>
+        <Button
+          disabled={desktop.busy}
+          onClick={() => {
+            setError(null);
+            void desktop.preferences({
+              ...prefs,
+              shortcuts: DEFAULT_SHORTCUTS,
+            });
+          }}
+        >
+          Reset shortcuts
+        </Button>
+      </div>
+      <div className="desktop-shortcuts">
+        {prefs.shortcuts.map((b) => (
+          <div className="desktop-shortcut" key={b.action}>
+            <label htmlFor={`shortcut-${b.action}`}>
+              {SHORTCUT_LABELS[b.action]}
+            </label>
+            <TextInput
+              id={`shortcut-${b.action}`}
+              aria-label={`${SHORTCUT_LABELS[b.action]} shortcut`}
+              readOnly
+              value={displayChord(b.chord)}
+              disabled={desktop.busy}
+              onKeyDown={(e) => {
+                if (e.key === "Tab" || e.key === "Escape") return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+                bind(
+                  b.action,
+                  e.key === "Backspace" || e.key === "Delete"
+                    ? ""
+                    : shortcutChord(e.nativeEvent),
+                );
+              }}
+            />
+            <Button
+              aria-label={`Clear ${SHORTCUT_LABELS[b.action]} shortcut`}
+              disabled={desktop.busy || !b.chord}
+              onClick={() => bind(b.action, "")}
+            >
+              Clear
+            </Button>
+          </div>
+        ))}
+      </div>
+      {(error || desktop.error) && (
+        <p className="inline-error" role="alert">
+          {error ?? desktop.error}
+        </p>
+      )}
+    </section>
+  );
+}

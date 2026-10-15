@@ -182,6 +182,21 @@ export function TrackList({
                   {visibleFields.includes("artist") && (
                     <span className="entity-subtitle">
                       {track.artist ?? "Unknown artist"}
+                      {visibleFields.includes("lastPlayed") &&
+                        track.lastPlayed != null && (
+                          <>
+                            {" "}
+                            ·{" "}
+                            {new Date(track.lastPlayed * 1000).toLocaleString()}
+                          </>
+                        )}
+                      {visibleFields.includes("playCount") && (
+                        <>
+                          {" "}
+                          · {track.playCount}{" "}
+                          {track.playCount === 1 ? "play" : "plays"}
+                        </>
+                      )}
                     </span>
                   )}
                 </span>

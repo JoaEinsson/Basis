@@ -6,6 +6,15 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	appHealth: () => __TAURI_INVOKE<AppHealth>("app_health"),
+	desktopState: () => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_state")),
+	desktopSetPreferences: (preferences: DesktopPreferences) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_set_preferences", { preferences })),
+	desktopSetMini: (mini: boolean) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_set_mini", { mini })),
+	desktopSleepTimer: (minutes: number | null) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_sleep_timer", { minutes })),
+	desktopOpenFiles: (choose: boolean) => typedError<OpenFilesReview, string>(__TAURI_INVOKE("desktop_open_files", { choose })),
+	desktopDismissFiles: () => typedError<null, string>(__TAURI_INVOKE("desktop_dismiss_files")),
+	desktopFileRegistration: (enabled: boolean | null) => typedError<FileRegistration, string>(__TAURI_INVOKE("desktop_file_registration", { enabled })),
+	desktopRevealTrack: (trackId: string) => typedError<null, string>(__TAURI_INVOKE("desktop_reveal_track", { trackId })),
+	desktopTrackDestinations: (trackId: string) => typedError<TrackDestinations, string>(__TAURI_INVOKE("desktop_track_destinations", { trackId })),
 	updaterPolicy: () => typedError<UpdatePolicy, string>(__TAURI_INVOKE("updater_policy")),
 	updaterBeginCheck: (manual: boolean) => typedError<UpdateCheckPermit, string>(__TAURI_INVOKE("updater_begin_check", { manual })),
 	updaterSetAutomaticChecks: (enabled: boolean) => typedError<UpdatePolicy, string>(__TAURI_INVOKE("updater_set_automatic_checks", { enabled })),
@@ -86,6 +95,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	desktopChanged: makeEvent<DesktopState>("desktop://changed"),
 	libraryChanged: makeEvent<LibraryChangedEvent>("library://changed"),
 	libraryScanProgress: makeEvent<LibraryScanEvent>("library://scan-progress"),
 	playerError: makeEvent<PlayerErrorEvent>("player://error"),
@@ -130,6 +140,23 @@ export type ArtistDto = {
 	trackCount: number,
 };
 
+export type DesktopPreferences = {
+	restorePosition: boolean,
+	trackNotifications: boolean,
+	miniAlwaysOnTop: boolean,
+	shortcuts: ShortcutBinding[],
+};
+
+export type DesktopState = {
+	systemControlsAvailable: boolean,
+	preferences: DesktopPreferences,
+	mini: boolean,
+	sleepDeadlineMs: number | null,
+	pendingOpen: boolean,
+	openRequestVersion: number,
+	error: string | null,
+};
+
 export type EditableTheme = {
 	id: string,
 	name: string,
@@ -147,6 +174,11 @@ export type EventTrack = {
 };
 
 export type Expr = { kind: "and"; items: Expr[] } | { kind: "or"; items: Expr[] } | { kind: "not"; item: Expr } | { kind: "text"; value: string } | { kind: "predicate"; field: QueryField; op: QueryOperator; value: QueryValue };
+
+export type FileRegistration = {
+	supported: boolean,
+	registered: boolean,
+};
 
 export type FolderDto = {
 	path: string,
@@ -290,6 +322,11 @@ export type NamedSearchResult = {
 	kind: string,
 };
 
+export type OpenFilesReview = {
+	tracks: TrackDto[],
+	unavailable: string[],
+};
+
 export type PlaybackStatus = "idle" | "loading" | "playing" | "paused" | "error";
 
 export type PlayerErrorEvent = {
@@ -416,6 +453,13 @@ export type SearchRequest = {
 	limitPerSection: number,
 };
 
+export type ShortcutAction = "playPause" | "next" | "previous" | "mute" | "volumeUp" | "volumeDown" | "seekForward" | "seekBackward" | "toggleMini" | "openFiles" | "history" | "settings";
+
+export type ShortcutBinding = {
+	action: ShortcutAction,
+	chord: string,
+};
+
 export type SortDirection = "asc" | "desc";
 
 export type StaticPlaylistItem = {
@@ -457,6 +501,12 @@ export type ThemeTokenDescriptor = {
 export type ThemeTokenKind = "color" | "number" | "text" | "boolean";
 
 export type ThemeTokenValue = string | number | null | boolean;
+
+export type TrackDestinations = {
+	albumKey: string | null,
+	artistKey: string | null,
+	folder: string,
+};
 
 export type TrackDto = {
 	id: string,

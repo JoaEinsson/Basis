@@ -18,6 +18,7 @@ import { useNavigate } from "react-router-dom";
 import { displayTrackTitle, formatDuration } from "../library/format";
 import { ArtworkPlaceholder } from "../library/ArtworkPlaceholder";
 import { usePlayer } from "./PlayerContext";
+import { DesktopTransportTools } from "../desktop/DesktopControls";
 
 export function PlayerBar() {
   const navigate = useNavigate();
@@ -157,6 +158,7 @@ export function PlayerBar() {
       </div>
 
       <div className="player-secondary-controls">
+        <DesktopTransportTools />
         <div className="volume-control">
           <button
             type="button"

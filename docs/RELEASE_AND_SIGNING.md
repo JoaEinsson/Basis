@@ -105,8 +105,9 @@ argument, issue, release note, or CI log.
    `Basis.AppImage` before signing, producing `Basis.AppImage.sig`.
 6. Matrix jobs upload artifacts, signatures, and `latest.json` to the same
    draft `JoaEinsson/Basis` GitHub Release.
-7. A final job downloads `latest.json`, requires both Windows and Linux signed
-   targets, and only then promotes the draft to a public stable release.
+7. A final job requires both Windows and Linux signed targets, generates
+   `latest.json` from the verified final artifacts, and applies the matching
+   `docs/releases/<version>.md` notes before publishing the draft.
 8. Metadata references HTTPS only and includes the signature required by the
    plugin.
 9. If any build or metadata validation fails, the release remains a recoverable
@@ -121,8 +122,11 @@ updater key.
 
 ## Maintainer commands
 
-Before tagging, align the version in `package.json`, `src-tauri/Cargo.toml`, and
-`src-tauri/tauri.conf.json`, commit the change, then run:
+Before tagging, align the version in `package.json`, `src-tauri/Cargo.toml`,
+`src-tauri/Cargo.lock` (the Basis entry only), and `src-tauri/tauri.conf.json`.
+Add `docs/releases/<version>.md` with the matching heading, changes, outstanding
+native verification, and signing disclosures. The same notes feed the GitHub
+release and the updater. Run:
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -131,19 +135,27 @@ pnpm run release:test
 pnpm run lint
 pnpm run typecheck
 pnpm run test
-cargo test --manifest-path src-tauri/Cargo.toml --all-targets
+cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 ```
 
-Create exactly the matching stable tag and push it:
+After reviewing the diff, commit and create exactly the matching stable tag:
 
 ```powershell
-git tag v0.4.0
-git push origin v0.4.0
+git add .
+git diff --cached --stat
+git commit -m "feat: add desktop tools and prepare v0.5.0"
+git push origin main
+git tag -a v0.5.0 -m "Basis v0.5.0"
+git push origin v0.5.0
 ```
 
 The tag is the only release trigger. `release:validate` rejects a tag whose
 version differs from the three project manifests. The workflow leaves the
 release as a draft until the cross-platform `latest.json` passes validation.
+The release validator also requires the matching Cargo.lock entry and versioned
+notes; missing notes or signing disclosures fail before platform packaging.
+Native checks listed in STATUS remain manual gates and must not be described
+as passed simply because the workflow is green.
 
 For a local signed Windows packaging check, point Tauri at the private key
 outside the repository for that shell only, run `pnpm tauri:build:windows`, and

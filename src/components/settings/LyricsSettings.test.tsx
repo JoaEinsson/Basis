@@ -24,16 +24,16 @@ beforeEach(() => {
   });
 });
 
-it("keeps next-track network prefetch explicit and reports its bounds", async () => {
+it("keeps next-track prefetch explicit without implementation subtext", async () => {
   const changed = vi.fn();
   window.addEventListener("basis:lyrics-prefetch-policy-changed", changed);
-  render(<LyricsSettings />);
+  const { container } = render(<LyricsSettings />);
 
   const toggle = await screen.findByRole("switch", {
     name: /prefetch lyrics for the next track/i,
   });
   expect(toggle).not.toBeChecked();
-  expect(screen.getByText(/64 lookups, 8 MiB/i)).toBeInTheDocument();
+  expect(container.querySelector("small, p")).toBeNull();
   fireEvent.click(toggle);
 
   await waitFor(() =>

@@ -1,6 +1,11 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { commands, events } from "./bindings";
 import type {
+  DesktopState,
+  DesktopPreferences,
+  OpenFilesReview,
+  FileRegistration,
+  TrackDestinations,
   AlbumDetailDto,
   AppHealth,
   ArtistDetailDto,
@@ -44,6 +49,49 @@ import type {
 
 export function getAppHealth(): Promise<AppHealth> {
   return commands.appHealth();
+}
+
+export async function getDesktopState(): Promise<DesktopState> {
+  return unwrapResult(await commands.desktopState());
+}
+export async function setDesktopPreferences(
+  preferences: DesktopPreferences,
+): Promise<DesktopState> {
+  return unwrapResult(await commands.desktopSetPreferences(preferences));
+}
+export async function setMiniPlayer(mini: boolean): Promise<DesktopState> {
+  return unwrapResult(await commands.desktopSetMini(mini));
+}
+export async function setSleepTimer(
+  minutes: number | null,
+): Promise<DesktopState> {
+  return unwrapResult(await commands.desktopSleepTimer(minutes));
+}
+export async function openAudioFiles(
+  choose: boolean,
+): Promise<OpenFilesReview> {
+  return unwrapResult(await commands.desktopOpenFiles(choose));
+}
+export async function dismissOpenFiles(): Promise<void> {
+  unwrapResult(await commands.desktopDismissFiles());
+}
+export async function fileRegistration(
+  enabled: boolean | null = null,
+): Promise<FileRegistration> {
+  return unwrapResult(await commands.desktopFileRegistration(enabled));
+}
+export async function revealTrack(trackId: string): Promise<void> {
+  unwrapResult(await commands.desktopRevealTrack(trackId));
+}
+export async function trackDestinations(
+  trackId: string,
+): Promise<TrackDestinations> {
+  return unwrapResult(await commands.desktopTrackDestinations(trackId));
+}
+export function onDesktopState(
+  handler: (state: DesktopState) => void,
+): Promise<UnlistenFn> {
+  return events.desktopChanged.listen((event) => handler(event.payload));
 }
 
 export async function getUpdatePolicy(): Promise<UpdatePolicy> {

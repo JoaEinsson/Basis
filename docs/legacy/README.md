@@ -21,6 +21,7 @@ Unresolved native verification is carried forward in STATUS.
 | `docs/UI_UX_POLISH_PLAN.md` | [P0–P8 plan](polish-p0-p8/UI_UX_POLISH_PLAN.md) |
 | `docs/UI_UX_BASELINE.md` | [Polish baseline](polish-p0-p8/UI_UX_BASELINE.md) |
 | `docs/P8_VERIFICATION.md` | [P8 verification](polish-p0-p8/P8_VERIFICATION.md) |
+| `docs/STATUS.md` on 2026-09-24 | [V1.2/V1.3 implementation and release evidence](v1-2-v1-3/STATUS_2026-09-24.md) |
 
 Do not append current work to these snapshots or bulk-load this directory for
 routine tasks. Keep future closed cycles in their own named archive directory.

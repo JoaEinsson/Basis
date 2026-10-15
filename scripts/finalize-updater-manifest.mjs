@@ -1,5 +1,6 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { createUpdaterManifest } from "./updater-manifest.mjs";
+import { readReleaseNotes } from "./release-notes.mjs";
 
 const [assetDirectory, tag, repository, outputPath = "latest.json"] =
   process.argv.slice(2);
@@ -37,7 +38,7 @@ const manifest = createUpdaterManifest({
   tag,
   repository,
   pubDate: new Date().toISOString(),
-  notes: `Basis ${tag.replace(/^v/, "")} stable release.`,
+  notes: await readReleaseNotes(tag),
   linux: { file: linuxFile, signature: linuxSignature },
   windows: { file: windowsFile, signature: windowsSignature },
 });

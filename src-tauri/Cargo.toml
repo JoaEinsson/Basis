@@ -1,6 +1,6 @@
 [package]
 name = "basis"
-version = "0.4.0"
+version = "0.5.0"
 description = "A local-first, data-driven music player"
 authors = ["JoaEinsson"]
 license = "Apache-2.0"
@@ -34,6 +34,8 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
 tauri-plugin-updater = "=2.10.0"
 tauri-specta = { version = "2.0.0-rc.25", features = ["derive", "typescript"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
@@ -41,6 +43,9 @@ tempfile = "3.27"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 voxio = "=0.2.3"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
 
 [dev-dependencies]
 jsonschema = { version = "0.18", default-features = false }

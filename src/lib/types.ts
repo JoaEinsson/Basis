@@ -1,4 +1,11 @@
 export type {
+  DesktopState,
+  DesktopPreferences,
+  ShortcutAction,
+  ShortcutBinding,
+  OpenFilesReview,
+  FileRegistration,
+  TrackDestinations,
   AlbumDetailDto,
   AlbumDto,
   AppHealth,

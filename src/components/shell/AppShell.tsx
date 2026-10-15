@@ -43,10 +43,12 @@ import { ThemeProvider } from "../../theme/ThemeProvider";
 import { BasisMark } from "../brand/BasisMark";
 import { CommandPalette } from "../command-palette/CommandPalette";
 import { PlayerBar } from "../player/PlayerBar";
+import { PlayerProvider } from "../player/PlayerContext";
+import { DesktopProvider } from "../desktop/DesktopContext";
 import {
-  PlayerKeyboardShortcuts,
-  PlayerProvider,
-} from "../player/PlayerContext";
+  DesktopPresentation,
+  DesktopMenuItems,
+} from "../desktop/DesktopControls";
 import { QueuePane } from "../player/QueuePane";
 import {
   IconButton,
@@ -168,6 +170,7 @@ export function AppShell() {
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
       const editable = isEditable(event.target);
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -259,159 +262,173 @@ export function AppShell() {
     <LibraryContext.Provider value={context}>
       <ThemeProvider enabled={library !== null}>
         <PlayerProvider>
-          <div className="app-shell">
-            <header className="app-toolbar">
-              <Link
-                className="brand-lockup"
-                to="/home"
-                aria-label="Basis library"
-              >
-                <BasisMark />
-                <span>Basis</span>
-              </Link>
-              <div className="history-controls" aria-label="Navigation history">
-                <Tooltip label="Back">
-                  <IconButton aria-label="Back" onClick={() => navigate(-1)}>
-                    <ArrowLeft aria-hidden="true" size={18} />
-                  </IconButton>
-                </Tooltip>
-                <Tooltip label="Forward">
-                  <IconButton aria-label="Forward" onClick={() => navigate(1)}>
-                    <ArrowRight aria-hidden="true" size={18} />
-                  </IconButton>
-                </Tooltip>
-              </div>
-              <PinnedNavigation
-                activeViewId={activeViewId}
-                overflowViews={overflowViews}
-                visibleViews={visibleViews}
-                onNavigate={(path) => navigate(path)}
-              />
-              <WindowChrome>
-                <div className="toolbar-actions">
-                  {scan !== null &&
-                    !scan.progress.complete &&
-                    scan.error === null && (
-                      <InlineStatus className="inline-scan-status">
-                        Indexing {scan.progress.indexed} of{" "}
-                        {scan.progress.discovered}
-                      </InlineStatus>
-                    )}
-                  <div
-                    className="toolbar-search-shell"
-                    data-active={searchActive || undefined}
+          <DesktopProvider>
+            <DesktopPresentation>
+              <div className="app-shell">
+                <header className="app-toolbar">
+                  <Link
+                    className="brand-lockup"
+                    to="/home"
+                    aria-label="Basis library"
                   >
-                    <Search aria-hidden="true" size={18} />
-                    {searchActive ? (
-                      <label className="toolbar-search-field">
-                        <span className="sr-only">Search library</span>
-                        <SearchInput
-                          ref={searchInputRef}
-                          value={searchParams.get("q") ?? ""}
-                          onChange={(event) => {
-                            const query = event.target.value;
-                            navigate(
-                              query
-                                ? `/search?q=${encodeURIComponent(query)}`
-                                : "/search",
-                              {
-                                replace: true,
-                              },
-                            );
-                          }}
-                          placeholder="Search library"
-                        />
-                        <kbd>Esc</kbd>
-                      </label>
-                    ) : (
-                      <button
-                        className="toolbar-search-trigger"
-                        type="button"
-                        aria-label="Search"
-                        onClick={() => navigate("/search")}
+                    <BasisMark />
+                    <span>Basis</span>
+                  </Link>
+                  <div
+                    className="history-controls"
+                    aria-label="Navigation history"
+                  >
+                    <Tooltip label="Back">
+                      <IconButton
+                        aria-label="Back"
+                        onClick={() => navigate(-1)}
                       >
-                        <span>Search</span>
-                      </button>
-                    )}
+                        <ArrowLeft aria-hidden="true" size={18} />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip label="Forward">
+                      <IconButton
+                        aria-label="Forward"
+                        onClick={() => navigate(1)}
+                      >
+                        <ArrowRight aria-hidden="true" size={18} />
+                      </IconButton>
+                    </Tooltip>
                   </div>
-                  <ToolbarMenu ariaLabel="Application menu" align="end">
-                    {(close) => (
-                      <>
-                        <MenuItem
-                          onClick={() => {
-                            close();
-                            setPaletteOpen(true);
-                          }}
-                        >
-                          <Command aria-hidden="true" size={16} /> Command
-                          palette
-                          <kbd>Ctrl K</kbd>
-                        </MenuItem>
-                        <MenuItem
-                          disabled={choosingLibrary}
-                          onClick={() => {
-                            close();
-                            void chooseLibrary();
-                          }}
-                        >
-                          <FolderOpen aria-hidden="true" size={16} />
-                          {choosingLibrary
-                            ? "Opening…"
-                            : library
-                              ? "Change music folder…"
-                              : "Add music folder…"}
-                        </MenuItem>
-                        <MenuItem
-                          onClick={() => {
-                            close();
-                            navigate("/settings");
-                          }}
-                        >
-                          <Settings2 aria-hidden="true" size={16} /> Settings
-                        </MenuItem>
-                        <MenuItem
-                          onClick={() => {
-                            close();
-                            navigate("/playlists");
-                          }}
-                        >
-                          Playlists
-                        </MenuItem>
-                      </>
-                    )}
-                  </ToolbarMenu>
-                </div>
-              </WindowChrome>
-            </header>
+                  <PinnedNavigation
+                    activeViewId={activeViewId}
+                    overflowViews={overflowViews}
+                    visibleViews={visibleViews}
+                    onNavigate={(path) => navigate(path)}
+                  />
+                  <WindowChrome>
+                    <div className="toolbar-actions">
+                      {scan !== null &&
+                        !scan.progress.complete &&
+                        scan.error === null && (
+                          <InlineStatus className="inline-scan-status">
+                            Indexing {scan.progress.indexed} of{" "}
+                            {scan.progress.discovered}
+                          </InlineStatus>
+                        )}
+                      <div
+                        className="toolbar-search-shell"
+                        data-active={searchActive || undefined}
+                      >
+                        <Search aria-hidden="true" size={18} />
+                        {searchActive ? (
+                          <label className="toolbar-search-field">
+                            <span className="sr-only">Search library</span>
+                            <SearchInput
+                              ref={searchInputRef}
+                              value={searchParams.get("q") ?? ""}
+                              onChange={(event) => {
+                                const query = event.target.value;
+                                navigate(
+                                  query
+                                    ? `/search?q=${encodeURIComponent(query)}`
+                                    : "/search",
+                                  {
+                                    replace: true,
+                                  },
+                                );
+                              }}
+                              placeholder="Search library"
+                            />
+                            <kbd>Esc</kbd>
+                          </label>
+                        ) : (
+                          <button
+                            className="toolbar-search-trigger"
+                            type="button"
+                            aria-label="Search"
+                            onClick={() => navigate("/search")}
+                          >
+                            <span>Search</span>
+                          </button>
+                        )}
+                      </div>
+                      <ToolbarMenu ariaLabel="Application menu" align="end">
+                        {(close) => (
+                          <>
+                            <MenuItem
+                              onClick={() => {
+                                close();
+                                setPaletteOpen(true);
+                              }}
+                            >
+                              <Command aria-hidden="true" size={16} /> Command
+                              palette
+                              <kbd>Ctrl K</kbd>
+                            </MenuItem>
+                            <MenuItem
+                              disabled={choosingLibrary}
+                              onClick={() => {
+                                close();
+                                void chooseLibrary();
+                              }}
+                            >
+                              <FolderOpen aria-hidden="true" size={16} />
+                              {choosingLibrary
+                                ? "Opening…"
+                                : library
+                                  ? "Change music folder…"
+                                  : "Add music folder…"}
+                            </MenuItem>
+                            <MenuItem
+                              onClick={() => {
+                                close();
+                                navigate("/settings");
+                              }}
+                            >
+                              <Settings2 aria-hidden="true" size={16} />{" "}
+                              Settings
+                            </MenuItem>
+                            <MenuItem
+                              onClick={() => {
+                                close();
+                                navigate("/playlists");
+                              }}
+                            >
+                              Playlists
+                            </MenuItem>
+                            <DesktopMenuItems close={close} />
+                          </>
+                        )}
+                      </ToolbarMenu>
+                    </div>
+                  </WindowChrome>
+                </header>
 
-            <div className="shell-workspace">
-              <main className="main-canvas" ref={canvasRef} tabIndex={-1}>
-                {libraryError && location.pathname !== "/onboarding" && (
-                  <div className="shell-error-banner" role="alert">
-                    <span>{libraryError}</span>
-                    <button
-                      type="button"
-                      disabled={choosingLibrary}
-                      onClick={() => void chooseLibrary()}
+                <div className="shell-workspace">
+                  <main className="main-canvas" ref={canvasRef} tabIndex={-1}>
+                    {libraryError && location.pathname !== "/onboarding" && (
+                      <div className="shell-error-banner" role="alert">
+                        <span>{libraryError}</span>
+                        <button
+                          type="button"
+                          disabled={choosingLibrary}
+                          onClick={() => void chooseLibrary()}
+                        >
+                          Choose folder
+                        </button>
+                      </div>
+                    )}
+                    <div
+                      className="route-stage"
+                      data-direction={routeDirection}
+                      key={location.pathname}
                     >
-                      Choose folder
-                    </button>
-                  </div>
-                )}
-                <div
-                  className="route-stage"
-                  data-direction={routeDirection}
-                  key={location.pathname}
-                >
-                  <Outlet />
+                      <Outlet />
+                    </div>
+                  </main>
+                  <QueuePane />
                 </div>
-              </main>
-              <QueuePane />
-            </div>
-            <PlayerBar />
-            <PlayerKeyboardShortcuts />
-            <CommandPalette />
-          </div>
+                <PlayerBar />
+                <CommandPalette />
+              </div>
+            </DesktopPresentation>
+          </DesktopProvider>
         </PlayerProvider>
       </ThemeProvider>
     </LibraryContext.Provider>
