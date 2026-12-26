@@ -1,7 +1,8 @@
 # Current status
 
-The latest local tag is [v0.7.0](releases/0.7.0.md) at `7f2f48e`.
-The navigation changes below are newer than that tag.
+[0.7.1](releases/0.7.1.md) passes local tag validation and all 10 release
+tests. The original v0.7.1 tag at `ed48850` predates the version bump.
+Use the commit containing the corrected metadata for the release.
 
 ## Desktop integration
 
