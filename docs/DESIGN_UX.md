@@ -189,6 +189,18 @@ Controls should use a clear icon plus tooltip where the meaning is unambiguous.
 This bar must not become a dashboard filter form. Omit it when it has no useful
 controls.
 
+Keep the representation controls visible. Group sorting, grouping, density
+and applicable fields or cover size under View options. Save uses a named
+icon. Use spacing and fading row backgrounds for hover and selection. Keep
+virtual row positions independent of these transitions.
+
+### Settings
+
+Use a single page with horizontal section navigation. Show one section at a
+time and preserve pending edits during section changes. Pair labels with
+aligned switches and give icon actions a specific accessible name. Avoid
+repeating the section label in helper text.
+
 ### Context pane
 
 Queue, Info, and similar supporting content may open in a right-side pane:
@@ -517,6 +529,11 @@ Now Playing replaces the main canvas; it is not a modal. At wide desktop sizes:
 - the bottom transport remains visible.
 
 ### Lyrics states
+
+Reveal the side controls on hover or keyboard focus and keep them available
+on touch. Keep Show lyrics available when lyrics are hidden. Timing changes
+resume follow and recenter the active line inside its own viewport. Manual
+search opens separately so results cannot displace the playing line.
 
 Synchronized lyrics:
 

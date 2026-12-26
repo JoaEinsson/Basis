@@ -97,7 +97,6 @@ function PlaylistIndex() {
     <section className="page playlists-page" aria-labelledby="playlists-title">
       <div className="page-heading">
         <div>
-          <p className="page-kicker">Library</p>
           <h1 id="playlists-title">Playlists</h1>
         </div>
         <Button variant="primary" onClick={() => setCreating(true)}>
@@ -121,16 +120,7 @@ function PlaylistIndex() {
       )}
       {loading && <p className="loading-state">Loading playlists…</p>}
       {!loading && playlists.length === 0 && (
-        <EmptyState
-          title="No playlists yet"
-          action={
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              <Plus aria-hidden="true" size={16} /> Create playlist
-            </Button>
-          }
-        >
-          Create an ordered static list or a smart metadata query.
-        </EmptyState>
+        <EmptyState title="No playlists yet" />
       )}
       <div className="playlist-index-list">
         {playlists.map((playlist) => (

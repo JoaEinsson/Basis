@@ -74,7 +74,7 @@ export function QueuePane() {
         <header>
           <div>
             <h2 id="queue-title">Queue</h2>
-            <p>{ordered.length} tracks · local session</p>
+            <p>{ordered.length} tracks</p>
           </div>
           <IconButton ref={closeRef} aria-label="Close queue" onClick={close}>
             <X aria-hidden="true" size={18} />
@@ -111,9 +111,7 @@ export function QueuePane() {
           )}
         </div>
         {ordered.length === 0 ? (
-          <EmptyState title="Queue is empty">
-            Start an album, playlist, or track to build this local session.
-          </EmptyState>
+          <EmptyState title="Queue is empty" />
         ) : (
           <ScrollRegion className="queue-scroll">
             <p className="sr-only" aria-live="polite">
@@ -171,10 +169,16 @@ export function QueuePane() {
                     <InsertionMarker active={dropIndex === index} />
                     <span className="queue-position">{index + 1}</span>
                     <span className="queue-item-copy">
-                      <strong>{title}</strong>
+                      <strong title={title}>{title}</strong>
                       <small>{item.track.artist ?? "Unknown artist"}</small>
                     </span>
-                    <span className="queue-item-state">
+                    <span
+                      className={
+                        queueState === "current" || index === currentIndex + 1
+                          ? "queue-item-state"
+                          : "sr-only"
+                      }
+                    >
                       {queueState === "current"
                         ? "Now playing"
                         : queueState === "history"
@@ -183,50 +187,49 @@ export function QueuePane() {
                             ? "Up next"
                             : "Upcoming"}
                     </span>
-                    <span className="queue-reorder-controls">
-                      <DragHandle
-                        draggable={reorderable}
-                        disabled={!reorderable}
-                        aria-label={`Drag ${title} to reorder`}
-                        onDragStart={(event) => {
-                          draggingRef.current = item.queueId;
-                          setDraggingId(item.queueId);
-                          event.dataTransfer.effectAllowed = "move";
-                          event.dataTransfer.setData(
-                            "application/x-basis-queue-id",
-                            item.queueId,
-                          );
-                          event.dataTransfer.setData("text/plain", title);
-                        }}
-                        onDragEnd={() => {
-                          draggingRef.current = null;
-                          setDraggingId(null);
-                          setDropIndex(null);
-                        }}
-                      >
-                        <GripVertical aria-hidden="true" size={15} />
-                      </DragHandle>
-                      <IconButton
-                        aria-label={`Move ${title} up`}
-                        disabled={
-                          !reorderable || index <= Math.max(currentIndex + 1, 0)
-                        }
-                        onClick={() =>
-                          void move(item.queueId, index - 1, title)
-                        }
-                      >
-                        <ArrowUp aria-hidden="true" size={15} />
-                      </IconButton>
-                      <IconButton
-                        aria-label={`Move ${title} down`}
-                        disabled={!reorderable || index + 1 >= ordered.length}
-                        onClick={() =>
-                          void move(item.queueId, index + 1, title)
-                        }
-                      >
-                        <ArrowDown aria-hidden="true" size={15} />
-                      </IconButton>
-                    </span>
+                    {reorderable && (
+                      <span className="queue-reorder-controls">
+                        <DragHandle
+                          draggable
+                          aria-label={`Drag ${title} to reorder`}
+                          onDragStart={(event) => {
+                            draggingRef.current = item.queueId;
+                            setDraggingId(item.queueId);
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData(
+                              "application/x-basis-queue-id",
+                              item.queueId,
+                            );
+                            event.dataTransfer.setData("text/plain", title);
+                          }}
+                          onDragEnd={() => {
+                            draggingRef.current = null;
+                            setDraggingId(null);
+                            setDropIndex(null);
+                          }}
+                        >
+                          <GripVertical aria-hidden="true" size={15} />
+                        </DragHandle>
+                        <IconButton
+                          aria-label={`Move ${title} up`}
+                          disabled={index <= Math.max(currentIndex + 1, 0)}
+                          onClick={() =>
+                            void move(item.queueId, index - 1, title)
+                          }
+                        >
+                          <ArrowUp aria-hidden="true" size={15} />
+                        </IconButton>
+                        <IconButton
+                          aria-label={`Move ${title} down`}
+                          disabled={index + 1 >= ordered.length}
+                          onClick={() =>
+                            void move(item.queueId, index + 1, title)
+                          }
+                        >
+                          <ArrowDown aria-hidden="true" size={15} />
+                        </IconButton>
+                      </span>
+                    )}
                   </li>
                 );
               })}

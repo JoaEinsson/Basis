@@ -1,5 +1,5 @@
 import {
-  Columns3,
+  SlidersHorizontal,
   Grid2X2,
   List,
   MoreHorizontal,
@@ -12,6 +12,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  type CSSProperties,
   type DragEvent,
   type MouseEvent,
   type ReactNode,
@@ -40,6 +41,7 @@ import {
   DialogActions,
   EmptyState,
   FilterChip,
+  IconButton,
   LocalErrorState,
   Popover,
   RangeInput,
@@ -84,7 +86,6 @@ const FILTER_FIELDS: QueryField[] = [
   "favorite",
 ];
 const VISIBLE_TRACK_FIELDS: QueryField[] = [
-  "title",
   "artist",
   "album",
   "year",
@@ -92,6 +93,12 @@ const VISIBLE_TRACK_FIELDS: QueryField[] = [
   "duration",
   "codec",
 ];
+
+function fieldLabel(field: QueryField) {
+  if (field === "addedAt") return "Date added";
+  const label = field.replace(/[A-Z]/g, (c) => " " + c.toLowerCase());
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
 
 export function GenericView() {
   const { viewId = "" } = useParams();
@@ -116,6 +123,7 @@ export function GenericView() {
   const [error, setError] = useState<string | null>(null);
   const [filterField, setFilterField] = useState<QueryField>("artist");
   const [filterValue, setFilterValue] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
   const [activeFilter, setActiveFilter] = useState<string | null>(null);
   const [saveName, setSaveName] = useState<string | null>(null);
   const [projectionRevision, setProjectionRevision] = useState(0);
@@ -269,8 +277,9 @@ export function GenericView() {
         `${filterField}:${JSON.stringify(value)}`,
       );
       updateEntry({ query: combineExpressions(view.query, expression) });
-      setActiveFilter(`${filterField}: ${value}`);
+      setActiveFilter(`${fieldLabel(filterField)}: ${value}`);
       setFilterValue("");
+      setFilterOpen(false);
       setError(null);
     } catch (cause) {
       setError(
@@ -322,13 +331,6 @@ export function GenericView() {
         aria-labelledby="facet-title"
         onContextMenu={suppressNativeContextMenu}
       >
-        <button
-          className="back-context"
-          type="button"
-          onClick={() => navigate({ pathname: location.pathname })}
-        >
-          Back to {facetSelection.kind === "folder" ? "Folders" : "Genres"}
-        </button>
         <FacetBreadcrumb
           selection={facetSelection}
           onRoot={() => navigate({ pathname: location.pathname })}
@@ -336,8 +338,11 @@ export function GenericView() {
         />
         <div className="page-heading">
           <div>
-            <p className="page-kicker">{facetSelection.kind}</p>
-            <h1 id="facet-title">{facetSelection.value || "Library root"}</h1>
+            <h1 id="facet-title">
+              {(facetSelection.kind === "folder"
+                ? facetSelection.value.split("/").at(-1)
+                : facetSelection.value) || "Library root"}
+            </h1>
             <p className="entity-subtitle">
               {tracks.length}
               {hasMore ? "+" : ""} tracks
@@ -390,6 +395,9 @@ export function GenericView() {
     );
   }
 
+  const saveLabel = view.id.startsWith("builtin:")
+    ? "Save as View"
+    : "Save changes";
   return (
     <section
       className="page library-view"
@@ -398,23 +406,15 @@ export function GenericView() {
     >
       <div className="page-heading">
         <div>
-          <p className="page-kicker">View</p>
           <h1 id="view-title">{view.name}</h1>
         </div>
-        <button
-          className="text-action"
-          type="button"
-          onClick={() => setSaveName(view.name)}
-        >
-          <Save aria-hidden="true" size={16} />
-          {view.id.startsWith("builtin:") ? "Save as View" : "Save changes"}
-        </button>
       </div>
 
       <div className="view-toolbar" aria-label={`${view.name} controls`}>
         <span>
           {itemCount}
-          {hasMore ? "+" : ""} results
+          {hasMore ? "+" : ""}{" "}
+          {itemCount === 1 && !hasMore ? "result" : "results"}
         </span>
         {activeFilter && (
           <FilterChip
@@ -425,11 +425,14 @@ export function GenericView() {
               setActiveFilter(null);
             }}
           >
-            {activeFilter} <X aria-hidden="true" size={14} />
+            <span title={activeFilter}>{activeFilter}</span>{" "}
+            <X aria-hidden="true" size={14} />
           </FilterChip>
         )}
         <Popover
           ariaLabel="Add filter"
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
           className="filter-builder"
           trigger={
             <Button>
@@ -446,7 +449,9 @@ export function GenericView() {
               }
             >
               {FILTER_FIELDS.map((field) => (
-                <option key={field}>{field}</option>
+                <option key={field} value={field}>
+                  {fieldLabel(field)}
+                </option>
               ))}
             </SelectInput>
           </label>
@@ -461,92 +466,6 @@ export function GenericView() {
             Apply
           </button>
         </Popover>
-        <label className="compact-control">
-          Sort
-          <SelectInput
-            value={entry.sort[0]?.field ?? "title"}
-            onChange={(event) =>
-              updateEntry({
-                sort: [sortFor(event.target.value as QueryField, entry.sort)],
-              })
-            }
-          >
-            {sortFieldsFor(view.entity).map((field) => (
-              <option key={field}>{field}</option>
-            ))}
-          </SelectInput>
-        </label>
-        <label className="compact-control">
-          Group
-          <SelectInput
-            value={entry.groupBy[0] ?? ""}
-            onChange={(event) =>
-              updateEntry({
-                groupBy: event.target.value
-                  ? [event.target.value as QueryField]
-                  : [],
-              })
-            }
-          >
-            <option value="">None</option>
-            {sortFieldsFor(view.entity).map((field) => (
-              <option key={field}>{field}</option>
-            ))}
-          </SelectInput>
-        </label>
-        <label className="compact-control">
-          Density
-          <SelectInput
-            value={entry.density}
-            onChange={(event) =>
-              updateEntry({
-                density: event.target.value as ViewEntryState["density"],
-              })
-            }
-          >
-            <option value="compact">Compact</option>
-            <option value="comfortable">Comfortable</option>
-            <option value="spacious">Spacious</option>
-          </SelectInput>
-        </label>
-        {entry.layout === "grid" && (
-          <label className="cover-size-control">
-            Cover size
-            <RangeInput
-              min="128"
-              max="280"
-              value={entry.coverSize ?? 192}
-              onChange={(event) =>
-                updateEntry({ coverSize: Number(event.target.value) })
-              }
-            />
-          </label>
-        )}
-        {view.entity === "track" && (
-          <Popover
-            ariaLabel="Track columns"
-            className="column-picker"
-            trigger={
-              <Button>
-                <Columns3 aria-hidden="true" size={15} /> Columns
-              </Button>
-            }
-          >
-            {VISIBLE_TRACK_FIELDS.map((field) => (
-              <Checkbox
-                key={field}
-                checked={entry.visibleFields.includes(field)}
-                onChange={() =>
-                  updateEntry({
-                    visibleFields: toggleField(entry.visibleFields, field),
-                  })
-                }
-              >
-                {field}
-              </Checkbox>
-            ))}
-          </Popover>
-        )}
         <SegmentedControl
           ariaLabel="Representation"
           className="segmented-control"
@@ -570,6 +489,110 @@ export function GenericView() {
             },
           ]}
         />
+        <Popover
+          className="view-options"
+          ariaLabel="View options"
+          trigger={
+            <IconButton aria-label="View options" title="View options">
+              <SlidersHorizontal size={17} />
+            </IconButton>
+          }
+        >
+          <label className="compact-control">
+            Sort
+            <SelectInput
+              value={entry.sort[0]?.field ?? "title"}
+              onChange={(event) =>
+                updateEntry({
+                  sort: [sortFor(event.target.value as QueryField, entry.sort)],
+                })
+              }
+            >
+              {sortFieldsFor(view.entity).map((field) => (
+                <option key={field} value={field}>
+                  {fieldLabel(field)}
+                </option>
+              ))}
+            </SelectInput>
+          </label>
+          <label className="compact-control">
+            Group
+            <SelectInput
+              value={entry.groupBy[0] ?? ""}
+              onChange={(event) =>
+                updateEntry({
+                  groupBy: event.target.value
+                    ? [event.target.value as QueryField]
+                    : [],
+                })
+              }
+            >
+              <option value="">None</option>
+              {sortFieldsFor(view.entity).map((field) => (
+                <option key={field} value={field}>
+                  {fieldLabel(field)}
+                </option>
+              ))}
+            </SelectInput>
+          </label>
+          <label className="compact-control">
+            Density
+            <SelectInput
+              value={entry.density}
+              onChange={(event) =>
+                updateEntry({
+                  density: event.target.value as ViewEntryState["density"],
+                })
+              }
+            >
+              <option value="compact">Compact</option>
+              <option value="comfortable">Comfortable</option>
+              <option value="spacious">Spacious</option>
+            </SelectInput>
+          </label>
+          {entry.layout === "grid" &&
+            (view.entity === "album" || view.entity === "track") && (
+              <label className="cover-size-control">
+                Cover size
+                <RangeInput
+                  min="128"
+                  max="280"
+                  value={entry.coverSize ?? 192}
+                  onChange={(event) =>
+                    updateEntry({ coverSize: Number(event.target.value) })
+                  }
+                />
+              </label>
+            )}
+          {view.entity === "track" && entry.layout === "table" && (
+            <span
+              role="group"
+              aria-label="Track columns"
+              className="column-picker"
+            >
+              {VISIBLE_TRACK_FIELDS.map((field) => (
+                <Checkbox
+                  key={field}
+                  checked={entry.visibleFields.includes(field)}
+                  onChange={() =>
+                    updateEntry({
+                      visibleFields: toggleField(entry.visibleFields, field),
+                    })
+                  }
+                >
+                  {fieldLabel(field)}
+                </Checkbox>
+              ))}
+            </span>
+          )}
+        </Popover>
+        <IconButton
+          aria-label={saveLabel}
+          title={saveLabel}
+          onClick={() => setSaveName(view.name)}
+        >
+          <Save size={17} />
+        </IconButton>
       </div>
 
       {error && itemCount > 0 && (
@@ -593,11 +616,17 @@ export function GenericView() {
           onOpenFacet={openFacet}
         />
       )}
-      {!loading && items && itemCount === 0 && (
-        <EmptyState title="No results">
-          <p>This View does not match any indexed music.</p>
-        </EmptyState>
-      )}
+      {!loading &&
+        items &&
+        itemCount === 0 &&
+        (view.id === "builtin:favorites" && !activeFilter ? (
+          <EmptyState
+            title="No favorites yet"
+            action={<Link to="/views/builtin%3Atracks">Browse tracks</Link>}
+          />
+        ) : (
+          <EmptyState title="No results" />
+        ))}
       {loading && itemCount === 0 && !error && (
         <ViewLoadingState label={`Loading ${view.name.toLocaleLowerCase()}`} />
       )}
@@ -1105,7 +1134,17 @@ function PlayableTracks({
     return (
       <>
         {renderSelectionActions()}
-        <div className="track-grid" data-density={entry.density}>
+        <div
+          className="track-grid"
+          data-density={entry.density}
+          style={
+            entry.coverSize
+              ? ({
+                  "--mv-view-cover-size": `${entry.coverSize}px`,
+                } as CSSProperties)
+              : undefined
+          }
+        >
           {tracks.map((track, index) => {
             const selected = entry.selectedIds.includes(track.id);
             const playing =
@@ -1208,7 +1247,7 @@ function PlayableTracks({
         visibleFields={
           entry.layout === "list"
             ? entry.visibleFields.filter((field) =>
-                ["title", "artist"].includes(field),
+                ["title", "artist", "lastPlayed", "playCount"].includes(field),
               )
             : entry.visibleFields
         }

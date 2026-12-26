@@ -78,6 +78,10 @@ function loadThumbnail(key: string, dimension: 64 | 128 | 256 | 512) {
   const cached = thumbnailCache.get(cacheKey);
   if (cached) return cached;
   const request = getArtworkThumbnail(key, dimension).catch(() => null);
+  if (thumbnailCache.size >= 240) {
+    const oldest = thumbnailCache.keys().next();
+    if (!oldest.done) thumbnailCache.delete(oldest.value);
+  }
   thumbnailCache.set(cacheKey, request);
   return request;
 }

@@ -100,7 +100,9 @@ it("shows dirty feedback and confirms before discarding theme edits", async () =
   expect(
     screen.queryByText("Choose a built-in Theme or customize a portable copy."),
   ).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Custom Test" }),
+  );
 
   const name = await screen.findByRole("textbox", { name: "Theme name" });
   expect(screen.getByText("Saved")).toBeInTheDocument();
@@ -124,7 +126,9 @@ it("confirms before deleting a custom theme", async () => {
     followSystemAppearance: false,
   });
   render(<AppearanceEditor libraryReady />);
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Custom Test" }),
+  );
   await screen.findByRole("textbox", { name: "Theme name" });
 
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));

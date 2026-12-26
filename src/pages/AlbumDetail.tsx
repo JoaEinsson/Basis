@@ -92,7 +92,6 @@ export function AlbumDetail() {
           seed={detail.album.albumKey}
         />
         <div>
-          <p className="page-kicker">Album</p>
           <h1>{detail.album.title}</h1>
           <p className="detail-artist">{detail.album.albumArtist}</p>
           <p className="detail-metadata">
@@ -132,6 +131,7 @@ export function AlbumDetail() {
         <h2 id="album-tracks">Tracks</h2>
         {detail.tracks.length > 0 ? (
           <TrackList
+            albumArtist={detail.album.albumArtist}
             tracks={detail.tracks}
             playingTrackId={player.snapshot?.currentTrack?.track.id}
             onPlayTrack={(track) => void startAlbum(track.id)}

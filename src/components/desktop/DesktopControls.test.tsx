@@ -181,7 +181,7 @@ it("uses labels without explanatory subtext or readiness messages", async () => 
     "Keep mini-player on top",
     "Show track notifications",
   ]) {
-    const checkbox = within(settings).getByRole("checkbox", { name });
+    const checkbox = within(settings).getByRole("switch", { name });
     expect(checkbox.closest("label")).toHaveTextContent(name);
     expect(checkbox.closest("label")?.querySelector("small")).toBeNull();
   }

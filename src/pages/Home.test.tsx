@@ -66,6 +66,9 @@ describe("Home", () => {
     for (const definition of views) {
       expect(executeLibraryQuery).toHaveBeenCalledWith(
         expect.objectContaining({
+          entity:
+            definition.id === "builtin:recently-added" ? "album" : "track",
+          pageSize: definition.id === "builtin:recently-added" ? 6 : 5,
           query: definition.query,
           sort: definition.sort,
         }),
@@ -83,7 +86,10 @@ function view(id: string, name: string): ViewDefinition {
     entity: "track",
     query: { kind: "and", items: [] },
     group_by: [],
-    sort: [{ field: "title", direction: "asc" }],
+    sort:
+      id === "builtin:recently-added"
+        ? [{ field: "addedAt", direction: "desc" }]
+        : [{ field: "title", direction: "asc" }],
     layout: {
       kind: "list",
       density: "comfortable",

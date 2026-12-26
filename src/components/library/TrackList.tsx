@@ -5,10 +5,12 @@ import type { QueryField, TrackDto, ViewDensity } from "../../lib/types";
 import { useTheme } from "../../theme/ThemeProvider";
 import { resolvedTrackRowHeight } from "../../theme/cssVariables";
 import { displayTrackTitle, formatDuration } from "./format";
+import { ArtworkPlaceholder } from "./ArtworkPlaceholder";
 import { TrackActionMenu } from "./TrackActionMenu";
 
 type TrackListProps = {
   tracks: TrackDto[];
+  albumArtist?: string;
   selectedIds?: string[];
   onSelectionChange?: (ids: string[]) => void;
   density?: ViewDensity;
@@ -24,6 +26,7 @@ type TrackListProps = {
 
 export function TrackList({
   tracks,
+  albumArtist,
   selectedIds = [],
   onSelectionChange,
   density = "comfortable",
@@ -103,6 +106,21 @@ export function TrackList({
           const track = tracks[virtualRow.index];
           const isSelected = selected.has(track.id);
           const isPlaying = playingTrackId === track.id;
+          const subtitle = [
+            visibleFields.includes("artist") &&
+              track.artist !== albumArtist &&
+              (track.artist ?? "Unknown artist"),
+            visibleFields.includes("year") && track.year,
+            visibleFields.includes("genre") && track.genres.join(", "),
+            visibleFields.includes("codec") && track.codec?.toUpperCase(),
+            visibleFields.includes("lastPlayed") &&
+              track.lastPlayed != null &&
+              new Date(track.lastPlayed * 1000).toLocaleString(),
+            visibleFields.includes("playCount") &&
+              `${track.playCount} ${track.playCount === 1 ? "play" : "plays"}`,
+          ]
+            .filter(Boolean)
+            .join(" · ");
           return (
             <div
               className="track-row"
@@ -142,6 +160,7 @@ export function TrackList({
                 className="track-row-main"
                 type="button"
                 data-layout={layout}
+                data-album={albumArtist !== undefined || undefined}
                 draggable={Boolean(onAddToPlaylist)}
                 onDragStart={(event) => {
                   if (!onAddToPlaylist) return;
@@ -171,6 +190,15 @@ export function TrackList({
                 <span className="track-index">
                   {isPlaying ? (
                     <AudioLines aria-label="Now playing" size={16} />
+                  ) : albumArtist === undefined &&
+                    density !== "compact" &&
+                    track.artworkKey ? (
+                    <ArtworkPlaceholder
+                      key={track.artworkKey}
+                      title={track.album ?? track.title ?? ""}
+                      artworkKey={track.artworkKey}
+                      dimension={64}
+                    />
                   ) : (
                     virtualRow.index + 1
                   )}
@@ -179,32 +207,18 @@ export function TrackList({
                   <span className="entity-title">
                     {displayTrackTitle(track.title, track.relPath)}
                   </span>
-                  {visibleFields.includes("artist") && (
-                    <span className="entity-subtitle">
-                      {track.artist ?? "Unknown artist"}
-                      {visibleFields.includes("lastPlayed") &&
-                        track.lastPlayed != null && (
-                          <>
-                            {" "}
-                            ·{" "}
-                            {new Date(track.lastPlayed * 1000).toLocaleString()}
-                          </>
-                        )}
-                      {visibleFields.includes("playCount") && (
-                        <>
-                          {" "}
-                          · {track.playCount}{" "}
-                          {track.playCount === 1 ? "play" : "plays"}
-                        </>
-                      )}
+                  {subtitle && (
+                    <span className="entity-subtitle" title={subtitle}>
+                      {subtitle}
                     </span>
                   )}
                 </span>
-                {visibleFields.includes("album") && (
-                  <span className="track-album">
-                    {track.album ?? "Unknown album"}
-                  </span>
-                )}
+                {albumArtist === undefined &&
+                  visibleFields.includes("album") && (
+                    <span className="track-album">
+                      {track.album ?? "Unknown album"}
+                    </span>
+                  )}
                 {visibleFields.includes("duration") && (
                   <span className="track-duration">
                     {formatDuration(track.durationMs)}

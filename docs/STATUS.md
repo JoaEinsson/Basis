@@ -1,8 +1,7 @@
 # Current status
 
-Updated: 2026-10-15. Published baseline: `v0.4.0`. The prepared V1.4 source
-candidate is `0.5.0` (new desktop features, not a fixes-only patch).
-No commit, tag, push, or release was performed by the agent.
+Updated 2026-12-25. Local baseline is tag `v0.5.0`. The interface refresh
+is prepared for `v0.6.0`. Tagging and publication are pending.
 
 ## Baseline and current scope
 
@@ -14,7 +13,23 @@ No commit, tag, push, or release was performed by the agent.
 - V1.1 is partially resolved by the owner's report of acceptable startup on
   the HDD notebook after repeated startup fetching was removed. No measured
   performance budget or general optimization program is claimed.
-- Authorized work is V1.4 desktop use and integration.
+- Current work covers visual refinement across the library, player and Settings.
+
+## Interface refresh
+
+- Settings shows one section at a time and retains drafts. View options,
+  track lists, queue and player controls use fewer persistent actions and
+  separators. Home previews six recent albums and up to five tracks in
+  each of Recently Played and Favorites.
+- Lyrics follow the active line on load, resize and timing changes. Search
+  has a separate dialog. Side controls respond to hover, focus and touch.
+- Frontend passed 95 tests in 26 suites, ESLint and production build.
+  The existing Vite chunk warning remains. Rust passed Clippy, 80 library
+  tests and the signature integration test. Two device tests were ignored.
+  Retried outside the sandbox after temporary SQLite open failures.
+- Browser fixture checks covered Paper and Nocturne, Settings, View options,
+  album navigation, queue, and lyric offset and visibility at 640 × 560.
+  Native playback, WebKitGTK scrollbars and real-library visual checks remain.
 
 ## V1.4 implementation
 
@@ -34,7 +49,7 @@ No commit, tag, push, or release was performed by the agent.
   Labels, actionable failures, relevant values, and destructive consequences
   remain. The rule is explicit in [DESIGN_UX](DESIGN_UX.md#interface-copy).
 
-## Verification
+## V1.4 baseline verification
 
 On 2026-10-15:
 
@@ -72,20 +87,15 @@ On 2026-10-15:
    and an installed older-to-new signed Arch update, preserving the stable
    AppImage path, executable permission, launcher/icon, relaunch, and user data.
 
-Next priority is native V1.4 verification, not V1.5 audio features or a release
-claim based on mocks. Use the [release runbook](RELEASE_AND_SIGNING.md) for
-packaged validation; retain unresolved checks until evidence exists.
+Next verify the refreshed interface in Windows and Arch/KDE with real artwork,
+long synchronized lyrics, offsets, resizing, keyboard navigation and reduced
+motion alongside the native checks above. See the
+[release runbook](RELEASE_AND_SIGNING.md) for packaged validation.
 
 ## Release preparation
 
-The Node, Cargo, lockfile, and Tauri versions are aligned to `0.5.0`.
-[Versioned notes](releases/0.5.0.md) explicitly retain outstanding native checks;
-the final workflow applies them to the GitHub release and updater manifest.
-Release validation now requires those notes and the matching Basis lockfile
-version. CI Rust tests and Clippy use `--locked`. Existing cross-platform
-signing, stable AppImage naming, and final signature verification are unchanged.
-All listed automated checks were repeated with version `0.5.0`, including
-positive/negative tag validation and frozen Cargo metadata. Rust tests requiring
-atomic replacement of temporary files passed outside the Windows sandbox after
-its temporary-directory permissions denied those operations; no data or safety
-check was disabled. The new tag push remains the owner's release action.
+The Node, Cargo, Cargo.lock and Tauri versions match `0.6.0`.
+The [release notes](releases/0.6.0.md) feed GitHub Releases and the updater.
+Local validation passed with a simulated `v0.6.0` tag, all 10 release tests
+and frozen Cargo package metadata. CI packaging, signing and verification
+of the final Windows and Linux assets remain pending.

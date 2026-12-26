@@ -1,12 +1,5 @@
-import {
-  ArrowDown,
-  ArrowUp,
-  Eye,
-  EyeOff,
-  FolderOpen,
-  Pencil,
-  Trash2,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, FolderOpen, Pencil, Trash2 } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { AppearanceEditor } from "../components/settings/AppearanceEditor";
 import { LinuxDesktopIntegration } from "../components/settings/LinuxDesktopIntegration";
@@ -14,11 +7,30 @@ import { LyricsSettings } from "../components/settings/LyricsSettings";
 import { DesktopSettings } from "../components/settings/DesktopSettings";
 import { UpdatePanel } from "../components/settings/UpdatePanel";
 import { useLibraryContext } from "../components/shell/LibraryContext";
-import { Button, Dialog, DialogActions } from "../components/ui";
+import { Button, Dialog, DialogActions, Toggle } from "../components/ui";
 import { deleteView, saveView, setPinnedViews } from "../lib/tauri";
 import type { ViewDefinition } from "../lib/types";
 
+const sections = [
+  "Library",
+  "Appearance",
+  "Navigation",
+  "Lyrics",
+  "Desktop",
+  "Updates",
+];
+
+function displayPath(path: string) {
+  return path
+    .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+    .replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, "");
+}
+
 export function Settings() {
+  const [params, setParams] = useSearchParams();
+  const current =
+    sections.find((name) => name.toLowerCase() === params.get("section")) ??
+    sections[0];
   const {
     library,
     scan,
@@ -115,162 +127,166 @@ export function Settings() {
         </div>
       </div>
       <nav className="settings-nav" aria-label="Settings sections">
-        <SettingsSectionButton target="settings-library">
-          Library
-        </SettingsSectionButton>
-        <SettingsSectionButton target="settings-appearance">
-          Appearance
-        </SettingsSectionButton>
-        <SettingsSectionButton target="settings-navigation">
-          Navigation
-        </SettingsSectionButton>
-        <SettingsSectionButton target="settings-lyrics">
-          Lyrics
-        </SettingsSectionButton>
-        <SettingsSectionButton target="settings-desktop">
-          Desktop
-        </SettingsSectionButton>
-        <SettingsSectionButton target="settings-updates">
-          Updates
-        </SettingsSectionButton>
-      </nav>
-      <section
-        className="settings-section"
-        id="settings-library"
-        aria-labelledby="music-folder-settings"
-      >
-        <div className="settings-section-heading">
-          <div>
-            <h2 id="music-folder-settings">Music folder</h2>
-            <p>
-              {library
-                ? `Current folder: ${library.rootPath}`
-                : "Choose the folder that contains your music."}
-            </p>
-          </div>
+        {sections.map((name) => (
           <button
+            key={name}
             type="button"
-            disabled={choosingLibrary}
-            onClick={() => void chooseLibrary()}
+            aria-current={current === name ? "page" : undefined}
+            aria-controls={`panel-${name}`}
+            onClick={(event) => {
+              const canvas = event.currentTarget.closest(".main-canvas");
+              if (canvas) canvas.scrollTop = 0;
+              setParams({ section: name.toLowerCase() }, { replace: true });
+            }}
           >
-            <FolderOpen aria-hidden="true" size={16} />
-            {choosingLibrary
-              ? "Opening…"
-              : library
-                ? "Change folder…"
-                : "Add folder…"}
+            {name}
           </button>
-        </div>
-        {scan && !scan.progress.complete && !scan.error && (
-          <div className="settings-scan-status" role="status">
-            <span>
-              Indexing {scan.progress.indexed} of {scan.progress.discovered}
-            </span>
-            {scan.progress.currentTitle && (
-              <small>{scan.progress.currentTitle}</small>
-            )}
+        ))}
+      </nav>
+      <div id="panel-Library" hidden={current !== "Library"}>
+        <section
+          className="settings-section"
+          id="settings-library"
+          aria-labelledby="music-folder-settings"
+        >
+          <div className="settings-section-heading">
+            <div>
+              <h2 id="music-folder-settings">Music folder</h2>
+              <p>
+                {library
+                  ? displayPath(library.rootPath)
+                  : "Choose the folder that contains your music."}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={choosingLibrary}
+              onClick={() => void chooseLibrary()}
+            >
+              <FolderOpen aria-hidden="true" size={16} />
+              {choosingLibrary
+                ? "Opening…"
+                : library
+                  ? "Change folder…"
+                  : "Add folder…"}
+            </button>
           </div>
-        )}
-        {libraryError && (
-          <p className="inline-error" role="alert">
-            {libraryError}
-          </p>
-        )}
-      </section>
-      <AppearanceEditor libraryReady={library !== null} />
-      <DesktopSettings />
-      <section
-        className="settings-section"
-        id="settings-navigation"
-        aria-labelledby="navigation-settings"
-      >
-        <div>
-          <h2 id="navigation-settings">Primary navigation</h2>
-        </div>
-        {library === null && (
-          <p className="inline-error">Add a music folder to edit navigation.</p>
-        )}
-        {error && (
-          <p className="inline-error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="view-settings-list">
-          {views.map((view) => {
-            const pinnedIndex = pinned.findIndex(
-              (candidate) => candidate.id === view.id,
-            );
-            const custom = !view.id.startsWith("builtin:");
-            return (
-              <div className="view-setting-row" key={view.id}>
-                <span>
-                  <span className="entity-title">{view.name}</span>
-                  <span className="entity-subtitle">
-                    {custom ? "Custom View" : "Built-in View"} · {view.entity}
+          {scan && !scan.progress.complete && !scan.error && (
+            <div className="settings-scan-status" role="status">
+              <span>
+                Indexing {scan.progress.indexed} of {scan.progress.discovered}
+              </span>
+              {scan.progress.currentTitle && (
+                <small>{scan.progress.currentTitle}</small>
+              )}
+            </div>
+          )}
+          {libraryError && (
+            <p className="inline-error" role="alert">
+              {libraryError}
+            </p>
+          )}
+        </section>
+      </div>
+      <div id="panel-Appearance" hidden={current !== "Appearance"}>
+        <AppearanceEditor libraryReady={library !== null} />
+      </div>
+      <div id="panel-Desktop" hidden={current !== "Desktop"}>
+        <DesktopSettings />
+        <LinuxDesktopIntegration />
+      </div>
+      <div id="panel-Navigation" hidden={current !== "Navigation"}>
+        <section
+          className="settings-section"
+          id="settings-navigation"
+          aria-labelledby="navigation-settings"
+        >
+          <div>
+            <h2 id="navigation-settings">Primary navigation</h2>
+          </div>
+          {library === null && (
+            <p className="inline-error">
+              Add a music folder to edit navigation.
+            </p>
+          )}
+          {error && (
+            <p className="inline-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="view-settings-list">
+            {views.map((view) => {
+              const pinnedIndex = pinned.findIndex(
+                (candidate) => candidate.id === view.id,
+              );
+              const custom = !view.id.startsWith("builtin:");
+              return (
+                <div className="view-setting-row" key={view.id}>
+                  <span>
+                    <span className="entity-title">{view.name}</span>
                   </span>
-                </span>
-                <span className="row-actions">
-                  {view.pin_to_sidebar && (
-                    <>
-                      <button
-                        type="button"
-                        aria-label={`Move ${view.name} earlier`}
-                        disabled={busy || pinnedIndex === 0}
-                        onClick={() => movePinned(view, -1)}
-                      >
-                        <ArrowUp aria-hidden="true" size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move ${view.name} later`}
-                        disabled={busy || pinnedIndex === pinned.length - 1}
-                        onClick={() => movePinned(view, 1)}
-                      >
-                        <ArrowDown aria-hidden="true" size={16} />
-                      </button>
-                    </>
-                  )}
-                  {custom && (
-                    <button
-                      type="button"
-                      aria-label={`Rename ${view.name}`}
-                      disabled={busy}
-                      onClick={() => setRenaming(view)}
-                    >
-                      <Pencil aria-hidden="true" size={16} />
-                    </button>
-                  )}
-                  {custom && (
-                    <button
-                      type="button"
-                      aria-label={`Delete ${view.name}`}
-                      disabled={busy}
-                      onClick={() => setDeleting(view)}
-                    >
-                      <Trash2 aria-hidden="true" size={16} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busy || library === null}
-                    onClick={() => togglePinned(view)}
-                  >
-                    {view.pin_to_sidebar ? (
-                      <EyeOff aria-hidden="true" size={16} />
-                    ) : (
-                      <Eye aria-hidden="true" size={16} />
+                  <span className="row-actions">
+                    {view.pin_to_sidebar && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={`Move ${view.name} earlier`}
+                          disabled={busy || pinnedIndex === 0}
+                          onClick={() => movePinned(view, -1)}
+                        >
+                          <ArrowUp aria-hidden="true" size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move ${view.name} later`}
+                          disabled={busy || pinnedIndex === pinned.length - 1}
+                          onClick={() => movePinned(view, 1)}
+                        >
+                          <ArrowDown aria-hidden="true" size={16} />
+                        </button>
+                      </>
                     )}
-                    {view.pin_to_sidebar ? "Hide" : "Show"}
-                  </button>
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-      <LyricsSettings />
-      <UpdatePanel />
-      <LinuxDesktopIntegration />
+                    {custom && (
+                      <button
+                        type="button"
+                        aria-label={`Rename ${view.name}`}
+                        disabled={busy}
+                        onClick={() => setRenaming(view)}
+                      >
+                        <Pencil aria-hidden="true" size={16} />
+                      </button>
+                    )}
+                    {custom && (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${view.name}`}
+                        disabled={busy}
+                        onClick={() => setDeleting(view)}
+                      >
+                        <Trash2 aria-hidden="true" size={16} />
+                      </button>
+                    )}
+                    <Toggle
+                      aria-label={`Show ${view.name} in toolbar`}
+                      checked={view.pin_to_sidebar}
+                      disabled={busy || library === null}
+                      onChange={() => togglePinned(view)}
+                    >
+                      <span className="sr-only">{view.name}</span>
+                    </Toggle>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+      <div id="panel-Lyrics" hidden={current !== "Lyrics"}>
+        <LyricsSettings />
+      </div>
+      <div id="panel-Updates" hidden={current !== "Updates"}>
+        <UpdatePanel />
+      </div>
 
       {renaming && (
         <NameDialog
@@ -303,35 +319,6 @@ export function Settings() {
       )}
     </section>
   );
-}
-
-function SettingsSectionButton({
-  children,
-  target,
-}: {
-  children: string;
-  target: string;
-}) {
-  return (
-    <button
-      type="button"
-      aria-controls={target}
-      onClick={() => scrollToSettingsSection(target)}
-    >
-      {children}
-    </button>
-  );
-}
-
-export function scrollToSettingsSection(targetId: string) {
-  const target = document.getElementById(targetId);
-  const canvas = target?.closest<HTMLElement>(".main-canvas");
-  if (!target || !canvas) return;
-  const top =
-    target.getBoundingClientRect().top -
-    canvas.getBoundingClientRect().top +
-    canvas.scrollTop;
-  canvas.scrollTo({ top, behavior: "smooth" });
 }
 
 function NameDialog({

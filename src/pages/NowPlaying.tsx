@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Eye,
+  Captions,
+  X,
   EyeOff,
   LocateFixed,
   Minus,
@@ -15,7 +16,7 @@ import { useNavigate } from "react-router-dom";
 import { ArtworkPlaceholder } from "../components/library/ArtworkPlaceholder";
 import { displayTrackTitle } from "../components/library/format";
 import { usePlayer } from "../components/player/PlayerContext";
-import { Button, InlineStatus } from "../components/ui";
+import { Button, Dialog, IconButton, InlineStatus } from "../components/ui";
 import {
   chooseLyricsCandidate,
   clearLyricsSelection,
@@ -49,9 +50,9 @@ export function NowPlaying() {
   const [following, setFollowing] = useState(true);
   const [lyricsVisible, setLyricsVisible] = useState(readLyricsPreference);
   const lineRefs = useRef(new Map<number, HTMLButtonElement>());
+  const visibilityControl = useRef<HTMLButtonElement>(null);
+  const restoreVisibilityFocus = useRef(false);
   const lyricsScrollRef = useRef<HTMLDivElement>(null);
-  const programmaticScroll = useRef(false);
-  const scrollTimer = useRef<number | null>(null);
   const trackSectionRef = useRef<HTMLElement>(null);
   const artworkPositionRef = useRef<DOMRect | null>(null);
   const artworkTrackIdRef = useRef<string | null>(null);
@@ -104,45 +105,89 @@ export function NowPlaying() {
     return active;
   }, [resolution?.document?.lines, resolution?.offsetMs, snapshot?.positionMs]);
 
-  useEffect(() => {
-    if (!following || activeLine < 0) return;
-    const line = lineRefs.current.get(activeLine);
-    if (!line) return;
-    programmaticScroll.current = true;
-    const behavior =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth";
-    const narrow =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(max-width: 1199px)").matches;
-    if (narrow && typeof line.scrollIntoView === "function") {
-      line.scrollIntoView({ block: "center", behavior });
-    } else {
-      const scroller = lyricsScrollRef.current;
-      if (scroller && typeof scroller.scrollTo === "function") {
-        scroller.scrollTo({
-          top:
-            line.offsetTop -
-            Math.max(0, (scroller.clientHeight - line.offsetHeight) / 2),
-          behavior,
-        });
-      }
-    }
-    if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current);
-    scrollTimer.current = window.setTimeout(() => {
-      programmaticScroll.current = false;
-    }, 700);
-    return () => {
-      if (scrollTimer.current !== null)
-        window.clearTimeout(scrollTimer.current);
-    };
-  }, [activeLine, following]);
-
   const instrumental = resolution?.document?.instrumental === true;
   const showLyrics = lyricsVisible && !instrumental;
   const trackId = track?.id ?? null;
+  const requestTrack = useRef(trackId);
+  useLayoutEffect(() => {
+    requestTrack.current = trackId;
+    setLyricsActionBusy(false);
+    return () => {
+      requestTrack.current = null;
+    };
+  }, [trackId]);
+
+  useLayoutEffect(() => {
+    if (restoreVisibilityFocus.current) {
+      restoreVisibilityFocus.current = false;
+      visibilityControl.current?.focus({ preventScroll: true });
+    }
+  }, [showLyrics]);
+
+  useLayoutEffect(() => {
+    const viewport = lyricsScrollRef.current;
+    if (
+      loadingLyrics ||
+      !following ||
+      !showLyrics ||
+      !viewport ||
+      !resolution?.document?.synced
+    )
+      return;
+    const line = lineRefs.current.get(Math.max(0, activeLine));
+    if (!line) return;
+    // Only move the lyric viewport. The line's offset parent can be a different container.
+    const center = (smooth: boolean) => {
+      if (!viewport.clientHeight) return;
+      const bounds = line.getBoundingClientRect();
+      const top =
+        viewport.scrollTop +
+        bounds.top -
+        viewport.getBoundingClientRect().top -
+        Math.max(0, (viewport.clientHeight - bounds.height) / 2);
+      const reduced =
+        document.documentElement.dataset.themeReducedMotion === "true" ||
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      viewport.scrollTo?.({
+        top: Math.max(0, top),
+        behavior: smooth && !reduced ? "smooth" : "auto",
+      });
+    };
+    // Avoid traversing the whole song on mount, a long seek or a layout change.
+    const bounds = line.getBoundingClientRect();
+    const region = viewport.getBoundingClientRect();
+    center(bounds.bottom >= region.top && bounds.top <= region.bottom);
+    if (typeof ResizeObserver === "undefined") return;
+    let width = viewport.clientWidth,
+      height = viewport.clientHeight,
+      offset = line.offsetTop,
+      lineHeight = line.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      if (
+        width === viewport.clientWidth &&
+        height === viewport.clientHeight &&
+        offset === line.offsetTop &&
+        lineHeight === line.offsetHeight
+      )
+        return;
+      width = viewport.clientWidth;
+      height = viewport.clientHeight;
+      offset = line.offsetTop;
+      lineHeight = line.offsetHeight;
+      center(false);
+    });
+    observer.observe(viewport);
+    observer.observe(line);
+    if (line.parentElement) observer.observe(line.parentElement);
+    return () => observer.disconnect();
+  }, [
+    activeLine,
+    following,
+    loadingLyrics,
+    showLyrics,
+    resolution?.document,
+    resolution?.offsetMs,
+  ]);
 
   useLayoutEffect(() => {
     const section = trackSectionRef.current;
@@ -163,8 +208,8 @@ export function NowPlaying() {
     const deltaY = previousPosition.top - nextPosition.top;
     if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) return;
     if (
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      document.documentElement.dataset.themeReducedMotion === "true" ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
     ) {
       return;
     }
@@ -212,6 +257,8 @@ export function NowPlaying() {
 
   const title = displayTrackTitle(track.title, track.relPath);
   const setManualLyricsVisibility = (visible: boolean) => {
+    restoreVisibilityFocus.current =
+      visibilityControl.current?.matches(":focus-visible") ?? false;
     setLyricsVisible(visible);
     writeLyricsPreference(visible);
   };
@@ -220,14 +267,16 @@ export function NowPlaying() {
     setLyricsActionError(null);
     try {
       const next = await chooseLyricsCandidate(track.id, candidateId);
+      if (requestTrack.current !== track.id) return;
       setResolution(next);
       setManualResults(null);
       setSearchOpen(false);
       setFollowing(true);
     } catch (cause) {
-      setLyricsActionError(messageFrom(cause));
+      if (requestTrack.current === track.id)
+        setLyricsActionError(messageFrom(cause));
     } finally {
-      setLyricsActionBusy(false);
+      if (requestTrack.current === track.id) setLyricsActionBusy(false);
     }
   };
   const changeOffset = async (offsetMs: number) => {
@@ -235,6 +284,7 @@ export function NowPlaying() {
     setLyricsActionError(null);
     try {
       const preference = await setLyricsOffset(track.id, offsetMs);
+      if (requestTrack.current !== track.id) return;
       setResolution((current) =>
         current
           ? {
@@ -246,22 +296,26 @@ export function NowPlaying() {
       );
       setFollowing(true);
     } catch (cause) {
-      setLyricsActionError(messageFrom(cause));
+      if (requestTrack.current === track.id)
+        setLyricsActionError(messageFrom(cause));
     } finally {
-      setLyricsActionBusy(false);
+      if (requestTrack.current === track.id) setLyricsActionBusy(false);
     }
   };
   const resetSelection = async () => {
     setLyricsActionBusy(true);
     setLyricsActionError(null);
     try {
-      setResolution(await clearLyricsSelection(track.id));
+      const next = await clearLyricsSelection(track.id);
+      if (requestTrack.current !== track.id) return;
+      setResolution(next);
       setManualResults(null);
       setFollowing(true);
     } catch (cause) {
-      setLyricsActionError(messageFrom(cause));
+      if (requestTrack.current === track.id)
+        setLyricsActionError(messageFrom(cause));
     } finally {
-      setLyricsActionBusy(false);
+      if (requestTrack.current === track.id) setLyricsActionBusy(false);
     }
   };
 
@@ -292,19 +346,22 @@ export function NowPlaying() {
             <Music2 aria-hidden="true" size={16} /> Instrumental
           </Button>
         ) : (
-          <Button
-            className="lyrics-visibility-toggle"
-            aria-controls="now-playing-lyrics"
-            aria-expanded={showLyrics}
-            onClick={() => setManualLyricsVisibility(!lyricsVisible)}
-          >
-            {showLyrics ? (
-              <EyeOff aria-hidden="true" size={16} />
-            ) : (
-              <Eye aria-hidden="true" size={16} />
-            )}
-            {showLyrics ? "Hide lyrics" : "Show lyrics"}
-          </Button>
+          !showLyrics && (
+            <IconButton
+              className="lyrics-visibility-toggle"
+              variant="text"
+              ref={visibilityControl}
+              title="Show lyrics"
+              aria-label="Show lyrics"
+              aria-expanded={false}
+              onClick={() => {
+                setFollowing(true);
+                setManualLyricsVisibility(true);
+              }}
+            >
+              <Captions aria-hidden="true" size={22} />
+            </IconButton>
+          )
         )}
       </div>
       <div
@@ -324,16 +381,16 @@ export function NowPlaying() {
             artworkKey={track.artworkKey}
             seed={track.relPath}
           />
-          <div className="now-playing-metadata">
-            <h1 id="now-playing-title">{title}</h1>
+          <div
+            className="now-playing-metadata"
+            title={snapshot.outputDevice ?? undefined}
+          >
+            <h1 id="now-playing-title" title={title}>
+              {title}
+            </h1>
             <p>{track.artist ?? "Unknown artist"}</p>
             <p>{track.album ?? "Unknown album"}</p>
             {snapshot.outputDevice && <small>{snapshot.outputDevice}</small>}
-            {instrumental && (
-              <InlineStatus>
-                <Music2 aria-hidden="true" size={14} /> Instrumental track
-              </InlineStatus>
-            )}
           </div>
         </section>
         {showLyrics && (
@@ -342,90 +399,138 @@ export function NowPlaying() {
             className="lyrics-pane"
             aria-labelledby="lyrics-title"
           >
-            <div className="lyrics-heading">
-              <h2 id="lyrics-title">Lyrics</h2>
-              <div className="lyrics-heading-actions">
-                {!following && resolution?.document?.synced && (
-                  <button type="button" onClick={() => setFollowing(true)}>
-                    <LocateFixed aria-hidden="true" size={16} /> Resume follow
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-expanded={searchOpen}
-                  onClick={() => {
-                    setSearchOpen((open) => !open);
-                    setManualResults(null);
-                    setLyricsActionError(null);
-                  }}
+            <h2 className="sr-only" id="lyrics-title">
+              Lyrics
+            </h2>
+            <div className="lyrics-tools">
+              <IconButton
+                aria-label="Hide lyrics"
+                aria-expanded={true}
+                aria-controls="now-playing-lyrics"
+                ref={visibilityControl}
+                title="Hide lyrics"
+                onClick={() => setManualLyricsVisibility(false)}
+              >
+                <EyeOff size={18} />
+              </IconButton>
+              <IconButton
+                aria-label="Find lyrics"
+                title="Find lyrics"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setSearchOpen(true);
+                  setManualResults(null);
+                  setLyricsActionError(null);
+                }}
+              >
+                <Search size={18} />
+              </IconButton>
+              {!following && resolution?.document?.synced && (
+                <IconButton
+                  aria-label="Resume follow"
+                  title="Resume follow"
+                  onClick={() => setFollowing(true)}
                 >
-                  <Search aria-hidden="true" size={16} /> Find lyrics
-                </button>
-              </div>
-            </div>
-            {resolution?.document?.synced && (
-              <LyricsOffsetControls
-                offsetMs={resolution.offsetMs ?? 0}
-                busy={lyricsActionBusy}
-                onChange={(offsetMs) => void changeOffset(offsetMs)}
-              />
-            )}
-            {resolution?.selection && (
-              <div className="lyrics-selection-status">
-                <span>
-                  Selected LRCLIB match: {resolution.selection.trackName} ·{" "}
-                  {resolution.selection.artistName}
-                </span>
-                <button
-                  type="button"
+                  <LocateFixed size={18} />
+                </IconButton>
+              )}
+              {resolution?.selection && (
+                <IconButton
+                  aria-label="Use automatic match"
+                  title="Use automatic match"
                   disabled={lyricsActionBusy}
                   onClick={() => void resetSelection()}
                 >
-                  <RotateCcw aria-hidden="true" size={15} /> Use automatic match
-                </button>
-              </div>
+                  <RotateCcw size={18} />
+                </IconButton>
+              )}
+              {resolution?.document?.synced && (
+                <LyricsOffsetControls
+                  offsetMs={resolution.offsetMs ?? 0}
+                  busy={lyricsActionBusy}
+                  onChange={(offset) => void changeOffset(offset)}
+                />
+              )}
+            </div>
+            {resolution?.selection && (
+              <span className="sr-only">
+                Selected LRCLIB match: {resolution.selection.trackName} ·{" "}
+                {resolution.selection.artistName}
+              </span>
             )}
             {searchOpen && (
-              <LyricsSearchForm
-                trackName={track.title ?? title}
-                artistName={track.artist ?? ""}
-                albumName={track.album ?? ""}
-                durationSeconds={
-                  track.durationMs ? track.durationMs / 1000 : null
-                }
-                busy={lyricsActionBusy}
-                onSearch={async (query) => {
-                  setLyricsActionBusy(true);
+              <Dialog
+                ariaLabel="Find lyrics"
+                className="lyrics-search-dialog"
+                origin="center"
+                onClose={() => {
+                  setSearchOpen(false);
                   setLyricsActionError(null);
-                  try {
-                    setManualResults(await searchLyrics(track.id, query));
-                  } catch (cause) {
-                    setLyricsActionError(messageFrom(cause));
-                  } finally {
-                    setLyricsActionBusy(false);
-                  }
                 }}
-              />
-            )}
-            {searchOpen && manualResults && (
-              <div className="lyrics-manual-results">
-                {manualResults.candidates.length ? (
-                  <LyricsCandidates
-                    candidates={manualResults.candidates}
-                    message={manualResults.message}
-                    disabled={lyricsActionBusy}
-                    onChoose={(candidateId) =>
-                      void chooseCandidate(candidateId)
+              >
+                <div className="section-heading">
+                  <h2>Find lyrics</h2>
+                  <IconButton
+                    aria-label="Close lyrics search"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      setLyricsActionError(null);
+                    }}
+                  >
+                    <X size={18} />
+                  </IconButton>
+                </div>
+                <LyricsSearchForm
+                  trackName={track.title ?? title}
+                  artistName={track.artist ?? ""}
+                  albumName={track.album ?? ""}
+                  durationSeconds={
+                    track.durationMs ? track.durationMs / 1000 : null
+                  }
+                  busy={lyricsActionBusy}
+                  onSearch={async (query) => {
+                    setLyricsActionBusy(true);
+                    setLyricsActionError(null);
+                    try {
+                      const result = await searchLyrics(track.id, query);
+                      if (requestTrack.current === track.id)
+                        setManualResults(result);
+                    } catch (cause) {
+                      if (requestTrack.current === track.id)
+                        setLyricsActionError(messageFrom(cause));
+                    } finally {
+                      if (requestTrack.current === track.id)
+                        setLyricsActionBusy(false);
                     }
-                  />
-                ) : (
-                  <LyricsQuietState
-                    message={manualResults.message ?? "No results found"}
-                  />
+                  }}
+                />
+                {manualResults && (
+                  <div className="lyrics-manual-results">
+                    {manualResults.candidates.length ? (
+                      <LyricsCandidates
+                        candidates={manualResults.candidates}
+                        message={manualResults.message}
+                        disabled={lyricsActionBusy}
+                        onChoose={(candidateId) =>
+                          void chooseCandidate(candidateId)
+                        }
+                      />
+                    ) : (
+                      <LyricsQuietState
+                        message={manualResults.message ?? "No results found"}
+                      />
+                    )}
+                  </div>
                 )}
-              </div>
+
+                {lyricsActionError && (
+                  <p className="inline-error" role="alert">
+                    {lyricsActionError}
+                  </p>
+                )}
+              </Dialog>
             )}
-            {lyricsActionError && (
+            {!searchOpen && lyricsActionError && (
               <p className="inline-error lyrics-action-error" role="alert">
                 {lyricsActionError}
               </p>
@@ -433,8 +538,25 @@ export function NowPlaying() {
             <div
               className="lyrics-scroll"
               ref={lyricsScrollRef}
-              onScroll={() => {
-                if (!programmaticScroll.current) setFollowing(false);
+              onWheel={(event) => {
+                if (event.deltaY) setFollowing(false);
+              }}
+              onTouchMove={() => setFollowing(false)}
+              onPointerDown={(event) => {
+                if (event.target === event.currentTarget) setFollowing(false);
+              }}
+              onKeyDown={(event) => {
+                if (
+                  [
+                    "ArrowDown",
+                    "ArrowUp",
+                    "PageUp",
+                    "PageDown",
+                    "Home",
+                    "End",
+                  ].includes(event.key)
+                )
+                  setFollowing(false);
               }}
             >
               {loadingLyrics ? (
@@ -463,7 +585,8 @@ export function NowPlaying() {
                         else lineRefs.current.delete(index);
                       }}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        setFollowing(true);
                         void player.seek(
                           Math.max(
                             0,
@@ -472,8 +595,8 @@ export function NowPlaying() {
                               line.timestampMs + (resolution.offsetMs ?? 0),
                             ),
                           ),
-                        )
-                      }
+                        );
+                      }}
                     >
                       {line.text || "♪"}
                     </button>
@@ -534,30 +657,43 @@ function LyricsOffsetControls({
 }) {
   return (
     <div className="lyrics-offset-controls">
-      <span>Timing: {formatOffset(offsetMs)}</span>
+      <span className="sr-only" role="status">
+        Timing: {formatOffset(offsetMs)}
+      </span>
       <div role="group" aria-label="Lyrics synchronization timing">
         <button
           type="button"
+          title="Earlier (−0.5 s)"
           aria-label="Show lyrics half a second earlier"
           disabled={busy || offsetMs <= -15_000}
           onClick={() => onChange(Math.max(-15_000, offsetMs - 500))}
         >
-          <Minus aria-hidden="true" size={15} /> Earlier
+          <Minus aria-hidden="true" size={16} />
         </button>
         <button
           type="button"
+          aria-label="Reset lyrics timing"
+          title={offsetMs ? "Reset timing" : "On time"}
           disabled={busy || offsetMs === 0}
           onClick={() => onChange(0)}
         >
-          <RotateCcw aria-hidden="true" size={15} /> Reset
+          {offsetMs ? (
+            <span>
+              {offsetMs > 0 ? "+" : ""}
+              {(offsetMs / 1000).toFixed(1)}s
+            </span>
+          ) : (
+            <RotateCcw aria-hidden="true" size={15} />
+          )}
         </button>
         <button
           type="button"
+          title="Later (+0.5 s)"
           aria-label="Show lyrics half a second later"
           disabled={busy || offsetMs >= 15_000}
           onClick={() => onChange(Math.min(15_000, offsetMs + 500))}
         >
-          <Plus aria-hidden="true" size={15} /> Later
+          <Plus aria-hidden="true" size={16} />
         </button>
       </div>
     </div>
@@ -621,7 +757,7 @@ function LyricsSearchForm({
         />
       </label>
       <label>
-        Album <small>optional</small>
+        Album (optional)
         <input
           value={album}
           maxLength={256}
@@ -629,7 +765,7 @@ function LyricsSearchForm({
         />
       </label>
       <label>
-        Duration in seconds <small>for comparison</small>
+        Duration (seconds)
         <input
           type="number"
           min={0}

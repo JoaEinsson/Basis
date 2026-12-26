@@ -76,6 +76,35 @@ describe("TrackList actions", () => {
     ]);
   });
 
+  it("keeps guest credits while omitting redundant album labels", () => {
+    render(
+      <TrackList
+        albumArtist="Artist"
+        tracks={[
+          fixtureTrack(),
+          {
+            ...fixtureTrack("other", "Guest song"),
+            artist: "Artist ft. Guest",
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByText("Artist")).not.toBeInTheDocument();
+    expect(screen.queryByText("Album")).not.toBeInTheDocument();
+    expect(screen.getByText("Artist ft. Guest")).toBeVisible();
+  });
+
+  it("shows selected metadata independently of artist", () => {
+    render(
+      <TrackList
+        tracks={[fixtureTrack()]}
+        visibleFields={["title", "year", "genre", "codec"]}
+      />,
+    );
+    expect(screen.getByText("2026 · Test · FLAC")).toBeVisible();
+    expect(screen.queryByText("Artist")).not.toBeInTheDocument();
+  });
+
   it("announces and styles the current playing track", () => {
     render(
       <TrackList

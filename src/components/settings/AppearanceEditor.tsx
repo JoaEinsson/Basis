@@ -268,7 +268,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
     >
       <div className="settings-section-heading">
         <div>
-          <h2 id="appearance-settings">Appearance</h2>
+          <h2 id="appearance-settings">Themes</h2>
         </div>
         <button
           type="button"
@@ -325,6 +325,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
             >
               <button
                 className="theme-preview"
+                aria-pressed={active}
                 type="button"
                 disabled={busy}
                 aria-label={`Use ${item.name} for ${item.appearance} appearance`}
@@ -343,27 +344,30 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
               <div className="theme-card-label">
                 <span>
                   <strong>{item.name}</strong>
-                  <small>
-                    {item.builtIn ? "Built-in" : "Custom"} · {item.appearance}
-                  </small>
                 </span>
-                {selected && <Check aria-label="Selected" size={17} />}
+                {(active ||
+                  (selected && theme.selection?.followSystemAppearance)) && (
+                  <Check aria-label="Selected" size={17} />
+                )}
               </div>
               <div className="theme-card-actions">
                 <button
                   type="button"
                   disabled={busy}
+                  aria-label={`${item.builtIn ? "Duplicate" : "Edit"} ${item.name}`}
+                  title={item.builtIn ? "Duplicate" : "Edit"}
                   onClick={() => void beginEdit(item)}
                 >
-                  <Palette aria-hidden="true" size={15} />{" "}
-                  {item.builtIn ? "Duplicate" : "Edit"}
+                  <Palette aria-hidden="true" size={16} />
                 </button>
                 <button
                   type="button"
                   disabled={busy}
+                  title="Export"
+                  aria-label={`Export ${item.name}`}
                   onClick={() => void prepareExport(item)}
                 >
-                  <Download aria-hidden="true" size={15} /> Export
+                  <Download aria-hidden="true" size={16} />
                 </button>
               </div>
             </article>

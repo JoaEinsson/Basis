@@ -1,4 +1,3 @@
-import { ArrowUpRight } from "lucide-react";
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import type { ArtistDto, ViewDensity } from "../../lib/types";
@@ -24,16 +23,20 @@ export function ArtistGrid({
           style={{ "--mv-collection-item-index": index } as CSSProperties}
         >
           <span className="artist-monogram" aria-hidden="true">
-            {artist.name.slice(0, 1).toUpperCase()}
+            {artist.name
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((word) => word[0])
+              .join("")
+              .toUpperCase()}
           </span>
           <span>
             <span className="entity-title">{artist.name}</span>
             <span className="entity-subtitle">
-              {artist.albumCount} albums · {artist.trackCount} tracks
+              {artist.albumCount} {artist.albumCount === 1 ? "album" : "albums"}{" "}
+              · {artist.trackCount}{" "}
+              {artist.trackCount === 1 ? "track" : "tracks"}
             </span>
-          </span>
-          <span className="entity-card-action" aria-hidden="true">
-            Open artist <ArrowUpRight size={15} />
           </span>
         </Link>
       ))}

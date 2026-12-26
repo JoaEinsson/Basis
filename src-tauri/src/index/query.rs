@@ -818,6 +818,7 @@ fn validate_sort(entity: EntityKind, sorts: &[QuerySort]) -> Result<(), String> 
                     | QueryField::Artist
                     | QueryField::Year
                     | QueryField::Duration
+                    | QueryField::AddedAt
             ),
             EntityKind::Artist => matches!(sort.field, QueryField::Artist),
             EntityKind::Folder => matches!(sort.field, QueryField::Path),
@@ -883,6 +884,7 @@ fn album_order(sorts: &[QuerySort]) -> String {
                 QueryField::AlbumArtist | QueryField::Artist => "album_artist",
                 QueryField::Year => "year",
                 QueryField::Duration => "duration_ms",
+                QueryField::AddedAt => "MAX(t.added_at)",
                 _ => unreachable!(),
             };
             format!("{column} {}", sql_direction(sort.direction))
@@ -1353,6 +1355,43 @@ mod tests {
 
         database.scan_session(3).unwrap().finish().unwrap();
         assert_eq!(search_track_count(&database, library_id, "Updated"), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recent_albums_order_by_newest_track_and_paginate_by_release() {
+        let (root, database, library_id) = database_with_tracks();
+        let connection = database.connect().unwrap();
+        connection
+            .execute(
+                "UPDATE tracks SET added_at = CASE title WHEN 'Second' THEN 3 WHEN 'Unrelated' THEN 2 ELSE 1 END",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        for (page, expected) in [(0, "Even in Arcadia"), (1, "Other Album")] {
+            let result = database
+                .execute_query(
+                    library_id,
+                    QueryRequest {
+                        entity: EntityKind::Album,
+                        query: Expr::And { items: vec![] },
+                        sort: vec![super::QuerySort {
+                            field: QueryField::AddedAt,
+                            direction: SortDirection::Desc,
+                        }],
+                        page,
+                        page_size: 1,
+                    },
+                )
+                .unwrap();
+            let QueryItems::Albums(albums) = result.items else {
+                panic!("expected albums")
+            };
+            assert_eq!(albums.len(), 1);
+            assert_eq!(albums[0].title, expected);
+            assert_eq!(result.has_more, page == 0);
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

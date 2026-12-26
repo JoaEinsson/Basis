@@ -1,4 +1,4 @@
-import { Folder, Search } from "lucide-react";
+import { Folder } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Link,
@@ -100,10 +100,8 @@ export function SearchView() {
     <section className="page search-view" aria-labelledby="search-title">
       <div className="page-heading">
         <div>
-          <p className="page-kicker">Library</p>
           <h1 id="search-title">Search</h1>
         </div>
-        {query && <Badge tone="accent">{query}</Badge>}
       </div>
 
       {library === null && (
@@ -112,13 +110,7 @@ export function SearchView() {
         </EmptyState>
       )}
       {library !== null && !query && (
-        <EmptyState className="search-prompt" title="Search your library">
-          <Search aria-hidden="true" size={22} />
-          <p>
-            Find artists, albums, tracks, genres, folders, and technical
-            metadata.
-          </p>
-        </EmptyState>
+        <EmptyState className="search-prompt" title="Search your library" />
       )}
       {loading && !results && <SearchLoading />}
       {loading && results && (

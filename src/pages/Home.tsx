@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { AlbumGrid } from "../components/library/AlbumGrid";
 import { TrackList } from "../components/library/TrackList";
 import { PlaylistPicker } from "../components/playlists/PlaylistPicker";
 import { usePlayer } from "../components/player/PlayerContext";
 import { useLibraryContext } from "../components/shell/LibraryContext";
-import { EmptyState, LocalErrorState, Skeleton } from "../components/ui";
+import { LocalErrorState, Skeleton } from "../components/ui";
 import { executeLibraryQuery, setFavorite } from "../lib/tauri";
-import type { QueryItems, TrackDto, ViewDefinition } from "../lib/types";
+import type { AlbumDto, TrackDto, ViewDefinition } from "../lib/types";
 
 const HOME_SECTION_IDS = [
   "builtin:recently-added",
@@ -49,12 +50,9 @@ export function Home() {
 
   return (
     <section className="page home-page" aria-labelledby="home-title">
-      <div className="page-heading">
-        <div>
-          <p className="page-kicker">Library</p>
-          <h1 id="home-title">Home</h1>
-        </div>
-      </div>
+      <h1 id="home-title" className="sr-only">
+        Home
+      </h1>
       {sections.map((view) => (
         <HomeSection key={view.id} view={view} revision={revision} />
       ))}
@@ -71,6 +69,8 @@ function HomeSection({
 }) {
   const player = usePlayer();
   const navigate = useNavigate();
+  const recentAlbums = view.id === "builtin:recently-added";
+  const [albums, setAlbums] = useState<AlbumDto[]>([]);
   const [tracks, setTracks] = useState<TrackDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -82,15 +82,16 @@ function HomeSection({
     setLoading(true);
     setError(null);
     void executeLibraryQuery({
-      entity: view.entity,
+      entity: recentAlbums ? "album" : view.entity,
       query: view.query,
       sort: view.sort,
       page: 0,
-      pageSize: 12,
+      pageSize: recentAlbums ? 6 : 5,
     })
       .then((page) => {
         if (!active) return;
-        const items: QueryItems = page.items;
+        const { items } = page;
+        setAlbums(items.kind === "albums" ? items.items : []);
         setTracks(items.kind === "tracks" ? items.items : []);
       })
       .catch((cause: unknown) => {
@@ -108,7 +109,7 @@ function HomeSection({
     return () => {
       active = false;
     };
-  }, [retryRevision, revision, view]);
+  }, [retryRevision, revision, view, recentAlbums]);
 
   async function play(track: TrackDto) {
     const started = await player.playCollection(
@@ -130,7 +131,7 @@ function HomeSection({
           View all
         </button>
       </div>
-      {loading && tracks.length === 0 && (
+      {loading && tracks.length === 0 && albums.length === 0 && (
         <div className="home-section-loading">
           <Skeleton label={`Loading ${view.name}`} />
           <Skeleton label={`Loading ${view.name}`} />
@@ -145,21 +146,20 @@ function HomeSection({
           <p>{error}</p>
         </LocalErrorState>
       )}
-      {!loading && !error && tracks.length === 0 && (
-        <EmptyState className="home-empty-state" title={`No ${view.name}`}>
-          <p>
-            {view.id === "builtin:favorites"
-              ? "Favorite tracks appear here."
-              : view.id === "builtin:recently-played"
-                ? "Listening history appears here."
-                : "No indexed tracks yet."}
-          </p>
-        </EmptyState>
+      {!loading && !error && tracks.length === 0 && albums.length === 0 && (
+        <p className="quiet-inline-state">
+          {recentAlbums
+            ? "No albums yet"
+            : view.id === "builtin:favorites"
+              ? "No favorites yet"
+              : "No recent plays"}
+        </p>
       )}
+      {albums.length > 0 && <AlbumGrid albums={albums} />}
       {tracks.length > 0 && (
         <TrackList
           tracks={tracks}
-          density="compact"
+          density="comfortable"
           playingTrackId={player.snapshot?.currentTrack?.track.id}
           onPlayTrack={(track) => void play(track)}
           onPlayNext={(track) =>

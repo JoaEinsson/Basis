@@ -1,36 +1,50 @@
+import { createElement } from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
-import { scrollToSettingsSection } from "./Settings";
+import { Settings } from "./Settings";
 
-it("scrolls only the main canvas when navigating between Settings sections", () => {
-  const canvas = document.createElement("main");
-  canvas.className = "main-canvas";
-  Object.defineProperty(canvas, "scrollTop", { value: 120, writable: true });
-  canvas.getBoundingClientRect = vi.fn(() => rect(50));
-  const scrollTo = vi.fn();
-  canvas.scrollTo = scrollTo;
+vi.mock("../components/shell/LibraryContext", () => ({
+  useLibraryContext: () => ({
+    views: [],
+    library: { rootPath: "\\\\?\\F:\\Music" },
+  }),
+}));
+vi.mock("../components/settings/AppearanceEditor", () => ({
+  AppearanceEditor: () => createElement("input", { "aria-label": "Draft" }),
+}));
+vi.mock("../components/settings/DesktopSettings", () => ({
+  DesktopSettings: () => null,
+}));
+vi.mock("../components/settings/LinuxDesktopIntegration", () => ({
+  LinuxDesktopIntegration: () => null,
+}));
+vi.mock("../components/settings/LyricsSettings", () => ({
+  LyricsSettings: () => "Lyrics preference",
+}));
+vi.mock("../components/settings/UpdatePanel", () => ({
+  UpdatePanel: () => "Version",
+}));
 
-  const target = document.createElement("section");
-  target.id = "settings-updates";
-  target.getBoundingClientRect = vi.fn(() => rect(430));
-  canvas.append(target);
-  document.body.append(canvas);
-
-  scrollToSettingsSection("settings-updates");
-
-  expect(scrollTo).toHaveBeenCalledWith({ top: 500, behavior: "smooth" });
-  canvas.remove();
+it("shows one settings section at a time and preserves the appearance draft", () => {
+  render(createElement(MemoryRouter, {}, createElement(Settings)));
+  expect(screen.getByText("F:\\Music")).toBeVisible();
+  const select = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  select("Appearance");
+  fireEvent.change(screen.getByLabelText("Draft"), {
+    target: { value: "Edited" },
+  });
+  select("Lyrics");
+  expect(screen.getByText("Lyrics preference")).toBeVisible();
+  expect(screen.getByText("Version")).not.toBeVisible();
+  select("Updates");
+  expect(screen.getByText("Lyrics preference")).not.toBeVisible();
+  expect(screen.getByText("Version")).toBeVisible();
+  select("Appearance");
+  expect(screen.getByDisplayValue("Edited")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Appearance" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
 });
-
-function rect(top: number): DOMRect {
-  return {
-    bottom: top,
-    height: 0,
-    left: 0,
-    right: 0,
-    top,
-    width: 0,
-    x: 0,
-    y: top,
-    toJSON: () => ({}),
-  };
-}

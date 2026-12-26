@@ -1,5 +1,6 @@
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Button, Checkbox, TextInput } from "../ui";
+import { Button, Toggle, TextInput } from "../ui";
 import { fileRegistration } from "../../lib/tauri";
 import type { FileRegistration, ShortcutAction } from "../../lib/types";
 import { useDesktop } from "../desktop/DesktopContext";
@@ -82,7 +83,7 @@ export function DesktopSettings() {
           Open mini-player
         </Button>
       </div>
-      <Checkbox
+      <Toggle
         className="desktop-checkbox"
         checked={prefs.restorePosition}
         disabled={desktop.busy}
@@ -94,8 +95,8 @@ export function DesktopSettings() {
         }
       >
         Restore saved playback position
-      </Checkbox>
-      <Checkbox
+      </Toggle>
+      <Toggle
         className="desktop-checkbox"
         checked={prefs.miniAlwaysOnTop}
         disabled={desktop.busy}
@@ -107,8 +108,8 @@ export function DesktopSettings() {
         }
       >
         Keep mini-player on top
-      </Checkbox>
-      <Checkbox
+      </Toggle>
+      <Toggle
         className="desktop-checkbox"
         checked={prefs.trackNotifications}
         disabled={desktop.busy}
@@ -120,12 +121,10 @@ export function DesktopSettings() {
         }
       >
         Show track notifications
-      </Checkbox>
-      <div className="settings-section-heading">
-        <div>
+      </Toggle>
+      {registration?.supported && (
+        <div className="settings-section-heading">
           <h3>Open With</h3>
-        </div>
-        {registration?.supported && (
           <Button
             disabled={registering}
             onClick={() => void register(!registration.registered)}
@@ -134,8 +133,8 @@ export function DesktopSettings() {
               ? "Remove from Open With"
               : "Add to Open With"}
           </Button>
-        )}
-      </div>
+        </div>
+      )}
       <div className="settings-section-heading">
         <div>
           <h3>Keyboard shortcuts</h3>
@@ -179,11 +178,12 @@ export function DesktopSettings() {
               }}
             />
             <Button
+              title="Clear shortcut"
               aria-label={`Clear ${SHORTCUT_LABELS[b.action]} shortcut`}
               disabled={desktop.busy || !b.chord}
               onClick={() => bind(b.action, "")}
             >
-              Clear
+              <X aria-hidden="true" size={15} />
             </Button>
           </div>
         ))}

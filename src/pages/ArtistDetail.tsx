@@ -86,7 +86,6 @@ export function ArtistDetail() {
         <ArrowLeft aria-hidden="true" size={17} /> Back
       </button>
       <header className="artist-header">
-        <p className="page-kicker">Artist</p>
         <h1>{detail.artist.name}</h1>
         <p className="detail-metadata">
           {detail.artist.albumCount} albums · {detail.artist.trackCount} tracks

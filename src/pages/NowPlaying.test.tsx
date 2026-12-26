@@ -94,6 +94,43 @@ describe("Now Playing lyrics", () => {
     await waitFor(() => expect(mocks.seekPlayback).toHaveBeenCalledWith(2_000));
   });
 
+  it("recenters within the lyrics pane after timing changes and only suspends for manual scrolling", async () => {
+    mocks.setLyricsOffset.mockResolvedValue({ offsetMs: 500, selection: null });
+    renderNowPlaying();
+    const line = await screen.findByRole("button", { name: "First line" });
+    const viewport = line.closest<HTMLElement>(".lyrics-scroll")!;
+    Object.defineProperty(viewport, "clientHeight", { value: 200 });
+    viewport.scrollTop = 100;
+    viewport.scrollTo = vi.fn();
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({
+      ...layoutRect(0),
+      top: 60,
+      bottom: 260,
+      height: 200,
+    });
+    vi.spyOn(line, "getBoundingClientRect").mockReturnValue({
+      ...layoutRect(0),
+      top: 220,
+      bottom: 260,
+      height: 40,
+    });
+    fireEvent.scroll(viewport);
+    expect(screen.queryByRole("button", { name: "Resume follow" })).toBeNull();
+    fireEvent.wheel(viewport, { deltaY: 50 });
+    expect(
+      screen.getByRole("button", { name: "Resume follow" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show lyrics half a second later" }),
+    );
+    await waitFor(() =>
+      expect(viewport.scrollTo).toHaveBeenCalledWith(
+        expect.objectContaining({ top: 180 }),
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Resume follow" })).toBeNull();
+  });
+
   it("keeps provider failures quiet and retryable", async () => {
     mocks.resolveLyrics.mockRejectedValueOnce(new Error("Network unavailable"));
     renderNowPlaying();

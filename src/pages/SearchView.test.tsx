@@ -51,7 +51,13 @@ describe("SearchView", () => {
       await screen.findByRole("heading", { name: "Artists" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Albums" })).toBeInTheDocument();
-    expect(screen.getAllByText("Sleep Token").length).toBeGreaterThan(1);
+    expect(screen.getByRole("link", { name: /^Sleep Token/ })).toHaveAttribute(
+      "href",
+      "/artists/artist-id",
+    );
+    expect(
+      screen.getByRole("link", { name: /Even in Arcadia.*Sleep Token/ }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Even in Arcadia")).toBeInTheDocument();
   });
 

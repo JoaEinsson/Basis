@@ -148,6 +148,11 @@ Built-ins are immutable `ViewDefinition` values supplied by the app and rendered
 by the same `GenericView`. Saving a change to a built-in means duplicating it to
 `.musiclib/views/`, never mutating the embedded definition.
 
+Home reuses the Recently Added filter and sort for a six-album preview.
+Album sorting by `addedAt` uses the newest matching track per album
+(`MAX(t.added_at)`) with the existing stable path tie-breaker before pagination.
+The full Recently Added View still lists individual tracks.
+
 Global search is a Query Service projection, not a frontend-only FTS list. It
 returns entity-grouped results with deterministic ranking tiers and relationship
 expansion under D75. For example, an artist match projects related album and
