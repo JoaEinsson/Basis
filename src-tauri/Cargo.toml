@@ -24,7 +24,7 @@ lofty = "0.25"
 notify = "8"
 palette = { version = "0.7", default-features = false, features = ["std"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-rusqlite = { version = "0.40", features = ["bundled", "modern_sqlite"] }
+rusqlite = { version = "0.41", features = ["bundled", "modern_sqlite"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 specta = { version = "2.0.0-rc.25", features = ["derive", "uuid"] }
@@ -36,7 +36,8 @@ tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
-tauri-plugin-updater = "=2.10.0"
+# Our signed NSIS and AppImage assets are direct binaries, never ZIP archives.
+tauri-plugin-updater = { version = "=2.10.0", default-features = false, features = ["rustls-tls"] }
 tauri-specta = { version = "2.0.0-rc.25", features = ["derive", "typescript"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
 tempfile = "3.27"
