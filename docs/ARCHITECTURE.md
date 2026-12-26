@@ -151,9 +151,10 @@ Rebuilds process validated events one at a time and retain UUIDs for
 deduplication instead of keeping a second copy of every full event.
 The disposable indexed_plays table stores one resolved play per event ID,
 with the relative path and timestamp. Updates share the transaction that
-projects track statistics. Library insights joins these events to the current
-catalog for time ranges and ranks primary artists and albums on the first
-page. Reports return up to 50 rows per page. Listening history uses a
+projects track statistics. Separate report kinds join these events to the
+current catalog for a time range. Rankings reads only the top primary artists
+and albums. History reads the count and paginated plays without ranking.
+Reports return up to 50 rows per page. Listening history uses a
 timestamp and event ID cursor so new plays cannot shift the next page.
 Duplicate candidates share a normalized title, the primary artist's Unicode
 comparison key and durations within two seconds. Numbering conflicts are scoped to album and
@@ -235,6 +236,9 @@ The shell owns a compact top toolbar, optional View toolbar, main canvas,
 optional temporary context pane, and persistent bottom transport. There is no
 permanent left navigation sidebar. The schema v1 `workspace.sidebar` field is a
 compatibility name for the ordered pinned Views displayed in the top toolbar.
+Playlists and Insights are direct library links outside that saved list.
+The menu and the history shortcut open `/history`. It shares the report
+component with `/insights` and keeps its own period and pagination state.
 
 Page identity is a discriminated navigation state, reflected in routes and
 history entries. An entry stores or can restore its View/search/detail identity,

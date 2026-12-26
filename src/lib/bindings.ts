@@ -449,7 +449,7 @@ export type Ranking = {
 
 export type RepeatMode = "off" | "track" | "queue";
 
-export type ReportKind = "history" | "duplicates" | "metadata" | "collections";
+export type ReportKind = "history" | "rankings" | "duplicates" | "metadata" | "collections";
 
 export type ReportRow = {
 	track: TrackDto,

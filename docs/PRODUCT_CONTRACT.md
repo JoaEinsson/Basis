@@ -50,6 +50,9 @@ here before implementation; listing it in the roadmap does not silently change i
   permanent left sidebar. Search is an entity-aware main-canvas state distinct
   from the command palette. Back/Forward restores navigation; automatic playback
   never steals canvas focus.
+- Playlists and the Insights icon are direct toolbar destinations alongside
+  pinned Views. Listening history has its own page (menu or Ctrl+H). Insights
+  shows rankings and library reports without repeating the listening log.
 - Layout owns structure and transitions. The Theme Engine owns all visual
   treatment through semantic tokens, including motion. Themes are sparse,
   non-executable JSON, with no CSS/JS/HTML or remote URLs.

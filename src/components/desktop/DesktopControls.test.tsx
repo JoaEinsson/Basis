@@ -124,7 +124,7 @@ it.each(["menu", "shortcut"])(
     });
     if (source === "menu") fireEvent.click(history);
     else fireEvent.keyDown(window, { key: "h", code: "KeyH", ctrlKey: true });
-    expect(await screen.findByText("/insights")).toBeVisible();
+    expect(await screen.findByText("/history")).toBeVisible();
   },
 );
 it("keeps the canvas mounted and its state when the same player enters and leaves mini mode", async () => {

@@ -278,6 +278,7 @@ export function handleFixtureCommand(
       return { kind: "text", value: String(payload.input ?? "") };
     case "library_insights": {
       const history = payload.kind === "history";
+      const rankings = payload.kind === "rankings";
       const rows = history
         ? tracks.map((track, i) => ({
             track,
@@ -292,7 +293,7 @@ export function handleFixtureCommand(
         cursor: null,
         total: rows.length,
         rows,
-        artists: history
+        artists: rankings
           ? [
               {
                 name: artists[0].name,
@@ -302,7 +303,7 @@ export function handleFixtureCommand(
               },
             ]
           : [],
-        albums: history
+        albums: rankings
           ? [
               {
                 name: albums[0].title,

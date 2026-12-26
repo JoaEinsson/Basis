@@ -128,7 +128,7 @@ The desktop shell has four possible regions:
 ```text
 +---------------------------------------------------------------------+
 | APP TOOLBAR                                                         |
-| Basis  Back Forward  [pinned Views...]                  Search More |
+| Basis  Back Forward  [pinned Views...] Playlists  Insights Search ⋯ |
 +---------------------------------------------------------------------+
 | OPTIONAL VIEW TOOLBAR                                               |
 | result count / filters / grouping / sorting / representation        |
@@ -162,7 +162,9 @@ From left to right, the toolbar contains:
 - a compact Basis mark/name;
 - Back and Forward controls;
 - ordered user-pinned Views in the available center space;
+- Playlists, reduced to a labeled icon on narrow windows;
 - a compact overflow for pinned Views that do not fit;
+- an Insights chart icon;
 - Search;
 - optional context controls when relevant;
 - the application overflow menu.

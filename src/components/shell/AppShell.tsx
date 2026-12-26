@@ -1,8 +1,10 @@
 import {
   ArrowLeft,
   ArrowRight,
+  ChartNoAxesColumn,
   Command,
   FolderOpen,
+  ListMusic,
   MoreHorizontal,
   Search,
   Settings2,
@@ -73,8 +75,10 @@ export function AppShell() {
   const canvasRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const setPaletteOpen = useNavigationStore((state) => state.setPaletteOpen);
-  const visibleViewCount = useVisibleViewCount();
   const searchActive = location.pathname === "/search";
+  const indexing =
+    scan !== null && !scan.progress.complete && scan.error === null;
+  const visibleViewCount = useVisibleViewCount(searchActive, indexing);
   const routeDirection = useRouteDirection(location.key, location.pathname);
 
   const refreshViews = useCallback(async () => {
@@ -317,20 +321,30 @@ export function AppShell() {
                   </div>
                   <PinnedNavigation
                     activeViewId={activeViewId}
+                    showPlaylists={!!library}
                     overflowViews={overflowViews}
                     visibleViews={visibleViews}
                     onNavigate={(path) => navigate(path)}
                   />
                   <WindowChrome>
                     <div className="toolbar-actions">
-                      {scan !== null &&
-                        !scan.progress.complete &&
-                        scan.error === null && (
-                          <InlineStatus className="inline-scan-status">
-                            Indexing {scan.progress.indexed} of{" "}
-                            {scan.progress.discovered}
-                          </InlineStatus>
-                        )}
+                      {indexing && (
+                        <InlineStatus className="inline-scan-status">
+                          Indexing {scan.progress.indexed} of{" "}
+                          {scan.progress.discovered}
+                        </InlineStatus>
+                      )}
+                      {library && (
+                        <Tooltip label="Insights">
+                          <NavLink
+                            className="toolbar-insights"
+                            to="/insights"
+                            aria-label="Insights"
+                          >
+                            <ChartNoAxesColumn aria-hidden="true" size={19} />
+                          </NavLink>
+                        </Tooltip>
+                      )}
                       <div
                         className="toolbar-search-shell"
                         data-active={searchActive || undefined}
@@ -404,24 +418,6 @@ export function AppShell() {
                               <Settings2 aria-hidden="true" size={16} />{" "}
                               Settings
                             </MenuItem>
-                            <MenuItem
-                              onClick={() => {
-                                close();
-                                navigate("/playlists");
-                              }}
-                            >
-                              Playlists
-                            </MenuItem>
-                            {library && (
-                              <MenuItem
-                                onClick={() => {
-                                  close();
-                                  navigate("/insights");
-                                }}
-                              >
-                                Library insights
-                              </MenuItem>
-                            )}
                             <DesktopMenuItems close={close} />
                           </>
                         )}
@@ -467,11 +463,13 @@ export function AppShell() {
 
 function PinnedNavigation({
   activeViewId,
+  showPlaylists,
   onNavigate,
   overflowViews,
   visibleViews,
 }: {
   activeViewId: string | null;
+  showPlaylists: boolean;
   onNavigate: (path: string) => void;
   overflowViews: ViewDefinition[];
   visibleViews: ViewDefinition[];
@@ -479,9 +477,12 @@ function PinnedNavigation({
   const navigationRef = useRef<HTMLElement>(null);
   const linkRefs = useRef<Array<HTMLAnchorElement | null>>([]);
   const [indicator, setIndicator] = useState({ left: 0, width: 0 });
-  const activeIndex = visibleViews.findIndex(
-    (view) => view.id === activeViewId,
-  );
+  const { pathname } = useLocation();
+  const activeIndex =
+    showPlaylists &&
+    (pathname === "/playlists" || pathname.startsWith("/playlists/"))
+      ? visibleViews.length
+      : visibleViews.findIndex((view) => view.id === activeViewId);
   const overflowActive = overflowViews.some((view) => view.id === activeViewId);
 
   useLayoutEffect(() => {
@@ -497,6 +498,8 @@ function PinnedNavigation({
     if (typeof ResizeObserver === "undefined" || !navigationRef.current) return;
     const observer = new ResizeObserver(measure);
     observer.observe(navigationRef.current);
+    const active = linkRefs.current[activeIndex];
+    if (active) observer.observe(active);
     return () => observer.disconnect();
   }, [activeIndex, visibleViews]);
 
@@ -521,10 +524,25 @@ function PinnedNavigation({
           }}
           key={view.id}
           to={viewPath(view.id)}
+          title={view.name}
         >
           {view.name}
         </NavLink>
       ))}
+      {showPlaylists && (
+        <NavLink
+          className="toolbar-playlists"
+          ref={(element) => {
+            linkRefs.current[visibleViews.length] = element;
+          }}
+          to="/playlists"
+          aria-label="Playlists"
+          title="Playlists"
+        >
+          <ListMusic aria-hidden="true" size={18} />
+          <span>Playlists</span>
+        </NavLink>
+      )}
       {overflowViews.length > 0 && (
         <ToolbarMenu active={overflowActive} ariaLabel="More library Views">
           {(close) => (
@@ -606,22 +624,28 @@ function ToolbarMenu({
   );
 }
 
-function useVisibleViewCount() {
-  const [count, setCount] = useState(() =>
-    viewCountForWidth(window.innerWidth),
-  );
-  useEffect(() => {
-    const update = () => setCount(viewCountForWidth(window.innerWidth));
+function useVisibleViewCount(searchActive: boolean, indexing: boolean) {
+  function count() {
+    const width = window.innerWidth;
+    if (width < 800) return 0;
+    // Reserve space for the expanding search field and the wide-window scan label.
+    const search = searchActive ? Math.min(width * 0.25, 384) - 108 : 0;
+    const available = width - search - (indexing && width >= 1200 ? 228 : 0);
+    if (available >= 1120) return 6;
+    if (available >= 940) return 4;
+    if (available >= 850) return 3;
+    if (available >= 770) return 2;
+    if (available >= 680) return 1;
+    return 0;
+  }
+  const [visible, setVisible] = useState(count);
+  useLayoutEffect(() => {
+    const update = () => setVisible(count());
+    update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, []);
-  return count;
-}
-
-function viewCountForWidth(width: number) {
-  if (width >= 1200) return 6;
-  if (width >= 800) return 3;
-  return 0;
+  }, [searchActive, indexing]);
+  return visible;
 }
 
 function viewPath(id: string) {

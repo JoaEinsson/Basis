@@ -190,6 +190,66 @@ describe("Basis definitive shell", () => {
     ).toHaveLength(0);
   });
 
+  it("keeps Playlists and Insights in the toolbar, separate from the history menu", async () => {
+    mocks.getLibraryStatus.mockResolvedValueOnce({ rootInstanceHash: "root" });
+    renderShell();
+    const playlists = await screen.findByRole("link", { name: "Playlists" });
+    const insights = screen.getByRole("link", { name: "Insights" });
+    expect(insights.querySelector("svg")).toBeInTheDocument();
+    fireEvent.click(playlists);
+    expect(playlists).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("current-location")).toHaveTextContent(
+      "/playlists",
+    );
+    fireEvent.click(insights);
+    expect(insights).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("current-location")).toHaveTextContent(
+      "/insights",
+    );
+    fireEvent.click(screen.getByLabelText("Application menu"));
+    expect(
+      screen.queryByRole("menuitem", { name: /playlists|insights/i }),
+    ).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Listening history" }),
+    );
+    expect(screen.getByTestId("current-location")).toHaveTextContent(
+      "/history",
+    );
+    expect(insights).not.toHaveAttribute("aria-current");
+  });
+
+  it("keeps the current playlist and Insights reachable when Views overflow", async () => {
+    const width = window.innerWidth;
+    mocks.getLibraryStatus.mockResolvedValueOnce({ rootInstanceHash: "root" });
+    render(
+      <MemoryRouter initialEntries={["/playlists/example"]}>
+        <Routes>
+          <Route path="/" element={<AppShell />}>
+            <Route path="playlists/:playlistId" element={<LocationProbe />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("link", { name: "Albums" });
+    try {
+      window.innerWidth = 640;
+      fireEvent.resize(window);
+      expect(screen.getByRole("link", { name: "Playlists" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(screen.getByRole("link", { name: "Insights" })).toBeVisible();
+      fireEvent.click(
+        screen.getByRole("button", { name: "More library Views" }),
+      );
+      expect(screen.getByRole("menuitem", { name: "Albums" })).toBeVisible();
+    } finally {
+      window.innerWidth = width;
+      fireEvent.resize(window);
+    }
+  });
+
   it("moves the pinned navigation representation to the active View", async () => {
     render(
       <MemoryRouter initialEntries={["/views/builtin%3Aalbums"]}>
@@ -455,6 +515,9 @@ function renderShell() {
         <Route path="/" element={<AppShell />}>
           <Route index element={<p>Library canvas</p>} />
           <Route path="search" element={<h1>Search</h1>} />
+          <Route path="playlists" element={<LocationProbe />} />
+          <Route path="insights" element={<LocationProbe />} />
+          <Route path="history" element={<LocationProbe />} />
           <Route path="views/:viewId" element={<LocationProbe />} />
         </Route>
       </Routes>

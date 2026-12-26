@@ -31,6 +31,10 @@ function RouteErrorPage() {
   );
 }
 
+const loadReport = async () => ({
+  Component: (await import("../pages/Insights")).Insights,
+});
+
 export const router = createHashRouter([
   {
     path: "/",
@@ -65,12 +69,8 @@ export const router = createHashRouter([
         path: "artists/:artistKey",
         element: <ArtistDetail />,
       },
-      {
-        path: "insights",
-        lazy: async () => ({
-          Component: (await import("../pages/Insights")).Insights,
-        }),
-      },
+      { path: "insights", lazy: loadReport },
+      { path: "history", lazy: loadReport },
       {
         path: "playlists",
         lazy: async () => ({

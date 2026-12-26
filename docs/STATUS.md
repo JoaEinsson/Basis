@@ -1,8 +1,7 @@
 # Current status
 
-The latest local tag is [v0.6.2](releases/0.6.2.md) at `42b8ec0`.
-[0.7.0](releases/0.7.0.md) is prepared locally. Tag validation and all 10
-release tests passed. Public notes now cover changes only.
+The latest local tag is [v0.7.0](releases/0.7.0.md) at `7f2f48e`.
+The navigation changes below are newer than that tag.
 
 ## Desktop integration
 
@@ -16,7 +15,12 @@ release tests passed. Public notes now cover changes only.
   login after removing the download, and lyric hover, focus and touch.
   This WSL installation lacks Cargo and WebKitGTK.
 
-## Library insights
+## Insights and library navigation
+
+- Playlists and the Insights icon are on the toolbar. Listening history
+  opens separately via the menu or Ctrl+H. Rankings and history query
+  independently. Edge fixtures passed toolbar fit checks at eight widths
+  from 640 to 1440 px with Paper search open and Nocturne Insights.
 
 - Visual rules and combined filters share the existing query engine. Tests
   cover a 10,001-track query, editable later pages, saved filter removal,
@@ -24,9 +28,9 @@ release tests passed. Public notes now cover changes only.
   both history entry points and a new play inserted between pages.
 - Next, compare the counts against a real library before and after a rescan.
   Check a saved rule after restart and review multi-disc albums on Arch/KDE.
-- Frontend passed 118 tests, type checking, build, ESLint and Prettier.
-  Rust passed 99 library tests, the updater signature test, rustfmt and
-  Clippy. Five opt-in benchmarks/audio tests were skipped.
+- Frontend passed 120 tests, type checking, build, ESLint and Prettier.
+  Rust passed 99 library tests with a short Windows temp path and rustfmt.
+  Five opt-in benchmarks/audio tests were skipped.
 
 ## V1.1 performance
 

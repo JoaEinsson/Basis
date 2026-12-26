@@ -7,6 +7,7 @@ use specta::Type;
 #[serde(rename_all = "camelCase")]
 pub enum ReportKind {
     History,
+    Rankings,
     Duplicates,
     Metadata,
     Collections,
@@ -136,11 +137,12 @@ impl IndexDatabase {
             cursor: None,
         };
         let (source, order) = match kind {
+            ReportKind::Rankings => {
+                report.albums = ranking(&tx, library, from, until, false).map_err(sql_error)?;
+                report.artists = ranking(&tx, library, from, until, true).map_err(sql_error)?;
+                return Ok(report);
+            }
             ReportKind::History => {
-                if cursor.is_none() {
-                    report.albums = ranking(&tx, library, from, until, false).map_err(sql_error)?;
-                    report.artists = ranking(&tx, library, from, until, true).map_err(sql_error)?;
-                }
                 report.total = tx
                     .query_row(
                         &format!("SELECT COUNT(*) {PLAYS} {PERIOD}"),

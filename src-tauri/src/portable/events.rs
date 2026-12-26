@@ -456,7 +456,19 @@ mod tests {
                 .unwrap();
             assert_eq!(report.total, count);
             assert_eq!(report.rows.len(), count as usize);
-            assert_eq!(report.albums.len(), count as usize);
+            assert!(report.albums.is_empty() && report.artists.is_empty());
+            let rankings = database
+                .insights(
+                    library_id,
+                    crate::index::query::ReportKind::Rankings,
+                    Some(from),
+                    at + 100.0,
+                    0,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(rankings.albums.len(), count as usize);
+            assert!(rankings.rows.is_empty() && rankings.cursor.is_none());
         }
 
         let database_path = database.path().to_path_buf();

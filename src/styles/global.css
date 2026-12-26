@@ -1144,7 +1144,7 @@ kbd {
   align-items: center;
   gap: var(--mv-space-1);
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow: visible;
 }
 
@@ -1175,7 +1175,35 @@ kbd {
   border-radius: var(--mv-shape-radius-control);
   color: var(--mv-color-text-secondary);
   font-size: var(--mv-font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.primary-navigation > .toolbar-playlists {
+  flex: none;
+}
+
+.toolbar-playlists svg {
+  display: none;
+}
+
+.toolbar-insights {
+  display: grid;
+  place-items: center;
+  width: var(--mv-control-height);
+  height: var(--mv-control-height);
+  border-radius: var(--mv-shape-radius-control);
+  color: var(--mv-color-text-secondary);
+}
+
+.toolbar-insights:hover {
+  background: var(--mv-color-bg-hover);
+  color: var(--mv-color-text-primary);
+}
+
+.toolbar-insights.active {
+  color: var(--mv-color-accent);
 }
 
 .primary-navigation > a:hover,
@@ -1197,7 +1225,7 @@ kbd {
   display: flex;
   height: 100%;
   min-width: 0;
-  flex: 1;
+  flex: 1 0 auto;
   align-items: center;
 }
 
@@ -4010,6 +4038,24 @@ button.list-entity {
   }
 }
 
+@media (max-width: 959px) {
+  .primary-navigation > .toolbar-playlists {
+    display: grid;
+    place-items: center;
+    width: var(--mv-control-height);
+    height: var(--mv-control-height);
+    padding: 0;
+  }
+
+  .toolbar-playlists svg {
+    display: block;
+  }
+
+  .toolbar-playlists span {
+    display: none;
+  }
+}
+
 @media (max-width: 799px) {
   .app-toolbar {
     gap: var(--mv-space-1);
@@ -4017,12 +4063,8 @@ button.list-entity {
 
   .brand-lockup > span:last-child,
   .toolbar-search-trigger span,
-  .history-controls button:last-child {
+  .history-controls > .ui-tooltip-anchor:last-child {
     display: none;
-  }
-
-  .primary-navigation {
-    flex: 0;
   }
 
   .toolbar-search-shell {

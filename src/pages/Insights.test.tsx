@@ -18,9 +18,11 @@ vi.mock("../components/library/ArtworkPlaceholder", () => ({
 it("links ranked artists, changes periods and ignores stale responses", async () => {
   report.mockReset();
   let finish: (data: unknown) => void = () => {};
-  const history = handleFixtureCommand("library_insights", { kind: "history" });
+  const rankings = handleFixtureCommand("library_insights", {
+    kind: "rankings",
+  });
   report
-    .mockResolvedValueOnce(history)
+    .mockResolvedValueOnce(rankings)
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -31,7 +33,7 @@ it("links ranked artists, changes periods and ignores stale responses", async ()
       handleFixtureCommand("library_insights", { kind: "duplicates" }),
     );
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/insights"]}>
       <Insights />
     </MemoryRouter>,
   );
@@ -42,6 +44,10 @@ it("links ranked artists, changes periods and ignores stale responses", async ()
     "href",
     expect.stringContaining("/albums/"),
   );
+  expect(report.mock.calls[0][0]).toBe("rankings");
+  expect(screen.getByRole("heading", { name: "Insights" })).toBeVisible();
+  expect(screen.queryByText("Listening history")).not.toBeInTheDocument();
+  expect(screen.queryByText("Signal Bloom")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Period"), { target: { value: "7" } });
   await waitFor(() => expect(report).toHaveBeenCalledTimes(2));
   const [, start, end] = report.mock.calls[1];
@@ -50,7 +56,7 @@ it("links ranked artists, changes periods and ignores stale responses", async ()
   expect(
     await screen.findByText("No possible duplicates."),
   ).toBeInTheDocument();
-  finish(history);
+  finish(rankings);
   await waitFor(() =>
     expect(screen.queryByText("Top albums")).not.toBeInTheDocument(),
   );
@@ -92,11 +98,20 @@ it("uses the last event cursor and holds the period across pages", async () => {
     .mockResolvedValueOnce({ ...sample, hasMore: true, cursor })
     .mockResolvedValue({ ...sample, artists: [], albums: [] });
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/history"]}>
       <Insights />
     </MemoryRouter>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  const next = await screen.findByRole("button", { name: "Next" });
+  expect(
+    screen.getByRole("heading", { name: /Listening history/ }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("navigation", { name: "Insights" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText("Top artists")).not.toBeInTheDocument();
+  expect(screen.getByText("Signal Bloom")).toBeVisible();
+  fireEvent.click(next);
   await screen.findByRole("button", { name: "Previous" });
   expect(report.mock.calls[1]).toEqual([
     "history",

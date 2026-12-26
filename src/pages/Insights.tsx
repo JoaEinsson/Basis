@@ -21,13 +21,15 @@ import type {
   ReportRow,
 } from "../lib/types";
 
-const tabs: Record<ReportKind, string> = {
-  history: "Listening history",
+type InsightTab = Exclude<ReportKind, "history">;
+const tabs: Record<InsightTab, string> = {
+  rankings: "Rankings",
   collections: "Compilations & multi-disc",
   duplicates: "Possible duplicates",
   metadata: "Metadata",
 };
 const empty: Record<ReportKind, string> = {
+  rankings: "No rankings in this period.",
   history: "No plays in this period.",
   collections: "No compilations or multi-disc albums.",
   duplicates: "No possible duplicates.",
@@ -86,22 +88,31 @@ export function Insights() {
   const player = usePlayer();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") as ReportKind;
-  const kind = Object.hasOwn(tabs, tab) ? tab : "history";
-  const days = periods.find((d) => String(d) === params.get("days")) ?? 30;
   const location = useLocation();
+  const tab = params.get("tab") as InsightTab;
+  const kind =
+    location.pathname === "/history"
+      ? "history"
+      : Object.hasOwn(tabs, tab)
+        ? tab
+        : "rankings";
+  const timed = kind === "history" || kind === "rankings";
+  const title = kind === "history" ? "Listening history" : "Insights";
+  const days = periods.find((d) => String(d) === params.get("days")) ?? 30;
   const history = location.state as {
     cursors: LibraryReport["cursor"][];
     until: number;
   } | null;
-  const cursors = history?.cursors ?? [];
+  const cursors = kind === "history" ? (history?.cursors ?? []) : [];
   const page =
     kind === "history"
       ? cursors.length
-      : Math.min(
-          100000,
-          Math.max(0, Math.trunc(Number(params.get("page")) || 0)),
-        );
+      : kind === "rankings"
+        ? 0
+        : Math.min(
+            100000,
+            Math.max(0, Math.trunc(Number(params.get("page")) || 0)),
+          );
   const cursor = cursors.at(-1) ?? null;
   const [refreshTime, setRefreshTime] = useState(Date.now);
   const until =
@@ -120,14 +131,14 @@ export function Insights() {
   useEffect(() => {
     const refresh = (event: Event) => {
       const kinds = (event as CustomEvent<{ kinds?: string[] }>).detail?.kinds;
-      if (kinds && !kinds.includes("audio") && kind !== "history") return;
+      if (kinds && !kinds.includes("audio") && !timed) return;
       if (kind === "history" && page > 0) return;
       setRefreshTime(Date.now());
     };
     window.addEventListener("basis:library-projection-changed", refresh);
     return () =>
       window.removeEventListener("basis:library-projection-changed", refresh);
-  }, [kind, page]);
+  }, [kind, page, timed]);
   useEffect(() => {
     if (!libraryKey) return;
     let current = true;
@@ -156,7 +167,11 @@ export function Insights() {
         ? [...cursors, report.cursor]
         : cursors.slice(0, offset);
     setParams(
-      { tab: next, days: String(range), page: String(offset) },
+      {
+        ...(next === "history" ? {} : { tab: next }),
+        days: String(range),
+        page: String(offset),
+      },
       {
         replace: true,
         state: {
@@ -175,8 +190,13 @@ export function Insights() {
   return (
     <article className="page insights">
       <header className="page-heading">
-        <h1>Library insights</h1>
-        {kind === "history" && (
+        <h1>
+          {title}
+          {kind === "history" && report && report.total > 0 && (
+            <small> · {report.total}</small>
+          )}
+        </h1>
+        {timed && (
           <select
             aria-label="Period"
             value={days}
@@ -190,52 +210,71 @@ export function Insights() {
           </select>
         )}
       </header>
-      <nav aria-label="Library insights">
-        {(Object.keys(tabs) as ReportKind[]).map((t) => (
-          <button key={t} aria-pressed={kind === t} onClick={() => change(t)}>
-            {tabs[t]}
-          </button>
-        ))}
-      </nav>
+      {kind !== "history" && (
+        <nav aria-label="Insights">
+          {(Object.keys(tabs) as InsightTab[]).map((t) => (
+            <button key={t} aria-pressed={kind === t} onClick={() => change(t)}>
+              {tabs[t]}
+            </button>
+          ))}
+        </nav>
+      )}
       {error ? (
         <LocalErrorState
-          title="Could not load library insights"
+          title={
+            kind === "history"
+              ? "Could not load listening history"
+              : "Could not load insights"
+          }
           onRetry={() => setRetry((r) => r + 1)}
         >
           {null}
         </LocalErrorState>
       ) : !report ? (
-        <Skeleton label="Loading library insights" />
+        <Skeleton
+          label={
+            kind === "history"
+              ? "Loading listening history"
+              : "Loading insights"
+          }
+        />
+      ) : kind === "rankings" ? (
+        report.artists.length + report.albums.length > 0 ? (
+          <div className="insight-ranks">
+            <Rankings items={report.artists} kind="artists" />
+            <Rankings items={report.albums} kind="albums" />
+          </div>
+        ) : (
+          <p>{empty.rankings}</p>
+        )
       ) : (
         <>
-          {report.artists.length + report.albums.length > 0 && (
-            <div className="insight-ranks">
-              <Rankings items={report.artists} kind="artists" />
-              <Rankings items={report.albums} kind="albums" />
+          {(kind !== "history" || page > 0 || report.hasMore) && (
+            <div className="page-heading">
+              {kind !== "history" && (
+                <h2>
+                  {tabs[kind]}{" "}
+                  {report.total > 0 && <small> · {report.total}</small>}
+                </h2>
+              )}
+              {(page > 0 || report.hasMore) && (
+                <div className="page-actions">
+                  <Button
+                    disabled={!page}
+                    onClick={() => change(kind, days, page - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    disabled={!report.hasMore}
+                    onClick={() => change(kind, days, page + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              )}
             </div>
           )}
-          <div className="page-heading">
-            <h2>
-              {tabs[kind]}{" "}
-              {report.total > 0 && <small> · {report.total}</small>}
-            </h2>
-            {(page > 0 || report.hasMore) && (
-              <div className="page-actions">
-                <Button
-                  disabled={!page}
-                  onClick={() => change(kind, days, page - 1)}
-                >
-                  Previous
-                </Button>
-                <Button
-                  disabled={!report.hasMore}
-                  onClick={() => change(kind, days, page + 1)}
-                >
-                  Next
-                </Button>
-              </div>
-            )}
-          </div>
           {!report.rows.length && (
             <p>{page ? "No more results." : empty[kind]}</p>
           )}
@@ -307,7 +346,9 @@ export function Insights() {
               </button>
             );
           })}
-          {player.error && <p role="alert">{player.error}</p>}
+          {kind === "history" && player.error && (
+            <p role="alert">{player.error}</p>
+          )}
         </>
       )}
     </article>
