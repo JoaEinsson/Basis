@@ -218,11 +218,11 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         break;
       case "seekForward":
         void player.seek(
-          Math.min((s.positionMs ?? 0) + 10_000, s.durationMs ?? 0),
+          Math.min(player.clock.read() + 10_000, s.durationMs ?? 0),
         );
         break;
       case "seekBackward":
-        void player.seek(Math.max((s.positionMs ?? 0) - 10_000, 0));
+        void player.seek(Math.max(player.clock.read() - 10_000, 0));
         break;
     }
   };

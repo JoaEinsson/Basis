@@ -359,6 +359,8 @@ export function handleFixtureCommand(
       }
       return playerSnapshot;
     }
+    case "lyrics_cancel":
+      return null;
     case "lyrics_resolve":
     case "lyrics_search":
     case "lyrics_choose_candidate":

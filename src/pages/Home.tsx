@@ -54,7 +54,11 @@ export function Home() {
         Home
       </h1>
       {sections.map((view) => (
-        <HomeSection key={view.id} view={view} revision={revision} />
+        <HomeSection
+          key={library.rootInstanceHash + view.id}
+          view={view}
+          revision={revision}
+        />
       ))}
     </section>
   );

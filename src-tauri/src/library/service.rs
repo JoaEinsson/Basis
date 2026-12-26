@@ -12,10 +12,7 @@ use crate::{
     domain::track::{LibraryStatus, LibrarySummary, ScanProgress},
     index::db::IndexDatabase,
     local_settings::recent_library_roots,
-    portable::{
-        events::rebuild_projection, manifest::ensure_layout, paths::resolve_inside_root,
-        workspace::ensure_workspace,
-    },
+    portable::{manifest::ensure_layout, paths::resolve_inside_root, workspace::ensure_workspace},
 };
 use tauri::{AppHandle, Manager};
 
@@ -46,10 +43,10 @@ pub fn open_library(
         .join(manifest.library_id.to_string())
         .join(&root_instance_hash)
         .join("index.sqlite3");
-    let database = IndexDatabase::open_for_library(database_path, manifest.library_id)?;
-    rebuild_projection(&canonical_root, &database)?;
+    let (database, track_count) =
+        IndexDatabase::open_for_library(database_path, manifest.library_id)?;
     let artwork_cache_dir = app_cache_dir.join("basis").join("artwork");
-    let track_count = u32::try_from(database.track_count()?).unwrap_or(u32::MAX);
+    let track_count = u32::try_from(track_count).unwrap_or(u32::MAX);
     let root_path = canonical_root
         .to_str()
         .ok_or_else(|| "Selected library path must be valid UTF-8".to_owned())?
@@ -146,6 +143,21 @@ mod tests {
     };
 
     use super::open_library;
+
+    #[test]
+    fn missing_library_can_be_reopened_after_the_folder_returns() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("absent");
+        let data = temp.path().join("appdata");
+        let cache = temp.path().join("cache");
+        assert!(open_library(root.clone(), &data, &cache).is_err());
+        assert!(!root.exists());
+        fs::create_dir(&root).unwrap();
+        let library = open_library(root.clone(), &data, &cache).unwrap();
+        assert_eq!(library.summary.track_count, 0);
+        let restored = open_library(root, &data, &cache).unwrap();
+        assert_eq!(library.summary.library_id, restored.summary.library_id);
+    }
 
     #[test]
     fn copied_roots_with_one_library_id_get_distinct_local_indexes() {

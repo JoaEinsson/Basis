@@ -1774,6 +1774,13 @@ input:not([type="range"]):not([type="checkbox"]) {
   transform: scale(var(--mv-motion-scale-artwork-hover));
 }
 
+/* Let the engine skip offscreen layout and paint while keeping the
+   complete keyboard/focus order and the responsive grid geometry. */
+.artist-grid:not([data-short-collection]) .artist-entity {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(3.2rem + 2 * var(--mv-space-2));
+}
+
 .album-artwork {
   width: 100%;
   margin-bottom: var(--mv-space-2);

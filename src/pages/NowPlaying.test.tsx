@@ -7,7 +7,11 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PlayerProvider } from "../components/player/PlayerContext";
+import {
+  PlayerProvider,
+  usePlayer,
+  useProgress,
+} from "../components/player/PlayerContext";
 import type { PlayerSnapshot, PlayerTrackChangedEvent } from "../lib/types";
 
 const mocks = vi.hoisted(() => ({
@@ -198,6 +202,49 @@ describe("Now Playing lyrics", () => {
       ),
     );
     expect(await screen.findByText("Chosen line")).toBeInTheDocument();
+  });
+
+  it("keeps queue consumers out of progress renders", async () => {
+    const queueRender = vi.fn();
+    function QueueRead() {
+      usePlayer();
+      queueRender();
+      return null;
+    }
+    function Clock() {
+      return <span>{useProgress()}</span>;
+    }
+    render(
+      <PlayerProvider initialSnapshot={snapshot()}>
+        <Clock />
+        <QueueRead />
+      </PlayerProvider>,
+    );
+    await waitFor(() => expect(mocks.onPlayerState).toHaveBeenCalled());
+    const publish = mocks.onPlayerState.mock.calls.at(-1)![0];
+    const before = queueRender.mock.calls.length;
+    for (const positionMs of [1750, 2000, 2250, 2500])
+      act(() => publish({ ...snapshot(), positionMs }));
+    expect(screen.getByText("2500")).toBeInTheDocument();
+    expect(queueRender).toHaveBeenCalledTimes(before);
+  });
+
+  it("cancels a pending resolution when the lyrics panel closes", async () => {
+    mocks.resolveLyrics.mockImplementationOnce(() => new Promise(() => {}));
+    renderNowPlaying();
+    await waitFor(() => expect(mocks.resolveLyrics).toHaveBeenCalled());
+    const signal = mocks.resolveLyrics.mock.calls.at(-1)![2] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Hide lyrics" }));
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("defers hidden lyric requests until shown", async () => {
+    window.localStorage.setItem("basis.now-playing.lyrics-visible", "false");
+    renderNowPlaying();
+    expect(mocks.resolveLyrics).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Show lyrics" }));
+    expect(await screen.findByText("First line")).toBeInTheDocument();
   });
 
   it("persists the manual lyrics visibility preference locally", async () => {

@@ -1,6 +1,6 @@
 # Current product contract
 
-Published baseline: Basis 0.4.0. This is
+Published baseline: Basis 0.6.0. This is
 the active summary, not a new specification or permission to implement every
 roadmap item.
 

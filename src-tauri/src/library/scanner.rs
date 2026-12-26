@@ -1,7 +1,7 @@
 use std::{
     fs,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use ignore::WalkBuilder;
@@ -11,6 +11,7 @@ use lofty::{
 };
 use uuid::Uuid;
 
+use super::artwork::ArtworkBatch;
 use crate::{
     domain::metadata::album_key,
     domain::track::{IndexedTrack, ScanProgress},
@@ -29,20 +30,47 @@ pub enum IncrementalIndexOutcome {
     Failed,
 }
 
+#[cfg(test)]
 pub fn scan_library<F>(
     root: &Path,
     library_id: Uuid,
     database: &IndexDatabase,
     artwork_cache_dir: &Path,
-    mut publish: F,
+    publish: F,
 ) -> Result<ScanProgress, String>
 where
     F: FnMut(&ScanProgress),
 {
+    scan_while(
+        root,
+        library_id,
+        database,
+        artwork_cache_dir,
+        publish,
+        || true,
+    )
+}
+
+pub fn scan_while(
+    root: &Path,
+    library_id: Uuid,
+    database: &IndexDatabase,
+    artwork_cache_dir: &Path,
+    mut publish: impl FnMut(&ScanProgress),
+    current: impl Fn() -> bool,
+) -> Result<ScanProgress, String> {
+    let mut artwork = ArtworkBatch::new(artwork_cache_dir);
     let marker = epoch_millis(SystemTime::now());
     let session = database.scan_session(marker)?;
     let mut progress = ScanProgress::default();
     publish(&progress);
+    let mut last_update = Instant::now();
+    let mut report = |progress: &ScanProgress| {
+        if last_update.elapsed() >= Duration::from_millis(150) {
+            publish(progress);
+            last_update = Instant::now();
+        }
+    };
 
     let mut walker = WalkBuilder::new(root);
     walker
@@ -54,12 +82,15 @@ where
         .filter_entry(|entry| entry.file_name() != ".musiclib");
 
     for entry in walker.build() {
+        if !current() {
+            return Err("Scan superseded".to_owned());
+        }
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
                 progress.failed = progress.failed.saturating_add(1);
                 progress.current_path = Some(format!("Scanner entry error: {error}"));
-                publish(&progress);
+                report(&progress);
                 continue;
             }
         };
@@ -78,7 +109,7 @@ where
             Err(error) => {
                 progress.failed = progress.failed.saturating_add(1);
                 progress.current_path = Some(error);
-                publish(&progress);
+                report(&progress);
                 continue;
             }
         };
@@ -93,7 +124,7 @@ where
                     0,
                     &format!("Could not read file metadata: {error}"),
                 )?;
-                publish(&progress);
+                report(&progress);
                 continue;
             }
         };
@@ -112,7 +143,7 @@ where
                 rel_path.clone(),
                 file_size,
                 mtime_ns,
-                artwork_cache_dir,
+                &mut artwork,
             ) {
                 Ok(track) => {
                     progress.current_title = track.title.clone();
@@ -129,11 +160,16 @@ where
         if progress.discovered > 0 && progress.discovered % 32 == 0 {
             session.flush_batch()?;
         }
-        publish(&progress);
+        report(&progress);
     }
 
-    session.finish()?;
-    database.reproject_album_identities(library_id)?;
+    if !current() {
+        return Err("Scan superseded".to_owned());
+    }
+    let removed = session.finish()?;
+    if removed || progress.indexed > 0 || database.album_identity_projection_is_stale()? {
+        database.reproject_album_identities(library_id)?;
+    }
     progress.complete = true;
     progress.current_path = None;
     progress.current_title = None;
@@ -147,7 +183,7 @@ fn read_track(
     rel_path: String,
     file_size: i64,
     mtime_ns: i64,
-    artwork_cache_dir: &Path,
+    artwork: &mut ArtworkBatch<'_>,
 ) -> Result<IndexedTrack, String> {
     let tagged_file = lofty::read_from_path(path)
         .map_err(|error| format!("Could not parse metadata: {error}"))?;
@@ -208,7 +244,7 @@ fn read_track(
         date_year,
         compilation,
     );
-    let artwork_key = cache_artwork(tag, &rel_path, file_size, mtime_ns, artwork_cache_dir);
+    let artwork_key = cache_artwork(tag, &rel_path, file_size, mtime_ns, artwork);
 
     Ok(IndexedTrack {
         id: Uuid::new_v5(&library_id, rel_path.as_bytes()),
@@ -262,14 +298,15 @@ fn cache_artwork(
     relative_path: &str,
     file_size: i64,
     mtime_ns: i64,
-    cache_dir: &Path,
+    artwork: &mut ArtworkBatch<'_>,
 ) -> Option<String> {
     let picture = tag.and_then(|tag| tag.pictures().first())?;
     let bytes = picture.data();
     if bytes.is_empty() || bytes.len() > MAX_EMBEDDED_ARTWORK_BYTES {
         return None;
     }
-    super::artwork::cache_embedded_artwork(bytes, relative_path, file_size, mtime_ns, cache_dir)
+    artwork
+        .cache(bytes, relative_path, file_size, mtime_ns)
         .ok()
 }
 
@@ -287,7 +324,7 @@ pub fn reindex_audio_path(
     root: &Path,
     library_id: Uuid,
     database: &IndexDatabase,
-    artwork_cache_dir: &Path,
+    artwork: &mut ArtworkBatch<'_>,
     path: &Path,
 ) -> Result<IncrementalIndexOutcome, String> {
     let rel_path = normalize_from_absolute(root, path)?;
@@ -314,7 +351,7 @@ pub fn reindex_audio_path(
         rel_path.clone(),
         file_size,
         mtime_ns,
-        artwork_cache_dir,
+        artwork,
     ) {
         Ok(track) => {
             session.upsert_track(&track)?;
@@ -345,7 +382,7 @@ pub fn reindex_audio_tree(
     root: &Path,
     library_id: Uuid,
     database: &IndexDatabase,
-    artwork_cache_dir: &Path,
+    artwork: &mut ArtworkBatch<'_>,
     path: &Path,
 ) -> Result<(), String> {
     remove_indexed_path_prefix(root, database, path)?;
@@ -369,7 +406,7 @@ pub fn reindex_audio_tree(
         {
             continue;
         }
-        reindex_audio_path(root, library_id, database, artwork_cache_dir, entry.path())?;
+        reindex_audio_path(root, library_id, database, artwork, entry.path())?;
     }
     Ok(())
 }
@@ -408,7 +445,9 @@ mod tests {
 
     use crate::{index::db::IndexDatabase, portable::manifest::ensure_layout};
 
-    use super::{reindex_audio_path, reindex_audio_tree, scan_library, IncrementalIndexOutcome};
+    use super::{
+        reindex_audio_path, reindex_audio_tree, scan_library, ArtworkBatch, IncrementalIndexOutcome,
+    };
 
     #[test]
     fn scanner_isolates_invalid_files_and_skips_musiclib_and_symlinks() {
@@ -434,6 +473,66 @@ mod tests {
         assert_eq!(progress.failed, 1);
         assert_eq!(database.track_count().unwrap(), 0);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "isolated filesystem and SQLite performance probe"]
+    fn measure_scan() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("music");
+        fs::create_dir(&root).unwrap();
+        write_tagged_wav(&root.join("0.wav"));
+        for i in 1..500 {
+            fs::copy(root.join("0.wav"), root.join(format!("{i}.wav"))).unwrap();
+        }
+        let db = IndexDatabase::open(temp.path().join("index.sqlite3")).unwrap();
+        let id = Uuid::new_v4();
+        for i in 0..3 {
+            let mut events = 0;
+            let start = std::time::Instant::now();
+            let p =
+                scan_library(&root, id, &db, &temp.path().join("art"), |_| events += 1).unwrap();
+            println!(
+                "scan 500 WAV pass {i}: {:?}, {events} progress events",
+                start.elapsed()
+            );
+            assert_eq!(p.indexed + p.skipped_unchanged, 500);
+        }
+    }
+
+    #[test]
+    fn interrupted_batches_are_reprojected_without_removing_unvisited_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("music");
+        let art = temp.path().join("art");
+        fs::create_dir(&root).unwrap();
+        let id = Uuid::new_v4();
+        let (db, _) =
+            IndexDatabase::open_for_library(temp.path().join("index.sqlite3"), id).unwrap();
+        for i in 0..42 {
+            write_tagged_wav(&root.join(format!("{i}.wav")));
+        }
+        let visits = std::cell::Cell::new(0);
+        assert!(super::scan_while(
+            &root,
+            id,
+            &db,
+            &art,
+            |_| {},
+            || {
+                visits.set(visits.get() + 1);
+                visits.get() <= 36
+            }
+        )
+        .is_err());
+        assert_eq!(db.track_count().unwrap(), 32);
+        assert!(db.album_identity_projection_is_stale().unwrap());
+        let p = scan_library(&root, id, &db, &art, |_| {}).unwrap();
+        assert_eq!(p.skipped_unchanged, 32);
+        assert_eq!(db.track_count().unwrap(), 42);
+        assert!(!db.album_identity_projection_is_stale().unwrap());
+        assert!(super::scan_while(&root, id, &db, &art, |_| {}, || false).is_err());
+        assert_eq!(db.track_count().unwrap(), 42);
     }
 
     #[test]
@@ -482,6 +581,72 @@ mod tests {
             Some("Offline Title".to_owned())
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tracks_with_shared_embedded_art_keep_distinct_readable_covers_after_rescan() {
+        use crate::library::artwork::read_cached_thumbnail;
+        use lofty::picture::{Picture, PictureType};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("music");
+        fs::create_dir(&root).unwrap();
+        let cache = temp.path().join("art");
+        let index = temp.path().join("index.sqlite3");
+        let id = Uuid::new_v4();
+        let first = root.join("a.flac");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../fixtures/library-a/Odd Structure/two.flac"),
+            &first,
+        )
+        .unwrap();
+        let mut tag = Tag::new(TagType::VorbisComments);
+        tag.insert_text(ItemKey::AlbumTitle, "Gallery".to_owned());
+        tag.insert_text(ItemKey::TrackArtist, "Artist".to_owned());
+        let mut cover = Picture::from_reader(&mut std::io::Cursor::new(include_bytes!(
+            "../../icons/128x128.png"
+        )))
+        .unwrap();
+        cover.set_pic_type(PictureType::CoverFront);
+        tag.push_picture(cover);
+        tag.save_to_path(&first, WriteOptions::default()).unwrap();
+        fs::copy(&first, root.join("b.flac")).unwrap();
+
+        let (db, _) = IndexDatabase::open_for_library(index.clone(), id).unwrap();
+        let initial = scan_library(&root, id, &db, &cache, |_| {}).unwrap();
+        assert_eq!(initial.indexed, 2);
+        let (db, count) = IndexDatabase::open_for_library(index, id).unwrap();
+        assert_eq!(count, 2);
+        let warm = scan_library(&root, id, &db, &cache, |_| {}).unwrap();
+        assert_eq!(warm.skipped_unchanged, 2);
+        let track = db
+            .tracks_by_paths(&["a.flac".to_owned()])
+            .unwrap()
+            .pop()
+            .unwrap()
+            .unwrap();
+        let key = db
+            .track_destinations(track.id, id)
+            .unwrap()
+            .album_key
+            .unwrap();
+        let detail = db.album_detail(key).unwrap().unwrap();
+        assert_eq!(detail.tracks.len(), 2);
+        let keys = detail
+            .tracks
+            .iter()
+            .map(|t| t.artwork_key.as_deref().unwrap())
+            .collect::<Vec<_>>();
+        assert_ne!(keys[0], keys[1]);
+        assert!(keys.contains(&detail.album.artwork_key.as_deref().unwrap()));
+        for size in [64, 128, 256, 512] {
+            let read = |key| read_cached_thumbnail(&cache, key, size).unwrap().unwrap();
+            let bytes = read(keys[0]);
+            assert_eq!(bytes, read(keys[1]));
+            let image =
+                image::load_from_memory_with_format(&bytes, image::ImageFormat::WebP).unwrap();
+            assert_eq!((image.width(), image.height()), (size, size));
+        }
     }
 
     #[test]
@@ -548,15 +713,16 @@ mod tests {
         let database = IndexDatabase::open(root.join("index.sqlite3")).unwrap();
         let library_id = Uuid::new_v4();
         let cache = root.join("artwork-cache");
+        let mut batch = ArtworkBatch::new(&cache);
 
         write_tagged_wav(&path);
         assert_eq!(
-            reindex_audio_path(&root, library_id, &database, &cache, &path).unwrap(),
+            reindex_audio_path(&root, library_id, &database, &mut batch, &path).unwrap(),
             IncrementalIndexOutcome::Indexed
         );
         assert_eq!(database.track_count().unwrap(), 1);
         assert_eq!(
-            reindex_audio_path(&root, library_id, &database, &cache, &path).unwrap(),
+            reindex_audio_path(&root, library_id, &database, &mut batch, &path).unwrap(),
             IncrementalIndexOutcome::Unchanged
         );
 
@@ -565,7 +731,7 @@ mod tests {
         assert!(tag.insert_text(ItemKey::TrackArtist, "Offline Artist".to_owned()));
         tag.save_to_path(&path, WriteOptions::default()).unwrap();
         assert_eq!(
-            reindex_audio_path(&root, library_id, &database, &cache, &path).unwrap(),
+            reindex_audio_path(&root, library_id, &database, &mut batch, &path).unwrap(),
             IncrementalIndexOutcome::Indexed
         );
         assert_eq!(
@@ -575,7 +741,7 @@ mod tests {
 
         fs::remove_file(&path).unwrap();
         assert_eq!(
-            reindex_audio_path(&root, library_id, &database, &cache, &path).unwrap(),
+            reindex_audio_path(&root, library_id, &database, &mut batch, &path).unwrap(),
             IncrementalIndexOutcome::Removed
         );
         assert_eq!(database.track_count().unwrap(), 0);
@@ -594,7 +760,7 @@ mod tests {
             &root,
             Uuid::new_v4(),
             &database,
-            &root.join("artwork-cache"),
+            &mut ArtworkBatch::new(&root.join("artwork-cache")),
             &album,
         )
         .unwrap();

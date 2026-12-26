@@ -1,7 +1,7 @@
 # Basis roadmap
 
-Published baseline: 0.4.0, including V1.2/V1.3 after MVP and P0–P8.
-Current authorized work: V1.4 desktop use and integration.
+Published baseline: 0.6.0, including V1.2–V1.4 and the interface refresh.
+Current authorized work: V1.1 performance across the library and player.
 
 The next program improves everyday playback, lyrics, and desktop integration
 without sacrificing local-first behavior or responsiveness on modest hardware.
@@ -17,10 +17,11 @@ verified release cut is ready; do not bump versions just for this roadmap.
 
 ### V1.1 — Startup performance and reliability
 
-Partially resolved: on 2026-10-15 the owner reported acceptable performance
-on the reference HDD notebook and attributed the prior delay to fetching at
-every startup. This is real-use feedback, not a measured performance budget.
-Further optimization remains deferred until a reproducible issue warrants it.
+The owner reported better startup after repeated fetching was removed.
+The current pass covers watcher events, indexing and history, playback,
+read coalescing, thumbnails and grids, lyrics, rendering, and measurement.
+See [performance evidence](PERFORMANCE.md) for the Windows comparison and
+remaining Arch/KDE validation. No cross-platform budget has been agreed.
 
 - Measure cold/warm launch, time to responsive shell and usable library,
   database open/query/projection work, peak memory, and UI stalls separately.

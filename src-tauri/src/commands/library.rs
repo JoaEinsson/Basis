@@ -13,7 +13,7 @@ use tauri_specta::Event;
 use crate::{
     app_state::AppState,
     domain::track::{LibrarySummary, ScanProgress},
-    library::{scanner::scan_library, service::open_library, watcher::start_library_watcher},
+    library::{scanner::scan_while, service::open_library, watcher::start_library_watcher},
     local_settings::remember_library_root,
     player::service::PlayerService,
     portable::events::rebuild_projection,
@@ -75,7 +75,7 @@ pub fn library_status(state: State<'_, AppState>) -> Result<Option<LibrarySummar
 
 #[tauri::command]
 #[specta::specta]
-pub fn artwork_thumbnail(
+pub async fn artwork_thumbnail(
     state: State<'_, AppState>,
     artwork_key: String,
     dimension: u32,
@@ -83,14 +83,18 @@ pub fn artwork_thumbnail(
     let library = state
         .active_library()?
         .ok_or_else(|| "Choose a music folder before loading artwork".to_owned())?;
-    crate::library::artwork::read_cached_thumbnail(
-        &library.artwork_cache_dir,
-        &artwork_key,
-        dimension,
-    )
-    .map(|thumbnail| {
-        thumbnail.map(|bytes| format!("data:image/webp;base64,{}", STANDARD.encode(bytes)))
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::library::artwork::read_cached_thumbnail(
+            &library.artwork_cache_dir,
+            &artwork_key,
+            dimension,
+        )
+        .map(|thumbnail| {
+            thumbnail.map(|bytes| format!("data:image/webp;base64,{}", STANDARD.encode(bytes)))
+        })
     })
+    .await
+    .map_err(|e| format!("Artwork worker failed: {e}"))?
 }
 
 async fn choose_folder(app: &AppHandle) -> Result<Option<PathBuf>, String> {
@@ -117,12 +121,15 @@ pub(crate) fn start_scan(app: AppHandle, state: AppState, generation: u64) {
             Ok(Some(active)) => active,
             Ok(None) | Err(_) => return,
         };
-        let scan_result = scan_library(
+        let scan_result = scan_while(
             &active.root,
             active.summary.library_id,
             &active.database,
             &active.artwork_cache_dir,
             |progress| {
+                if progress.complete {
+                    return;
+                }
                 if let Ok(Some(summary)) = state.update_progress(generation, progress.clone()) {
                     let _ = LibraryScanEvent {
                         summary,
@@ -132,8 +139,23 @@ pub(crate) fn start_scan(app: AppHandle, state: AppState, generation: u64) {
                     .emit(&app);
                 }
             },
+            || state.is_generation_current(generation),
         )
-        .and_then(|_| rebuild_projection(&active.root, &active.database).map(|_| ()));
+        .and_then(|progress| {
+            if !state.is_generation_current(generation) {
+                return Ok(());
+            }
+            rebuild_projection(&active.root, &active.database)?;
+            if let Some(summary) = state.update_progress(generation, progress.clone())? {
+                let _ = LibraryScanEvent {
+                    summary,
+                    progress,
+                    error: None,
+                }
+                .emit(&app);
+            }
+            Ok(())
+        });
         if let Err(error) = scan_result {
             if let Ok(Some(summary)) = state.mark_failed(generation) {
                 let progress = state

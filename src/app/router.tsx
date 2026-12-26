@@ -10,10 +10,7 @@ import { ArtistDetail } from "../pages/ArtistDetail";
 import { GenericView } from "../pages/GenericView";
 import { Home } from "../pages/Home";
 import { Onboarding } from "../pages/Onboarding";
-import { NowPlaying } from "../pages/NowPlaying";
-import { Playlists } from "../pages/Playlists";
 import { SearchView } from "../pages/SearchView";
-import { Settings } from "../pages/Settings";
 
 function RouteErrorPage() {
   const error = useRouteError();
@@ -70,19 +67,27 @@ export const router = createHashRouter([
       },
       {
         path: "playlists",
-        element: <Playlists />,
+        lazy: async () => ({
+          Component: (await import("../pages/Playlists")).Playlists,
+        }),
       },
       {
         path: "playlists/:playlistId",
-        element: <Playlists />,
+        lazy: async () => ({
+          Component: (await import("../pages/Playlists")).Playlists,
+        }),
       },
       {
         path: "now-playing",
-        element: <NowPlaying />,
+        lazy: async () => ({
+          Component: (await import("../pages/NowPlaying")).NowPlaying,
+        }),
       },
       {
         path: "settings",
-        element: <Settings />,
+        lazy: async () => ({
+          Component: (await import("../pages/Settings")).Settings,
+        }),
       },
     ],
   },

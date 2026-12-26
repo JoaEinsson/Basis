@@ -1,75 +1,36 @@
 # Current status
 
-Updated 2026-12-26. The `v0.6.0` run at `893ee62` stopped at Cargo audit.
-The Rust dependency fixes still need a tagged release run.
+The published baseline is [v0.6.0](releases/0.6.0.md) at `dd940ee`.
+The owner confirmed a successful update. The performance changes are prepared
+for [v0.6.1](releases/0.6.1.md) and have not been published.
+Local validation for tag `v0.6.1` and all 10 release tests passed.
 
-## Baseline and current scope
+## V1.1 performance
 
-- MVP M0–M8 and P0–P8 are historical baselines, not reopened milestones.
-- V1.2 player/system controls and V1.3 lyric selection, timing offsets, and
-  bounded optional prefetch are implemented. Their earlier automated evidence
-  is [archived](legacy/v1-2-v1-3/STATUS_2026-09-24.md); publication does not
-  substitute for the outstanding packaged checks below.
-- V1.1 is partially resolved by the owner's report of acceptable startup on
-  the HDD notebook after repeated startup fetching was removed. No measured
-  performance budget or general optimization program is claimed.
-- Current work covers visual refinement across the library, player and Settings.
-
-## Interface refresh
-
-- Settings shows one section at a time and retains drafts. View options,
-  track lists, queue and player controls use fewer persistent actions and
-  separators. Home previews six recent albums and up to five tracks in
-  each of Recently Played and Favorites.
-- Lyrics follow the active line on load, resize and timing changes. Search
-  has a separate dialog. Side controls respond to hover, focus and touch.
-- Frontend passed 95 tests in 26 suites, ESLint and production build.
-  The existing Vite chunk warning remains. Rust passed Clippy, 80 library
-  tests and the signature integration test. Two device tests were ignored.
-  Retried outside the sandbox after temporary SQLite open failures.
-- Browser fixture checks covered Paper and Nocturne, Settings, View options,
-  album navigation, queue, and lyric offset and visibility at 640 × 560.
-  Native playback, WebKitGTK scrollbars and real-library visual checks remain.
-
-## V1.4 implementation
-
-- Same-window mini-player retains the full canvas and uses the existing player;
-  separate window bounds and optional always-on-top are machine-local.
-- Rust sleep timer pauses playback, supports cancellation, and cancels on exit.
-- Configurable in-app shortcuts reject conflicts; native media keys remain
-  separate. Listening history and current-track album/artist/folder actions
-  reuse existing queries and navigation.
-- Local preferences control paused resume position and optional background
-  track notifications, disabled by default.
-- Explicit per-user Open With registration is reversible and does not change
-  the default player. Audio-open requests are reviewed against the active
-  indexed library before changing the queue.
-- Copy review removed explanatory settings subtext, readiness/success copy,
-  implementation details, and redundant navigation/dialog instructions.
-  Labels, actionable failures, relevant values, and destructive consequences
-  remain. The rule is explicit in [DESIGN_UX](DESIGN_UX.md#interface-copy).
-
-## V1.4 baseline verification
-
-On 2026-10-15:
-
-- Frontend: 26 suites / 92 tests passed; TypeScript project build, ESLint,
-  production build, release configuration, and 10 updater/release-note tests passed.
-  Regression assertions cover concise settings labels without explanatory subtext.
-- The production bundle still emits Vite's >500 kB chunk warning; it is not
-  suppressed and does not fail the build.
-- RustSec audit passed with eight previously allowed upstream warnings.
-  Production npm audit reported no known vulnerabilities.
-  Targeted lockfile updates use rustls `0.23.46` and quinn-proto `0.11.18`;
-  no advisory was ignored to pass validation.
-- With the final lockfile, Rust all-targets passed 79 library tests with two
-  hardware tests ignored, plus the updater-signature integration test. Clippy
-  passed with warnings denied. Prettier, Rust formatting, and `git diff --check`
-  passed.
-- Isolated Windows dev smoke opened the native mini-player and verified pin
-  preference persistence without selecting or altering a music library.
-  Custom shortcut injection, restart bounds, and real-audio behavior are not
-  yet a completed native matrix.
+- Library scans skip unchanged metadata and redundant history projections.
+  Watchers filter read traffic and batch stable changes. Global search reuses
+  an index connection and ranked hits. The UI coalesces bounded reads.
+- Artwork is deferred and large grids window their tiles. The visible timeline
+  and active lyric subscribe separately to progress. Small session checkpoints
+  avoid rewriting the entire queue on every save. Lyric consumers can share a
+  lookup and abandon stale requests. Repeated cover art shares thumbnail
+  encoding within an import batch. See [architecture](ARCHITECTURE.md).
+- [Windows measurements and reproduction](PERFORMANCE.md) cover the v0.6.0
+  comparison and the Linux procedure. Warm scans, history and search improved
+  in synthetic runs. Fresh indexing, launch and active mini-player CPU need
+  further profiling. No general startup or hardware budget is established.
+- Frontend passed 106 tests in 29 suites, type checking, production build,
+  ESLint and Prettier. Rust passed 94 library tests and the updater signature
+  test, rustfmt and Clippy. Three benchmarks and two Windows audio tests
+  ran separately.
+- On Windows the isolated release build displayed the same embedded cover for
+  two different FLAC albums after scrolling away and back. Verified the album,
+  Now Playing, transport and mini-player artwork, and paused restart at 12 s.
+  Tests cover stale visibility callbacks and reading all four WebP sizes after
+  reopening the database and scanning again.
+- MVP and P0–P8 are historical baselines. Keep the
+  [V1.2/V1.3 evidence](legacy/v1-2-v1-3/STATUS_2026-09-24.md) and the
+  [interface copy rules](DESIGN_UX.md#interface-copy) in effect.
 
 ## Remaining checks and next priority
 
@@ -87,23 +48,10 @@ On 2026-10-15:
    and an installed older-to-new signed Arch update, preserving the stable
    AppImage path, executable permission, launcher/icon, relaunch, and user data.
 
-Next verify the refreshed interface in Windows and Arch/KDE with real artwork,
-long synchronized lyrics, offsets, resizing, keyboard navigation and reduced
-motion alongside the native checks above. See the
-[release runbook](RELEASE_AND_SIGNING.md) for packaged validation.
-
-## Release preparation
-
-The Node, Cargo, Cargo.lock and Tauri versions match `0.6.0`.
-The [release notes](releases/0.6.0.md) feed GitHub Releases and the updater.
-React Router and react-router-dom now resolve to `7.18.5`. The frozen install,
-`pnpm audit --prod`, tag validation, 10 release tests, lint, frontend build
-and 95 frontend tests passed locally.
-
-Updated bundled SQLite and affected Rust dependencies. The updater keeps
-Rustls and signature verification for direct NSIS and AppImage binaries.
-Unused archive extraction is disabled. Cargo audit passed with 13 warnings
-and zero vulnerabilities. Rustfmt, Clippy, 80 library tests, the signature
-integration test, tag validation and 10 release tests passed locally.
-Two hardware tests remain ignored. Next verify packaging, signing and
-installed updates on both platforms with the corrected lockfile.
+The owner will test the packaged AppImage on the Arch/KDE HDD notebook later
+using the [Linux procedure](PERFORMANCE.md#archkde-validation). WSL checks
+covered filesystem events and the sampler only. For further profiling,
+prioritize fresh-profile launch and foreground mini-player CPU. Check long
+synchronized lyrics, offsets, resizing, keyboard navigation, WebKitGTK
+scrollbars and reduced motion. Use the [release runbook](RELEASE_AND_SIGNING.md)
+for packaging and installed updates.

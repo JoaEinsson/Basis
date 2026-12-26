@@ -26,7 +26,7 @@ use crate::{
     index::db::IndexDatabase,
     local_settings::device_id,
     portable::{
-        events::{append_event, rebuild_projection},
+        events::{append_and_project, append_event},
         paths::resolve_inside_root,
         workspace::write_atomic_json,
     },
@@ -50,11 +50,13 @@ pub struct PlayerService {
     library_database: Mutex<Option<IndexDatabase>>,
     device_id: Uuid,
     sessions_dir: PathBuf,
+    saved: Mutex<Option<Checkpoint>>,
     restore_position: AtomicBool,
 }
 
 #[derive(Debug)]
 struct PlayerCore {
+    queue_revision: Uuid,
     library_id: Option<Uuid>,
     root_instance_hash: Option<String>,
     queue: Vec<PlayerQueueItem>,
@@ -78,6 +80,8 @@ struct PlayerCore {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct PersistedPlayerSession {
+    #[serde(default)]
+    queue_revision: Uuid,
     schema_version: u32,
     library_id: Option<Uuid>,
     root_instance_hash: Option<String>,
@@ -99,6 +103,19 @@ struct PersistedPlayerSession {
     history_closed: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Checkpoint {
+    queue_revision: Uuid,
+    cursor: Option<u32>,
+    position_ms: f64,
+    duration_ms: f64,
+    volume: u8,
+    muted: bool,
+    repeat: RepeatMode,
+    listened_ms: f64,
+    history_closed: bool,
+}
+
 impl PlayerService {
     pub fn load(app_data_dir: &Path) -> Result<Arc<Self>, String> {
         Ok(Arc::new(Self {
@@ -108,6 +125,7 @@ impl PlayerService {
             library_root: Mutex::new(None),
             library_database: Mutex::new(None),
             device_id: device_id(app_data_dir)?,
+            saved: Mutex::new(None),
             sessions_dir: app_data_dir.join("basis").join("sessions"),
             restore_position: AtomicBool::new(true),
         }))
@@ -140,6 +158,7 @@ impl PlayerService {
         }
         *self.root()? = Some(root);
         *self.database()? = database;
+        let mut restored_checkpoint = None;
         let mut core = self.core()?;
         if !same_library {
             let path = self.session_path(library_id, &root_instance_hash);
@@ -151,6 +170,9 @@ impl PlayerService {
                 restored.volume = fallback_volume;
                 restored.muted = fallback_muted;
             }
+            if belongs_to_library && !restored.queue_revision.is_nil() {
+                restored_checkpoint = Some(restored.checkpoint());
+            }
             restored.library_id = Some(library_id);
             restored.root_instance_hash = Some(root_instance_hash);
             if !self.restore_position.load(Ordering::Relaxed) {
@@ -161,24 +183,27 @@ impl PlayerService {
             if restored.current_item().is_some() {
                 restored.status = PlaybackStatus::Paused;
             }
+            if restored.queue_revision.is_nil() {
+                restored.queue_revision = Uuid::new_v4();
+            }
             *core = restored;
         } else if core.current_item().is_some() && !engine_active {
             core.status = PlaybackStatus::Paused;
         }
         drop(core);
+        if !same_library {
+            *self
+                .saved
+                .lock()
+                .map_err(|_| "Session storage is unavailable".to_owned())? = restored_checkpoint;
+        }
         self.persist()
     }
 
     pub fn snapshot(&self) -> Result<PlayerSnapshot, String> {
-        let engine_state = self
-            .engine()?
-            .as_ref()
-            .and_then(|engine| engine.state().ok());
-        let mut core = self.core()?;
-        if let Some(state) = engine_state {
-            core.apply_engine_state(state);
-        }
-        Ok(core.snapshot())
+        // Voxio dispatches commands asynchronously. Polling here can undo a
+        // just-accepted pause or seek before its event reaches the service.
+        Ok(self.core()?.snapshot())
     }
 
     pub fn configure_resume_position(&self, restore: bool) {
@@ -261,9 +286,12 @@ impl PlayerService {
             .clone()
             .ok_or_else(|| "No track is loaded".to_owned())?;
         engine.pause()?;
-        if let Ok(state) = engine.state() {
+        {
+            let state = engine.state().ok();
             let mut core = self.core()?;
-            core.apply_engine_state(state);
+            if let Some(state) = state {
+                core.apply_engine_state(state);
+            }
             core.status = PlaybackStatus::Paused;
         }
         self.persist()?;
@@ -283,7 +311,9 @@ impl PlayerService {
                 engine.seek(position / 1000.0)?;
             }
             engine.play()?;
-            self.core()?.manual_play_required = false;
+            let mut core = self.core()?;
+            core.manual_play_required = false;
+            core.status = PlaybackStatus::Playing;
         } else {
             self.start_current(app, position, true)?;
         }
@@ -328,7 +358,7 @@ impl PlayerService {
     }
 
     pub fn previous(self: &Arc<Self>, app: &AppHandle) -> Result<PlayerSnapshot, String> {
-        let position = self.snapshot()?.position_ms;
+        let position = self.core()?.position_ms;
         if position > 5_000.0 {
             self.record_skipped(app);
             self.core()?.reset_listening();
@@ -722,9 +752,11 @@ impl PlayerService {
             .root()?
             .clone()
             .ok_or_else(|| "No library is attached to the player".to_owned())?;
-        append_event(&root, self.device_id, event?)?;
-        if let Some(database) = self.database()?.as_ref() {
-            rebuild_projection(&root, database)?;
+        let database = self.database()?.clone();
+        if let Some(database) = database {
+            append_and_project(&root, &database, self.device_id, event?)?;
+        } else {
+            append_event(&root, self.device_id, event?)?;
         }
         Ok(())
     }
@@ -745,19 +777,10 @@ impl PlayerService {
     }
 
     fn emit_state(&self, app: &AppHandle) {
-        if let Ok(snapshot) = self.snapshot() {
-            let _ = PlayerStateEvent {
-                status: snapshot.status,
-                position_ms: snapshot.position_ms,
-                duration_ms: snapshot.duration_ms,
-                volume: snapshot.volume,
-                muted: snapshot.muted,
-                shuffle: snapshot.shuffle,
-                repeat: snapshot.repeat,
-                error: snapshot.error,
-                output_device: snapshot.output_device,
-            }
-            .emit(app);
+        if let Ok(core) = self.core() {
+            let event = core.state_event();
+            drop(core);
+            let _ = event.emit(app);
         }
     }
 
@@ -789,6 +812,10 @@ impl PlayerService {
     }
 
     fn persist(&self) -> Result<(), String> {
+        let mut saved = self
+            .saved
+            .lock()
+            .map_err(|_| "Session storage is unavailable".to_owned())?;
         let core = self.core()?;
         let (Some(library_id), Some(root_instance_hash)) =
             (core.library_id, core.root_instance_hash.as_deref())
@@ -796,9 +823,23 @@ impl PlayerService {
             return Ok(());
         };
         let path = self.session_path(library_id, root_instance_hash);
-        let session = core.persisted();
-        drop(core);
-        write_atomic_json(&path, &session)
+        let next = core.checkpoint();
+        if saved.as_ref() == Some(&next) {
+            return Ok(());
+        }
+        if saved
+            .as_ref()
+            .is_some_and(|old| old.queue_revision == next.queue_revision)
+        {
+            drop(core);
+            write_atomic_json(&path.with_extension("progress.json"), &next)?;
+        } else {
+            let session = core.persisted();
+            drop(core);
+            write_atomic_json(&path, &session)?;
+        }
+        *saved = Some(next);
+        Ok(())
     }
 
     fn session_path(&self, library_id: Uuid, root_instance_hash: &str) -> PathBuf {
@@ -842,17 +883,17 @@ impl PlayerCore {
         if self.history_closed {
             return None;
         }
-        let track = self.current_item()?.track.clone();
         let duration_ms = if self.duration_ms > 0.0 {
             self.duration_ms
         } else {
-            track.duration_ms.unwrap_or(0.0)
+            self.current_item()?.track.duration_ms.unwrap_or(0.0)
         };
         let reached_threshold =
             duration_ms >= 30_000.0 && self.listened_ms >= (duration_ms * 0.5).min(240_000.0);
         if !natural_completion && !reached_threshold {
             return None;
         }
+        let track = self.current_item()?.track.clone();
         self.history_closed = true;
         Some((track, self.listened_ms / 1_000.0))
     }
@@ -880,6 +921,7 @@ impl PlayerCore {
         if resulting_len > MAX_QUEUE_ITEMS {
             return Err("The queue exceeds the safety limit".to_owned());
         }
+        self.queue_revision = Uuid::new_v4();
         let mut items = tracks
             .into_iter()
             .map(|track| PlayerQueueItem {
@@ -952,6 +994,7 @@ impl PlayerCore {
             return Ok(());
         }
         let current = self.current_item().map(|item| item.queue_id);
+        self.queue_revision = Uuid::new_v4();
         let moved = self.play_order.remove(source_index);
         self.play_order.insert(target_index, moved);
         self.cursor = current.and_then(|id| self.play_order.iter().position(|item| *item == id));
@@ -971,6 +1014,7 @@ impl PlayerCore {
         if self.shuffle == enabled {
             return;
         }
+        self.queue_revision = Uuid::new_v4();
         let Some(current) = self.current_item().map(|item| item.queue_id) else {
             self.shuffle = enabled;
             return;
@@ -1101,6 +1145,7 @@ impl PlayerCore {
     }
 
     fn clear_upcoming(&mut self) {
+        self.queue_revision = Uuid::new_v4();
         let keep = self.cursor.map_or(0, |cursor| cursor + 1);
         self.play_order.truncate(keep);
         let retained: HashSet<_> = self.play_order.iter().copied().collect();
@@ -1109,19 +1154,32 @@ impl PlayerCore {
     }
 
     fn apply_engine_state(&mut self, state: AudioEngineState) {
-        if self.manual_play_required {
+        // A progress poll can finish after pause or seek. Transport status
+        // belongs to commands and StateChanged, never to a sampled clock.
+        if self.manual_play_required
+            || self.status != PlaybackStatus::Playing
+            || !state.active
+            || state.paused
+        {
             return;
         }
         self.position_ms = finite_nonnegative(state.position_ms);
         if state.duration_ms > 0.0 {
             self.duration_ms = finite_nonnegative(state.duration_ms);
         }
-        if state.active {
-            self.status = if state.paused {
-                PlaybackStatus::Paused
-            } else {
-                PlaybackStatus::Playing
-            };
+    }
+
+    fn state_event(&self) -> PlayerStateEvent {
+        PlayerStateEvent {
+            status: self.status,
+            position_ms: finite_nonnegative(self.position_ms),
+            duration_ms: finite_nonnegative(self.duration_ms),
+            volume: self.volume,
+            muted: self.muted,
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+            error: self.error.clone(),
+            output_device: self.output_device.clone(),
         }
     }
 
@@ -1143,9 +1201,24 @@ impl PlayerCore {
         }
     }
 
+    fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            queue_revision: self.queue_revision,
+            cursor: self.cursor.map(|index| index as u32),
+            position_ms: finite_nonnegative(self.position_ms),
+            duration_ms: finite_nonnegative(self.duration_ms),
+            volume: self.volume,
+            muted: self.muted,
+            repeat: self.repeat,
+            listened_ms: finite_nonnegative(self.listened_ms),
+            history_closed: self.history_closed,
+        }
+    }
+
     fn persisted(&self) -> PersistedPlayerSession {
         PersistedPlayerSession {
             schema_version: SESSION_SCHEMA_VERSION,
+            queue_revision: self.queue_revision,
             library_id: self.library_id,
             root_instance_hash: self.root_instance_hash.clone(),
             queue: self.queue.clone(),
@@ -1167,6 +1240,7 @@ impl PlayerCore {
 impl Default for PlayerCore {
     fn default() -> Self {
         Self {
+            queue_revision: Uuid::new_v4(),
             library_id: None,
             root_instance_hash: None,
             queue: Vec::new(),
@@ -1234,6 +1308,7 @@ impl TryFrom<PersistedPlayerSession> for PlayerCore {
                 .unwrap_or(0.0)
         };
         Ok(Self {
+            queue_revision: session.queue_revision,
             library_id: session.library_id,
             root_instance_hash: session.root_instance_hash,
             queue: session.queue,
@@ -1272,8 +1347,34 @@ fn load_session(path: &Path) -> Result<PlayerCore, String> {
     }
     let source = fs::read_to_string(path)
         .map_err(|error| format!("Could not read the local player session: {error}"))?;
-    let session = serde_json::from_str::<PersistedPlayerSession>(&source)
+    let mut session = serde_json::from_str::<PersistedPlayerSession>(&source)
         .map_err(|error| format!("The local player session is invalid JSON: {error}"))?;
+    let checkpoint = path.with_extension("progress.json");
+    if !session.queue_revision.is_nil() && fs::metadata(&checkpoint).is_ok_and(|m| m.len() <= 4096)
+    {
+        if let Some(p) = fs::read(checkpoint)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Checkpoint>(&b).ok())
+            .filter(|p| {
+                p.queue_revision == session.queue_revision
+                    && p.cursor
+                        .map_or(true, |i| (i as usize) < session.queue.len())
+                    && p.volume <= 100
+                    && p.position_ms >= 0.
+                    && p.duration_ms >= 0.
+                    && p.listened_ms >= 0.
+            })
+        {
+            session.cursor = p.cursor;
+            session.position_ms = p.position_ms;
+            session.duration_ms = p.duration_ms;
+            session.volume = p.volume;
+            session.muted = p.muted;
+            session.repeat = p.repeat;
+            session.listened_ms = p.listened_ms;
+            session.history_closed = p.history_closed;
+        }
+    }
     session.try_into()
 }
 
@@ -1293,20 +1394,29 @@ fn spawn_engine_events(
             if service.engine_generation.load(Ordering::SeqCst) != generation {
                 break;
             }
-            let event = engine.receive_event(PROGRESS_EVENT_INTERVAL);
+            let playing = service
+                .core()
+                .is_ok_and(|c| c.status == PlaybackStatus::Playing);
+            let event = engine.receive_event(if playing {
+                PROGRESS_EVENT_INTERVAL
+            } else {
+                Duration::from_secs(1)
+            });
             let elapsed = last_account.elapsed();
             last_account = Instant::now();
             if service.engine_generation.load(Ordering::SeqCst) != generation {
                 break;
             }
-            service.account_listened(&app, elapsed);
+            if playing {
+                service.account_listened(&app, elapsed);
+            }
             if let Some(event) = event {
                 service.handle_engine_event(&app, event);
-            } else {
+            } else if playing {
                 service.update_progress();
                 service.emit_state(&app);
             }
-            if last_write.elapsed() >= SESSION_WRITE_INTERVAL {
+            if playing && last_write.elapsed() >= SESSION_WRITE_INTERVAL {
                 let _ = service.persist();
                 last_write = Instant::now();
             }
@@ -1432,6 +1542,11 @@ mod tests {
         assert_eq!(core.position_ms, 4200.0);
         core.manual_play_required = false;
         core.apply_engine_state(recovering);
+        assert_eq!(core.status, PlaybackStatus::Paused);
+        assert_eq!(core.position_ms, 4200.0);
+        core.status = PlaybackStatus::Playing;
+        core.apply_engine_state(recovering);
+        assert_eq!(core.position_ms, 0.0);
         assert_eq!(core.status, PlaybackStatus::Playing);
     }
 
@@ -1637,6 +1752,45 @@ mod tests {
             .join(library_id.to_string())
             .join(format!("{second_hash}.json"))
             .is_file());
+    }
+
+    #[test]
+    fn checkpoint_does_not_rewrite_queue_or_apply_to_another_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let service = PlayerService::load(temp.path()).unwrap();
+        service
+            .attach_library(temp.path().into(), id, "root".into(), None)
+            .unwrap();
+        let path = service.session_path(id, "root");
+        let t = track(1);
+        service
+            .core()
+            .unwrap()
+            .insert_tracks(vec![t.clone(), track(2)], t.id, QueueInsertMode::Replace)
+            .unwrap();
+        service.persist().unwrap();
+        let base = std::fs::read(&path).unwrap();
+        service.core().unwrap().position_ms = 3456.;
+        service.persist().unwrap();
+        assert_eq!(base, std::fs::read(&path).unwrap());
+        assert_eq!(super::load_session(&path).unwrap().position_ms, 3456.);
+        assert!(
+            std::fs::metadata(path.with_extension("progress.json"))
+                .unwrap()
+                .len()
+                < 512
+        );
+        let reopened = PlayerService::load(temp.path()).unwrap();
+        reopened
+            .attach_library(temp.path().into(), id, "root".into(), None)
+            .unwrap();
+        assert_eq!(reopened.snapshot().unwrap().position_ms, 3456.);
+        assert_eq!(base, std::fs::read(&path).unwrap());
+        service.core().unwrap().position_ms = 0.;
+        service.core().unwrap().set_shuffle(true);
+        service.persist().unwrap();
+        assert_eq!(super::load_session(&path).unwrap().position_ms, 0.);
     }
 
     fn track(index: usize) -> TrackDto {

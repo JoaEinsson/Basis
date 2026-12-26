@@ -83,6 +83,12 @@ impl IndexDatabase {
     }
 
     pub fn find_relink_candidates(&self, hint: &TrackHint) -> Result<Vec<TrackDto>, String> {
+        Self::relink_on(&self.connect()?, hint)
+    }
+    pub(crate) fn relink_on(
+        connection: &Connection,
+        hint: &TrackHint,
+    ) -> Result<Vec<TrackDto>, String> {
         hint.validate()?;
         let (Some(title), Some(artist), Some(album), Some(duration_ms)) = (
             hint.title.as_deref(),
@@ -92,7 +98,6 @@ impl IndexDatabase {
         ) else {
             return Ok(Vec::new());
         };
-        let connection = self.connect()?;
         let sql = format!(
             "{} WHERE t.title_search = ?1 AND t.album_search = ?2 AND EXISTS (SELECT 1 FROM track_artists ta WHERE ta.track_id = t.id AND ta.position = 0 AND ta.normalized_artist = ?3) AND t.duration_ms BETWEEN ?4 AND ?5 AND (?6 IS NULL OR t.disc_no = ?6) AND (?7 IS NULL OR t.track_no = ?7) ORDER BY t.rel_path LIMIT 2",
             track_select()
@@ -122,14 +127,22 @@ impl IndexDatabase {
         library_id: Uuid,
         request: QueryRequest,
     ) -> Result<QueryPage, String> {
+        Self::execute_on(&self.connect()?, library_id, request)
+    }
+
+    fn execute_on(
+        connection: &Connection,
+        library_id: Uuid,
+        request: QueryRequest,
+    ) -> Result<QueryPage, String> {
         validate_expr(&request.query)?;
         let page_size = normalized_page_size(request.page_size);
         match request.entity {
-            EntityKind::Track => self.query_tracks(request, page_size),
-            EntityKind::Album => self.query_albums(request, page_size),
-            EntityKind::Artist => self.query_artists(library_id, request, page_size),
-            EntityKind::Folder => self.query_folders(request, page_size),
-            EntityKind::Genre => self.query_genres(request, page_size),
+            EntityKind::Track => Self::query_tracks(connection, request, page_size),
+            EntityKind::Album => Self::query_albums(connection, request, page_size),
+            EntityKind::Artist => Self::query_artists(connection, library_id, request, page_size),
+            EntityKind::Folder => Self::query_folders(connection, request, page_size),
+            EntityKind::Genre => Self::query_genres(connection, request, page_size),
         }
     }
 
@@ -171,7 +184,8 @@ impl IndexDatabase {
         };
         let artist =
             query_artist_summary(&connection, library_id, &normalized_artist, &display_name)?;
-        let albums_page = self.execute_query(
+        let albums_page = Self::execute_on(
+            &connection,
             library_id,
             QueryRequest {
                 entity: EntityKind::Album,
@@ -184,7 +198,8 @@ impl IndexDatabase {
                 page_size: MAX_PAGE_SIZE,
             },
         )?;
-        let tracks_page = self.execute_query(
+        let tracks_page = Self::execute_on(
+            &connection,
             library_id,
             QueryRequest {
                 entity: EntityKind::Track,
@@ -220,32 +235,49 @@ impl IndexDatabase {
         }))
     }
 
+    #[cfg(test)]
     pub fn global_search(
         &self,
         library_id: Uuid,
         request: SearchRequest,
     ) -> Result<GlobalSearchResults, String> {
+        self.search_while(library_id, request, || true)
+    }
+
+    pub fn search_while(
+        &self,
+        library_id: Uuid,
+        request: SearchRequest,
+        current: impl Fn() -> bool,
+    ) -> Result<GlobalSearchResults, String> {
         let query = parse_query(&request.input)?;
+        let connection = self.connect()?;
+        let run = |library_id, request| {
+            if !current() {
+                return Err("Search superseded".to_owned());
+            }
+            Self::execute_on(&connection, library_id, request)
+        };
         let limit = request.limit_per_section.clamp(1, MAX_SEARCH_SECTION_SIZE);
         let candidate_limit = limit.saturating_mul(4).min(MAX_PAGE_SIZE);
 
-        let mut tracks = take_tracks(self.execute_query(
+        let mut tracks = take_tracks(run(
             library_id,
             search_query_request(EntityKind::Track, &query, candidate_limit),
         )?)?;
-        let mut albums = take_albums(self.execute_query(
+        let mut albums = take_albums(run(
             library_id,
             search_query_request(EntityKind::Album, &query, candidate_limit),
         )?)?;
-        let mut artists = take_artists(self.execute_query(
+        let mut artists = take_artists(run(
             library_id,
             search_query_request(EntityKind::Artist, &query, candidate_limit),
         )?)?;
-        let mut folders = take_folders(self.execute_query(
+        let mut folders = take_folders(run(
             library_id,
             search_query_request(EntityKind::Folder, &query, candidate_limit),
         )?)?;
-        let mut genres = take_genres(self.execute_query(
+        let mut genres = take_genres(run(
             library_id,
             search_query_request(EntityKind::Genre, &query, candidate_limit),
         )?)?;
@@ -289,28 +321,34 @@ impl IndexDatabase {
         })
     }
 
-    fn query_tracks(&self, request: QueryRequest, page_size: u32) -> Result<QueryPage, String> {
+    fn query_tracks(
+        connection: &Connection,
+        request: QueryRequest,
+        page_size: u32,
+    ) -> Result<QueryPage, String> {
         validate_sort(EntityKind::Track, &request.sort)?;
-        let connection = self.connect()?;
-        let compiled = compile_expression(&request.query)?;
-        let mut parameters = compiled.parameters;
+        validate_expr(&request.query)?;
         let rank_query = if request.sort.is_empty() {
             fts_rank_query(&request.query)
         } else {
             None
         };
         let order = track_order(&request.sort, rank_query.is_some());
-        if let Some(rank_query) = rank_query {
+        let mut parameters = Vec::new();
+        // Pure text predicates share a single FTS cursor for matching and BM25.
+        // A correlated MATCH per row recomputed corpus statistics for every hit.
+        let filter = if let Some(rank_query) = rank_query {
             parameters.push(Value::Text(rank_query));
-        }
+            "JOIN tracks_fts ON tracks_fts.rowid = t.rowid WHERE tracks_fts MATCH ?".to_owned()
+        } else {
+            format!("WHERE {}", compile_node(&request.query, &mut parameters)?)
+        };
         let (limit, offset) = page_window(request.page, page_size);
         parameters.push(Value::Integer(limit));
         parameters.push(Value::Integer(offset));
         let sql = format!(
-            "{} WHERE {} ORDER BY {} LIMIT ? OFFSET ?",
-            track_select(),
-            compiled.sql,
-            order
+            "{} {filter} ORDER BY {order} LIMIT ? OFFSET ?",
+            track_select()
         );
         let mut statement = connection.prepare(&sql).map_err(sql_error)?;
         let mut tracks = statement
@@ -331,9 +369,12 @@ impl IndexDatabase {
         })
     }
 
-    fn query_albums(&self, request: QueryRequest, page_size: u32) -> Result<QueryPage, String> {
+    fn query_albums(
+        connection: &Connection,
+        request: QueryRequest,
+        page_size: u32,
+    ) -> Result<QueryPage, String> {
         validate_sort(EntityKind::Album, &request.sort)?;
-        let connection = self.connect()?;
         let compiled = compile_expression(&request.query)?;
         let mut parameters = compiled.parameters;
         let order = album_order(&request.sort);
@@ -383,13 +424,12 @@ impl IndexDatabase {
     }
 
     fn query_artists(
-        &self,
+        connection: &Connection,
         library_id: Uuid,
         request: QueryRequest,
         page_size: u32,
     ) -> Result<QueryPage, String> {
         validate_sort(EntityKind::Artist, &request.sort)?;
-        let connection = self.connect()?;
         let compiled = compile_expression(&request.query)?;
         let mut parameters = compiled.parameters;
         let order = artist_order(&request.sort);
@@ -443,27 +483,31 @@ impl IndexDatabase {
         })
     }
 
-    fn query_folders(&self, request: QueryRequest, page_size: u32) -> Result<QueryPage, String> {
+    fn query_folders(
+        connection: &Connection,
+        request: QueryRequest,
+        page_size: u32,
+    ) -> Result<QueryPage, String> {
         validate_sort(EntityKind::Folder, &request.sort)?;
-        let connection = self.connect()?;
         let compiled = compile_expression(&request.query)?;
         let sql = format!("SELECT t.rel_path FROM tracks t WHERE {}", compiled.sql);
         let mut statement = connection.prepare(&sql).map_err(sql_error)?;
-        let paths = statement
-            .query_map(params_from_iter(compiled.parameters), |row| {
-                row.get::<_, String>(0)
-            })
-            .map_err(sql_error)?
-            .collect::<Result<Vec<_>, _>>()
+        let mut paths = statement
+            .query(params_from_iter(compiled.parameters))
             .map_err(sql_error)?;
         let mut counts = BTreeMap::<String, u32>::new();
-        for path in paths {
+        while let Some(row) = paths.next().map_err(sql_error)? {
+            let path = row
+                .get_ref(0)
+                .map_err(sql_error)?
+                .as_str()
+                .map_err(|e| e.to_string())?;
             let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-            *counts.entry(folder.to_owned()).or_default() = counts
-                .get(folder)
-                .copied()
-                .unwrap_or_default()
-                .saturating_add(1);
+            if let Some(count) = counts.get_mut(folder) {
+                *count = count.saturating_add(1);
+            } else {
+                counts.insert(folder.to_owned(), 1);
+            }
         }
         let mut folders = counts
             .into_iter()
@@ -486,9 +530,12 @@ impl IndexDatabase {
         })
     }
 
-    fn query_genres(&self, request: QueryRequest, page_size: u32) -> Result<QueryPage, String> {
+    fn query_genres(
+        connection: &Connection,
+        request: QueryRequest,
+        page_size: u32,
+    ) -> Result<QueryPage, String> {
         validate_sort(EntityKind::Genre, &request.sort)?;
-        let connection = self.connect()?;
         let compiled = compile_expression(&request.query)?;
         let mut parameters = compiled.parameters;
         let (limit, offset) = page_window(request.page, page_size);
@@ -864,10 +911,7 @@ fn track_order(sorts: &[QuerySort], use_fts_rank: bool) -> String {
         })
         .collect::<Vec<_>>();
     if use_fts_rank {
-        clauses.push(
-            "COALESCE((SELECT bm25(tracks_fts) FROM tracks_fts WHERE tracks_fts.rowid = t.rowid AND tracks_fts MATCH ?), 1000000000) ASC"
-                .to_owned(),
-        );
+        clauses.push("bm25(tracks_fts) ASC".to_owned());
     } else if clauses.is_empty() {
         clauses.push("t.title_search ASC".to_owned());
     }
@@ -1319,6 +1363,60 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn single_fts_cursor_preserves_rank_ties_and_pagination() {
+        let (root, db, id) = database_with_tracks();
+        let conn = db.connect().unwrap();
+        for text in [
+            "sleep",
+            "sleep token",
+            "unrelated OR sleep",
+            r#""Sleep Token""#,
+        ] {
+            let query = parse_query(text).unwrap();
+            let ranked = super::fts_rank_query(&query).unwrap();
+            let compiled = super::compile_expression(&query).unwrap();
+            let mut params = compiled.parameters;
+            params.push(rusqlite::types::Value::Text(ranked));
+            let sql = format!("SELECT t.rel_path FROM tracks t WHERE {} ORDER BY
+                (SELECT bm25(tracks_fts) FROM tracks_fts WHERE tracks_fts.rowid=t.rowid AND tracks_fts MATCH ?) ASC, t.rel_path ASC",compiled.sql);
+            let expected = conn
+                .prepare(&sql)
+                .unwrap()
+                .query_map(rusqlite::params_from_iter(params), |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(!expected.is_empty(), "{text}");
+            let mut actual = Vec::new();
+            for page in 0..=expected.len() as u32 {
+                let result = db
+                    .execute_query(
+                        id,
+                        QueryRequest {
+                            entity: EntityKind::Track,
+                            query: query.clone(),
+                            sort: vec![],
+                            page,
+                            page_size: 1,
+                        },
+                    )
+                    .unwrap();
+                let QueryItems::Tracks(items) = result.items else {
+                    panic!()
+                };
+                actual.extend(items.into_iter().map(|t| t.rel_path));
+                if !result.has_more {
+                    break;
+                }
+            }
+            assert_eq!(actual, expected, "{text}");
+        }
+        drop(conn);
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn fts_follows_insert_update_and_delete() {
         let root = temporary_root();

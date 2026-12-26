@@ -149,6 +149,7 @@ fn api_builder() -> Builder<tauri::Wry> {
             commands::library::library_status,
             commands::library::artwork_thumbnail,
             commands::lyrics::lyrics_resolve,
+            commands::lyrics::lyrics_cancel,
             commands::lyrics::lyrics_search,
             commands::lyrics::lyrics_choose_candidate,
             commands::lyrics::lyrics_set_offset,

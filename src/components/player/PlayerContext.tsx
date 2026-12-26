@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   getPlayerState,
@@ -34,7 +35,53 @@ import type {
   RepeatMode,
 } from "../../lib/types";
 
+function playbackClock(initial: number) {
+  let position = initial;
+  const listeners = new Set<() => void>();
+  return {
+    read: () => position,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    update(value: number) {
+      if (position === value) return;
+      position = value;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+const inactive = () => () => {};
+const visible = () => !document.hidden;
+function onVisibility(listener: () => void) {
+  document.addEventListener("visibilitychange", listener);
+  return () => document.removeEventListener("visibilitychange", listener);
+}
+
+export function useWindowVisible() {
+  return useSyncExternalStore(onVisibility, visible);
+}
+
+export function useProgress(
+  enabled = true,
+  select: (position: number) => number = identity,
+) {
+  const { clock } = usePlayer();
+  const active = useWindowVisible() && enabled;
+  return useSyncExternalStore(active ? clock.subscribe : inactive, () =>
+    select(clock.read()),
+  );
+}
+
+function identity(value: number) {
+  return value;
+}
+
 type PlayerContextValue = {
+  clock: ReturnType<typeof playbackClock>;
   snapshot: PlayerSnapshot | null;
   error: string | null;
   queueOpen: boolean;
@@ -71,6 +118,9 @@ export function PlayerProvider({
   const [snapshot, setSnapshot] = useState<PlayerSnapshot | null>(
     initialSnapshot,
   );
+  const [clock] = useState(() =>
+    playbackClock(initialSnapshot?.positionMs ?? 0),
+  );
   const [error, setError] = useState<string | null>(null);
   const [queueOpen, setQueueOpen] = useState(false);
   const [lyricsPrefetchEnabled, setLyricsPrefetchEnabled] = useState(false);
@@ -82,7 +132,10 @@ export function PlayerProvider({
 
     void getPlayerState()
       .then((next) => {
-        if (active) setSnapshot(next);
+        if (active) {
+          clock.update(next.positionMs ?? 0);
+          setSnapshot(next);
+        }
       })
       .catch((cause: unknown) => {
         if (active) setError(messageFrom(cause));
@@ -91,22 +144,22 @@ export function PlayerProvider({
     subscribe(
       onPlayerState((event) => {
         if (!active) return;
-        setSnapshot((current) =>
-          current
-            ? {
-                ...current,
-                status: event.status,
-                positionMs: event.positionMs,
-                durationMs: event.durationMs,
-                volume: event.volume,
-                muted: event.muted,
-                shuffle: event.shuffle,
-                repeat: event.repeat,
-                error: event.error,
-                outputDevice: event.outputDevice,
-              }
-            : current,
-        );
+        clock.update(event.positionMs ?? 0);
+        setSnapshot((current) => {
+          if (!current) return current;
+          if (
+            current.status === event.status &&
+            current.durationMs === event.durationMs &&
+            current.volume === event.volume &&
+            current.muted === event.muted &&
+            current.shuffle === event.shuffle &&
+            current.repeat === event.repeat &&
+            current.error === event.error &&
+            current.outputDevice === event.outputDevice
+          )
+            return current;
+          return { ...current, ...event };
+        });
         setError(event.error);
       }),
       () => active,
@@ -151,7 +204,7 @@ export function PlayerProvider({
       active = false;
       for (const unlisten of unlisteners) unlisten();
     };
-  }, [connect]);
+  }, [connect, clock]);
 
   useEffect(() => {
     if (!connect) return;
@@ -180,7 +233,9 @@ export function PlayerProvider({
     };
   }, [connect]);
 
-  const prefetchTarget = nextLyricsPrefetchTrackId(snapshot);
+  const prefetchTarget = lyricsPrefetchEnabled
+    ? nextLyricsPrefetchTrackId(snapshot)
+    : null;
   useEffect(() => {
     if (!connect) return;
     if (!lyricsPrefetchEnabled || !prefetchTarget) {
@@ -201,6 +256,7 @@ export function PlayerProvider({
     async (request: () => Promise<PlayerSnapshot>) => {
       try {
         const next = await request();
+        clock.update(next.positionMs ?? 0);
         setSnapshot(next);
         setError(next.error);
         return true;
@@ -209,12 +265,13 @@ export function PlayerProvider({
         return false;
       }
     },
-    [],
+    [clock],
   );
 
   const value = useMemo<PlayerContextValue>(
     () => ({
       snapshot,
+      clock,
       error,
       queueOpen,
       setQueueOpen,
@@ -251,7 +308,7 @@ export function PlayerProvider({
       reorderQueue: (queueId, targetIndex) =>
         perform(() => reorderPlaybackQueue(queueId, targetIndex)),
     }),
-    [error, perform, queueOpen, snapshot],
+    [clock, error, perform, queueOpen, snapshot],
   );
 
   return (

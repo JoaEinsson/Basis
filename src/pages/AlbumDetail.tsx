@@ -52,7 +52,7 @@ export function AlbumDetail() {
     };
   }, [albumKey, libraryRevision]);
 
-  if (loading) {
+  if (loading && detail?.album.albumKey !== albumKey) {
     return (
       <section className="page detail-loading-state" aria-label="Loading album">
         <Skeleton label="Loading album artwork" />

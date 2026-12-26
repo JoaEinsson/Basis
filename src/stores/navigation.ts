@@ -16,6 +16,7 @@ export type ViewEntryState = {
   visibleFields: QueryField[];
   coverSize: number | null;
   selectedIds: string[];
+  lastPage?: number;
 };
 
 export type NavigationFocusTarget = {

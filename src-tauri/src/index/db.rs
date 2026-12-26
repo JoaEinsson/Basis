@@ -1,9 +1,13 @@
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::{
-    metadata::{album_key, comparison_key, resolve_album_identities, AlbumCreditObservation},
+    metadata::{comparison_key, resolve_album_identities, AlbumCreditObservation},
     track::IndexedTrack,
 };
 
@@ -12,6 +16,7 @@ const ALBUM_IDENTITY_PROJECTION_VERSION: &str = "1";
 #[derive(Debug, Clone)]
 pub struct IndexDatabase {
     path: PathBuf,
+    pub(crate) history: Arc<Mutex<crate::portable::events::HistorySync>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +39,12 @@ impl HistoryProjection {
 }
 
 impl IndexDatabase {
+    #[cfg(test)]
     pub fn open(path: PathBuf) -> Result<Self, String> {
+        Self::open_index(path).map(|(database, _)| database)
+    }
+
+    fn open_index(path: PathBuf) -> Result<(Self, Connection), String> {
         let parent = path
             .parent()
             .ok_or_else(|| format!("Index path has no parent: {}", path.display()))?;
@@ -44,23 +54,31 @@ impl IndexDatabase {
                 parent.display()
             )
         })?;
-        let database = Self { path };
+        let database = Self {
+            path,
+            history: Default::default(),
+        };
         let mut connection = database.connect()?;
         migrate(&mut connection)?;
-        Ok(database)
+        Ok((database, connection))
     }
 
-    pub fn open_for_library(path: PathBuf, library_id: uuid::Uuid) -> Result<Self, String> {
-        let database = Self::open(path)?;
-        database.hydrate_migrated_album_keys(library_id)?;
-        if database.album_identity_projection_is_stale()? {
-            database.reproject_album_identities(library_id)?;
+    pub fn open_for_library(path: PathBuf, library_id: uuid::Uuid) -> Result<(Self, u64), String> {
+        let (database, mut connection) = Self::open_index(path)?;
+        // New, migrated and interrupted catalogs have no current marker.
+        // The full projection also supplies album keys for pre-v3 rows.
+        if Self::projection_is_stale(&connection)? {
+            Self::project_albums(&mut connection, library_id)?;
         }
-        Ok(database)
+        let count = Self::count_tracks(&connection)?;
+        Ok((database, count))
     }
 
-    fn album_identity_projection_is_stale(&self) -> Result<bool, String> {
-        let connection = self.connect()?;
+    pub(crate) fn album_identity_projection_is_stale(&self) -> Result<bool, String> {
+        Self::projection_is_stale(&self.connect()?)
+    }
+
+    fn projection_is_stale(connection: &Connection) -> Result<bool, String> {
         let current = connection
             .query_row(
                 "SELECT value FROM index_metadata WHERE key = 'album_identity_projection'",
@@ -104,49 +122,65 @@ impl IndexDatabase {
     }
 
     pub fn track_count(&self) -> Result<u64, String> {
-        let connection = self.connect()?;
+        Self::count_tracks(&self.connect()?)
+    }
+
+    fn count_tracks(connection: &Connection) -> Result<u64, String> {
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
             .map_err(sql_error)?;
         u64::try_from(count).map_err(|_| "Local index returned an invalid track count".to_owned())
     }
 
-    pub fn track_exists(&self, rel_path: &str) -> Result<bool, String> {
-        let connection = self.connect()?;
-        connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM tracks WHERE rel_path = ?1)",
-                [rel_path],
-                |row| row.get::<_, bool>(0),
-            )
-            .map_err(sql_error)
-    }
-
+    // A normal append has one known target. External changes and rebuilds
+    // compute a full projection, but still only write differences.
     pub fn replace_history_projections(
         &self,
-        projections: Vec<HistoryProjection>,
+        mut projections: std::collections::HashMap<String, HistoryProjection>,
     ) -> Result<(), String> {
         let mut connection = self.connect()?;
         let transaction = connection.transaction().map_err(sql_error)?;
-        transaction
-            .execute(
-                "UPDATE tracks SET last_played = NULL, play_count = 0, favorite = 0",
-                [],
-            )
-            .map_err(sql_error)?;
         {
-            let mut statement = transaction
+            let mut previous = transaction
                 .prepare(
-                    "UPDATE tracks SET last_played = ?1, play_count = ?2, favorite = ?3 WHERE rel_path = ?4",
+                    "SELECT rel_path, last_played, play_count, favorite FROM tracks
+                     WHERE last_played IS NOT NULL OR play_count != 0 OR favorite != 0",
                 )
                 .map_err(sql_error)?;
-            for projection in projections {
+            let rows = previous
+                .query_map([], |row| {
+                    Ok(HistoryProjection {
+                        rel_path: row.get(0)?,
+                        last_played: row.get(1)?,
+                        play_count: row.get(2)?,
+                        favorite: row.get(3)?,
+                    })
+                })
+                .map_err(sql_error)?;
+            for row in rows {
+                let old = row.map_err(sql_error)?;
+                match projections.entry(old.rel_path.clone()) {
+                    std::collections::hash_map::Entry::Occupied(entry) if entry.get() == &old => {
+                        entry.remove();
+                    }
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(HistoryProjection::new(old.rel_path));
+                    }
+                    _ => {}
+                }
+            }
+            let mut statement = transaction
+                .prepare(
+                    "UPDATE tracks SET last_played=?1, play_count=?2, favorite=?3 WHERE rel_path=?4",
+                )
+                .map_err(sql_error)?;
+            for projection in projections.into_values() {
                 statement
                     .execute(params![
                         projection.last_played,
                         projection.play_count,
                         projection.favorite,
-                        projection.rel_path,
+                        projection.rel_path
                     ])
                     .map_err(sql_error)?;
             }
@@ -169,66 +203,20 @@ impl IndexDatabase {
     pub fn scan_session(&self, marker: i64) -> Result<IndexScanSession, String> {
         let connection = self.connect()?;
         connection
-            .execute_batch("BEGIN IMMEDIATE TRANSACTION;")
+            .execute_batch("CREATE TEMP TABLE unchanged(rel_path TEXT PRIMARY KEY) WITHOUT ROWID; BEGIN IMMEDIATE TRANSACTION;")
             .map_err(sql_error)?;
         Ok(IndexScanSession {
             connection: Some(connection),
             marker,
+            projection_dirty: std::cell::Cell::new(false),
         })
     }
 
-    fn hydrate_migrated_album_keys(&self, library_id: uuid::Uuid) -> Result<(), String> {
-        let mut connection = self.connect()?;
-        let rows = {
-            let mut statement = connection
-                .prepare(
-                    r#"
-                    SELECT rel_path, album_artist, artist, album, year, compilation
-                    FROM tracks
-                    WHERE album_key = ''
-                    "#,
-                )
-                .map_err(sql_error)?;
-            let mapped = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<i64>>(4)?,
-                        row.get::<_, i64>(5)? != 0,
-                    ))
-                })
-                .map_err(sql_error)?;
-            mapped.collect::<Result<Vec<_>, _>>().map_err(sql_error)?
-        };
-        if rows.is_empty() {
-            return Ok(());
-        }
-        let transaction = connection.transaction().map_err(sql_error)?;
-        for (rel_path, album_artist, artist, album, year, compilation) in rows {
-            let key = album_key(
-                library_id,
-                &rel_path,
-                album_artist.as_deref(),
-                artist.as_deref(),
-                album.as_deref(),
-                year,
-                compilation,
-            );
-            transaction
-                .execute(
-                    "UPDATE tracks SET album_key = ?1 WHERE rel_path = ?2",
-                    params![key.to_string(), rel_path],
-                )
-                .map_err(sql_error)?;
-        }
-        transaction.commit().map_err(sql_error)
+    pub fn reproject_album_identities(&self, library_id: uuid::Uuid) -> Result<(), String> {
+        Self::project_albums(&mut self.connect()?, library_id)
     }
 
-    pub fn reproject_album_identities(&self, library_id: uuid::Uuid) -> Result<(), String> {
-        let mut connection = self.connect()?;
+    fn project_albums(connection: &mut Connection, library_id: uuid::Uuid) -> Result<(), String> {
         let observations = {
             let mut statement = connection
                 .prepare(
@@ -289,8 +277,7 @@ impl IndexDatabase {
                     .map_err(sql_error)?;
             }
         }
-        transaction.commit().map_err(sql_error)?;
-        connection
+        transaction
             .execute(
                 r#"
                 INSERT INTO index_metadata (key, value)
@@ -300,7 +287,7 @@ impl IndexDatabase {
                 [ALBUM_IDENTITY_PROJECTION_VERSION],
             )
             .map_err(sql_error)?;
-        Ok(())
+        transaction.commit().map_err(sql_error)
     }
 
     pub(crate) fn connect(&self) -> Result<Connection, String> {
@@ -317,55 +304,50 @@ impl IndexDatabase {
 pub struct IndexScanSession {
     connection: Option<Connection>,
     marker: i64,
+    projection_dirty: std::cell::Cell<bool>,
 }
 
 impl IndexScanSession {
+    // Persist the invalidation in the same transaction as the first change.
+    // A cancelled scan may have committed batches without reaching finish().
+    fn invalidate_albums(&self) -> Result<(), String> {
+        if !self.projection_dirty.get() {
+            self.connection()
+                .execute(
+                    "DELETE FROM index_metadata WHERE key = 'album_identity_projection'",
+                    [],
+                )
+                .map_err(sql_error)?;
+            self.projection_dirty.set(true);
+        }
+        Ok(())
+    }
+
     pub fn is_unchanged(
         &self,
         rel_path: &str,
         file_size: i64,
         mtime_ns: i64,
     ) -> Result<bool, String> {
-        let track_fingerprint = self
-            .connection()
-            .query_row(
-                "SELECT file_size, mtime_ns FROM tracks WHERE rel_path = ?1",
-                [rel_path],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .optional()
-            .map_err(sql_error)?;
-        let failure_fingerprint = self
-            .connection()
-            .query_row(
-                "SELECT file_size, mtime_ns FROM scan_failures WHERE rel_path = ?1",
-                [rel_path],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .optional()
-            .map_err(sql_error)?;
-        Ok(
-            matches!(track_fingerprint.or(failure_fingerprint), Some((size, modified)) if size == file_size && modified == mtime_ns),
-        )
+        self.connection()
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM tracks WHERE rel_path=?1 AND file_size=?2 AND mtime_ns=?3
+                              UNION ALL SELECT 1 FROM scan_failures WHERE rel_path=?1 AND file_size=?2 AND mtime_ns=?3)")
+            .map_err(sql_error)?
+            .query_row(params![rel_path, file_size, mtime_ns], |row| row.get(0))
+            .map_err(sql_error)
     }
 
     pub fn touch_unchanged(&self, rel_path: &str) -> Result<(), String> {
         self.connection()
-            .execute(
-                "UPDATE tracks SET scanned_at = ?1 WHERE rel_path = ?2",
-                params![self.marker, rel_path],
-            )
-            .map_err(sql_error)?;
-        self.connection()
-            .execute(
-                "UPDATE scan_failures SET scanned_at = ?1 WHERE rel_path = ?2",
-                params![self.marker, rel_path],
-            )
+            .prepare_cached("INSERT OR IGNORE INTO unchanged VALUES (?1)")
+            .map_err(sql_error)?
+            .execute([rel_path])
             .map_err(sql_error)?;
         Ok(())
     }
 
     pub fn upsert_track(&self, track: &IndexedTrack) -> Result<(), String> {
+        self.invalidate_albums()?;
         let genres_json = serde_json::to_string(&track.genres)
             .map_err(|error| format!("Could not serialize indexed genres: {error}"))?;
         let artists_text = track.artists.join("\n");
@@ -492,6 +474,7 @@ impl IndexScanSession {
     }
 
     pub fn remove_path(&self, rel_path: &str) -> Result<(), String> {
+        self.invalidate_albums()?;
         self.connection()
             .execute("DELETE FROM tracks WHERE rel_path = ?1", [rel_path])
             .map_err(sql_error)?;
@@ -506,6 +489,7 @@ impl IndexScanSession {
             "DELETE FROM tracks WHERE rel_path = ?1 OR substr(rel_path, 1, length(?1) + 1) = ?1 || '/'";
         const DELETE_FAILURES: &str =
             "DELETE FROM scan_failures WHERE rel_path = ?1 OR substr(rel_path, 1, length(?1) + 1) = ?1 || '/'";
+        self.invalidate_albums()?;
         self.connection()
             .execute(DELETE_TRACKS, [rel_path])
             .map_err(sql_error)?;
@@ -523,21 +507,33 @@ impl IndexScanSession {
         connection.execute_batch("COMMIT;").map_err(sql_error)
     }
 
-    pub fn finish(mut self) -> Result<(), String> {
+    pub fn finish(mut self) -> Result<bool, String> {
         let connection = self
             .connection
             .take()
             .ok_or_else(|| "Index scan connection is already closed".to_owned())?;
-        connection
-            .execute("DELETE FROM tracks WHERE scanned_at != ?1", [self.marker])
-            .map_err(sql_error)?;
-        connection
+        let removed = connection
             .execute(
-                "DELETE FROM scan_failures WHERE scanned_at != ?1",
+                "DELETE FROM tracks WHERE scanned_at != ?1 AND rel_path NOT IN unchanged",
                 [self.marker],
             )
             .map_err(sql_error)?;
-        connection.execute_batch("COMMIT;").map_err(sql_error)
+        connection
+            .execute(
+                "DELETE FROM scan_failures WHERE scanned_at != ?1 AND rel_path NOT IN unchanged",
+                [self.marker],
+            )
+            .map_err(sql_error)?;
+        if removed > 0 && !self.projection_dirty.get() {
+            connection
+                .execute(
+                    "DELETE FROM index_metadata WHERE key = 'album_identity_projection'",
+                    [],
+                )
+                .map_err(sql_error)?;
+        }
+        connection.execute_batch("COMMIT;").map_err(sql_error)?;
+        Ok(removed > 0)
     }
 
     pub fn flush_batch(&self) -> Result<(), String> {

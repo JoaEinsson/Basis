@@ -13,7 +13,7 @@ use crate::{
     },
     local_settings::device_id,
     portable::{
-        events::{append_event, rebuild_projection},
+        events::append_and_project,
         playlists::{
             create_playlist, delete_playlist, find_playlist, load_playlists, save_playlist,
         },
@@ -89,13 +89,12 @@ pub async fn favorite_set(
             .into_iter()
             .next()
             .ok_or_else(|| format!("Track {track_id} is no longer in the local index"))?;
-        let event = append_event(
+        append_and_project(
             &library.root,
+            &library.database,
             device_id(&app_data_dir)?,
             HistoryEvent::favorite(&track, value)?,
-        )?;
-        rebuild_projection(&library.root, &library.database)?;
-        Ok(event)
+        )
     })
     .await
     .map_err(|error| format!("Favorite worker failed: {error}"))?

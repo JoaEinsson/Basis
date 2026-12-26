@@ -20,7 +20,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArtworkPlaceholder } from "../library/ArtworkPlaceholder";
 import { displayTrackTitle, formatDuration } from "../library/format";
-import { usePlayer } from "../player/PlayerContext";
+import { usePlayer, useProgress } from "../player/PlayerContext";
 import { useLibraryContext } from "../shell/LibraryContext";
 import { currentWindowAdapter } from "../shell/windowAdapter";
 import {
@@ -124,17 +124,10 @@ function MiniPlayer() {
   const player = usePlayer();
   const navigate = useNavigate();
   const s = player.snapshot;
+
   const t = s?.currentTrack?.track;
   const playing = s?.status === "playing";
   const title = t ? displayTrackTitle(t.title, t.relPath) : "No track selected";
-  const [seek, setSeek] = useState<number | null>(null);
-  useEffect(() => setSeek(null), [s?.currentTrack?.queueId]);
-  const commit = () => {
-    if (seek !== null) {
-      void player.seek(seek);
-      setSeek(null);
-    }
-  };
   return (
     <main className="mini-player" aria-label="Mini-player">
       <header className="mini-toolbar">
@@ -191,6 +184,7 @@ function MiniPlayer() {
           }
         >
           <ArtworkPlaceholder
+            priority
             title={title}
             artworkKey={t?.artworkKey ?? null}
             seed={t?.relPath ?? "basis"}
@@ -239,27 +233,45 @@ function MiniPlayer() {
           </div>
         </div>
       </div>
-      <div className="mini-timeline">
-        <span>{formatDuration(seek ?? s?.positionMs ?? 0)}</span>
-        <RangeInput
-          aria-label="Playback position"
-          min={0}
-          max={Math.max(s?.durationMs ?? 0, 1)}
-          step={250}
-          value={seek ?? Math.min(s?.positionMs ?? 0, s?.durationMs ?? 0)}
-          disabled={!t || !s?.durationMs}
-          onChange={(e) => setSeek(Number(e.target.value))}
-          onPointerUp={commit}
-          onKeyUp={commit}
-        />
-        <span>{formatDuration(s?.durationMs ?? 0)}</span>
-      </div>
+      <MiniTimeline />
       {(player.error || s?.error) && (
         <p role="status" className="inline-error">
           {player.error ?? s?.error}
         </p>
       )}
     </main>
+  );
+}
+function MiniTimeline() {
+  const player = usePlayer();
+  const s = player.snapshot;
+  const t = s?.currentTrack?.track;
+  const position = useProgress();
+  const [seek, setSeek] = useState<number | null>(null);
+  useEffect(() => setSeek(null), [s?.currentTrack?.queueId]);
+  const commit = () => {
+    if (seek !== null) {
+      void player.seek(seek);
+      setSeek(null);
+    }
+  };
+
+  return (
+    <div className="mini-timeline">
+      <span>{formatDuration(seek ?? position)}</span>
+      <RangeInput
+        aria-label="Playback position"
+        min={0}
+        max={Math.max(s?.durationMs ?? 0, 1)}
+        step={250}
+        value={seek ?? Math.min(position, s?.durationMs ?? 0)}
+        disabled={!t || !s?.durationMs}
+        onChange={(e) => setSeek(Number(e.target.value))}
+        onPointerUp={commit}
+        onKeyUp={commit}
+      />
+      <span>{formatDuration(s?.durationMs ?? 0)}</span>
+    </div>
   );
 }
 export function CurrentTrackMenu() {

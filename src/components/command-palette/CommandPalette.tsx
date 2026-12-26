@@ -48,7 +48,7 @@ export function CommandPalette() {
     const timer = window.setTimeout(() => {
       setSearching(true);
       setSearchError(null);
-      void searchLibrary({ input, limitPerSection: 4 })
+      void searchLibrary({ input, limitPerSection: 4 }, true)
         .then((results) => {
           if (active) setSearchResults(results);
         })

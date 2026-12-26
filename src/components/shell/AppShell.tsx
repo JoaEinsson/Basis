@@ -87,7 +87,16 @@ export function AppShell() {
     let unlisten: (() => void) | undefined;
     void onLibraryChanged((event) => {
       if (!active) return;
-      setLibrary(event.summary);
+      if (
+        event.kinds.some(
+          (kind) =>
+            kind === "audio" ||
+            kind === "events" ||
+            kind === "views" ||
+            kind === "playlists",
+        )
+      )
+        setLibrary(event.summary);
       setLibraryError(event.error);
       if (event.kinds.includes("views") || event.kinds.includes("workspace")) {
         void refreshViews().catch((cause: unknown) => {
@@ -156,7 +165,18 @@ export function AppShell() {
     void onLibraryScanProgress((event) => {
       if (!active) return;
       setScan(event);
-      setLibrary(event.summary);
+      setLibrary((previous) =>
+        previous?.rootInstanceHash === event.summary.rootInstanceHash &&
+        previous.status === event.summary.status &&
+        !event.progress.complete &&
+        !event.error
+          ? previous
+          : event.summary,
+      );
+      if (event.progress.complete)
+        window.dispatchEvent(
+          new CustomEvent("basis:library-projection-changed"),
+        );
       setLibraryError(event.error);
     }).then((stop) => {
       if (active) unlisten = stop;
@@ -657,28 +677,55 @@ function useCanvasRestoration(
     const navigation = useNavigationStore.getState();
     const savedPosition = navigation.scrollPositions[historyKey] ?? 0;
     const savedFocus = navigation.focusTargets[historyKey] ?? null;
-    let restored = savedPosition === 0;
+    // The route may already have collapsed the scroll range by cleanup.
+    let lastPosition: number | undefined;
+    const rememberScroll = () => {
+      lastPosition = canvas.scrollTop;
+    };
+    canvas.addEventListener("scroll", rememberScroll, { passive: true });
+    const stage = canvas.querySelector(".route-stage") ?? canvas;
+    let restored = false;
+    let frame = 0;
+    let resize: ResizeObserver | undefined;
+    let mutations: MutationObserver | undefined;
+    const stopRestoring = () => {
+      window.cancelAnimationFrame(frame);
+      resize?.disconnect();
+      mutations?.disconnect();
+    };
     const restore = () => {
+      frame = 0;
       if (!restored) {
         canvas.scrollTop = savedPosition;
-        restored =
-          canvas.scrollTop === savedPosition ||
-          canvas.scrollHeight - canvas.clientHeight >= savedPosition;
+        restored = Math.abs(canvas.scrollTop - savedPosition) < 1;
+        if (!restored) return;
       }
+      if (
+        !savedFocus ||
+        (document.activeElement !== document.body &&
+          document.activeElement !== canvas) ||
+        restoreFocus(canvas, savedFocus)
+      )
+        stopRestoring();
     };
-    const frame = window.requestAnimationFrame(() => {
-      restore();
-      restoreFocus(canvas, savedFocus);
-    });
-    let observer: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => {
-        restore();
-        if (restored) observer?.disconnect();
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(restore);
+    };
+    if (savedPosition || savedFocus) {
+      // The stage is viewport-sized. Its children arrive asynchronously,
+      // including spacers and the focus target in a virtualized grid.
+      if (typeof ResizeObserver !== "undefined") {
+        resize = new ResizeObserver(schedule);
+        if (stage.firstElementChild) resize.observe(stage.firstElementChild);
+      }
+      mutations = new MutationObserver(() => {
+        if (stage.firstElementChild) resize?.observe(stage.firstElementChild);
+        schedule();
       });
-      observer.observe(canvas);
+      mutations.observe(stage, { childList: true, subtree: true });
     }
-    const stop = window.setTimeout(() => observer?.disconnect(), 2000);
+    schedule();
+    const stop = window.setTimeout(stopRestoring, 2000);
     const rememberFocus = (event: FocusEvent) => {
       const target = event.target;
       if (target instanceof HTMLElement) {
@@ -687,15 +734,15 @@ function useCanvasRestoration(
     };
     canvas.addEventListener("focusin", rememberFocus);
     return () => {
-      window.cancelAnimationFrame(frame);
+      stopRestoring();
       window.clearTimeout(stop);
-      observer?.disconnect();
+      canvas.removeEventListener("scroll", rememberScroll);
       canvas.removeEventListener("focusin", rememberFocus);
       const active = document.activeElement;
       if (active instanceof HTMLElement && canvas.contains(active)) {
         saveFocus(historyKey, focusTargetFor(active));
       }
-      saveScroll(historyKey, canvas.scrollTop);
+      saveScroll(historyKey, lastPosition ?? canvas.scrollTop);
     };
   }, [canvasRef, historyKey, saveFocus, saveScroll]);
 }
@@ -722,6 +769,7 @@ function restoreFocus(
     canvas.querySelectorAll<HTMLElement>(`[${target.attribute}]`),
   ).find((element) => element.getAttribute(target.attribute) === target.value);
   match?.focus({ preventScroll: true });
+  return !!match;
 }
 
 function isEditable(target: EventTarget | null) {

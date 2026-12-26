@@ -6,7 +6,7 @@ recorded in [STATUS.md](STATUS.md); historical implementation evidence is in
 [the M0–P8 record](legacy/history/PROGRESS_M0_P8.md).
 
 The locked identity is **Basis**, package `basis`, bundle identifier
-`io.github.joaeinsson.basis`, version `0.1.0`, and repository
+`io.github.joaeinsson.basis`, version `0.6.0`, and repository
 `JoaEinsson/Basis`. `DECISIONS.md` is authoritative for all numbered decisions.
 `DESIGN_UX.md` is authoritative for interface composition and interaction.
 
@@ -67,6 +67,7 @@ Suggested local layout:
   settings.json
   libraries/<library_id>/<root_instance_hash>/index.sqlite3
   sessions/<library_id>/<root_instance_hash>.json
+  sessions/<library_id>/<root_instance_hash>.progress.json
 <app-cache>/basis/
   artwork/<cache-key>-<size>.webp
 ```
@@ -107,6 +108,12 @@ Cancellation or a new scan must invalidate the previous worker through a token
 or generation number. A metadata/artwork failure is attached to the individual
 file and increments the error summary; it does not abort the batch.
 
+The scanner reports the initial state and at most one intermediate update every
+150 ms. The shell receives completion after history reconciliation. A cancelled
+scan stops between entries and skips the final deletion pass. Only modifications
+and write-close events enter watcher debounce, alongside create, remove and
+rescan events. Stability sampling shares a 125 ms interval across changed files.
+
 ## SQLite and projections
 
 - Use versioned, transactional migrations and enable foreign keys.
@@ -127,6 +134,18 @@ file and increments the error summary; it does not abort the batch.
   presents the canonical primary release credit rather than an arbitrary
   featured-track string.
 - FTS5 uses `unicode61 remove_diacritics 2` and BM25 ranking.
+
+Opening a library uses one SQLite connection for schema migration, checking
+the album projection and counting tracks. The projection handles missing
+keys on migration. A current projection marker skips that full table pass.
+
+Each scan tracks unchanged paths in a temporary SQLite table. Committed catalog
+changes invalidate the album projection marker until grouping succeeds. A warm
+scan with no changes keeps the existing groups. Local history appends and full
+reconciliation share a per-index lock. A verified append updates one track.
+An unknown or externally modified log takes the full validation, deduplication
+and relinking path. Reconciliation reuses a prepared path lookup and only writes
+changed projections. The device logs remain authoritative.
 
 ## Query and View Engine
 
@@ -181,6 +200,17 @@ quiet Library empty state in `DESIGN_UX.md`, not a welcome or marketing page.
 Album detail receives an album key/query and lists only that album's tracks,
 ordered by disc and track number. Do not reuse the global list with scrolling.
 
+Default free-text ranking uses a single FTS5 MATCH cursor for filtering and
+BM25, with the relative path as a deterministic tie-breaker. Global search
+shares one SQLite connection across sections and checks for supersession
+between them. The command palette and search page have independent generations.
+
+The WebView coalesces pending reads. Its shared query/detail cache holds up to
+48 entries for 30 seconds with an 8 MiB estimated serialized payload budget.
+Changing libraries and completing scans invalidate all entries. History changes
+invalidate track data, history-dependent catalog results and search. Playlist
+and View changes invalidate search. Failed results are discarded.
+
 ## Frontend shell and navigation
 
 The shell owns a compact top toolbar, optional View toolbar, main canvas,
@@ -211,6 +241,19 @@ canvas. Autocomplete is an optional bounded overlay and not a result surface.
 
 Responsive composition and context-pane behavior follow D77 and
 `DESIGN_UX.md`. Theme tokens may style these regions but cannot rearrange them.
+
+Settings, Playlists and Now Playing load on navigation. Large uniform album
+and track grids render the visible rows plus three rows on each side. The
+navigation entry retains the last loaded page. Keyboard traversal can expand
+the grid to preserve focus order. Artwork requests start near the viewport,
+share work by image key and dimension and prioritize transport controls.
+At most four reads run together. The WebView retains up to 240 successful
+thumbnails with a 12 MiB estimated string budget.
+
+Each scan or watcher batch retains the four encoded thumbnails and accent
+for the last cover it processed. Identical embedded bytes reuse that output
+while keeping each track’s file-specific cache key. Image dimensions are
+checked against the 40 megapixel limit before decoding the body.
 
 ## Layout and Theme Engine boundary
 
@@ -281,8 +324,17 @@ contract, but shell components must not use them to render permanent navigation.
 ## Player and queue
 
 `PlayerService` owns the queue, current index, shuffle/repeat state, and adapter.
-React stores only a snapshot received through events. No Voxio type crosses the
-`AudioEngine` trait.
+React keeps the transport snapshot separate from the playback clock. Visible
+timelines subscribe to the clock. Synchronized lyrics subscribe to changes in
+line index. Only active playback needs periodic progress events. Commands and
+engine events own transport state, while clock samples update timing only.
+No Voxio type crosses the `AudioEngine` trait.
+
+The full local session carries a queue revision. Queue/order changes replace
+the base file atomically. A small atomic checkpoint stores cursor, timing,
+volume, mute, repeat and listening state for that revision. Restore ignores
+stale or invalid checkpoints and accepts old base files without a revision.
+An unchanged paused session needs no periodic writes.
 
 The native media-control bridge is a projection of `PlayerService`: Linux MPRIS
 and Windows SMTC callbacks enqueue bounded commands back into that same service,
@@ -360,6 +412,13 @@ the next play-order item while playback is active; a new queue target invalidate
 the previous generation and stale results cannot enter the cache. An in-flight
 HTTP operation remains bounded by D60 and never blocks playback. Matching and
 persistence follow D55–D60 plus their scoped V1.3 extensions.
+
+Automatic requests share an in-flight lookup by recording key. A visible
+panel can take over a pending prefetch. Hiding or leaving the panel cancels
+its request ID. An already sent request can finish within D60, but a stale
+consumer cannot start a fallback search or persist its result. Parsed provider
+data is reused while the file stamp matches. Up to three embedded lyric
+results are retained by audio path, size and modification time.
 
 Network calls originate in Rust, with the official updater plugin as the only
 separate stack. Apply the D60 timeouts and response limit. LRCLIB and updater

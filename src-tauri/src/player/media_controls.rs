@@ -61,6 +61,7 @@ pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String>
     let player = Arc::downgrade(player);
     std::thread::spawn(move || {
         let mut previous_metadata = None;
+        let mut previous_playback = None;
         let mut cover_key = None;
         let mut cover = fallback.clone();
         #[cfg(target_os = "linux")]
@@ -70,6 +71,7 @@ pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String>
             let Some(player) = player.upgrade() else {
                 break;
             };
+            let command_received = event.is_ok();
             if let Ok(event) = event {
                 if let Err(error) = dispatch(&player, &app, event) {
                     eprintln!("Basis media command failed: {error}");
@@ -78,6 +80,20 @@ pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String>
             let Ok(state) = player.media_state() else {
                 continue;
             };
+            let transport = (
+                state.status,
+                state.position_ms,
+                state.duration_ms,
+                state.volume,
+                state.track.as_ref().map(|t| t.id),
+            );
+            if !command_received
+                && previous_playback == Some(transport)
+                && (state.track.is_none() || previous_metadata.is_some())
+            {
+                continue;
+            }
+            previous_playback = Some(transport);
             let track = state.track.as_ref();
             let next_key = track.and_then(|track| track.artwork_key.clone());
             if cover_key != next_key {
@@ -106,9 +122,7 @@ pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String>
                         cover_url: Some(&metadata.3),
                         duration: Some(metadata.4),
                     });
-                    if result.is_ok() {
-                        previous_metadata = Some(metadata);
-                    }
+                    previous_metadata = result.ok().map(|_| metadata);
                 }
             }
             let progress = Some(MediaPosition(duration(state.position_ms)));
@@ -133,8 +147,12 @@ pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String>
                 break;
             }
             #[cfg(target_os = "linux")]
-            if last_volume != Some(state.volume) && controls.set_volume(state.volume).is_ok() {
-                last_volume = Some(state.volume);
+            if last_volume != Some(state.volume) {
+                if controls.set_volume(state.volume).is_ok() {
+                    last_volume = Some(state.volume);
+                } else {
+                    previous_playback = None;
+                }
             }
             #[cfg(not(target_os = "linux"))]
             let _ = state.volume; // SMTC has no per-player volume property.

@@ -15,6 +15,7 @@ use crate::{
 pub struct AppState {
     inner: Arc<Mutex<Option<ActiveLibrary>>>,
     scan_generation: Arc<AtomicU64>,
+    searches: [Arc<AtomicU64>; 2],
 }
 
 #[derive(Clone)]
@@ -27,9 +28,18 @@ pub struct ActiveLibrary {
 }
 
 impl AppState {
+    pub fn begin_search(&self, palette: bool) -> impl Fn() -> bool + Send + 'static {
+        let counter = self.searches[usize::from(palette)].clone();
+        let generation = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        move || counter.load(Ordering::SeqCst) == generation
+    }
+
     pub fn set_active_library(&self, library: ActiveLibrary) -> Result<(), String> {
-        self.scan_generation.fetch_add(1, Ordering::SeqCst);
+        for search in &self.searches {
+            search.fetch_add(1, Ordering::SeqCst);
+        }
         let mut guard = self.lock()?;
+        self.scan_generation.fetch_add(1, Ordering::SeqCst);
         *guard = Some(library);
         Ok(())
     }
@@ -39,8 +49,8 @@ impl AppState {
     }
 
     pub fn begin_scan(&self) -> Result<u64, String> {
-        let generation = self.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let mut guard = self.lock()?;
+        let generation = self.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let library = guard
             .as_mut()
             .ok_or_else(|| "No library is selected".to_owned())?;
@@ -54,10 +64,10 @@ impl AppState {
         generation: u64,
         progress: ScanProgress,
     ) -> Result<Option<LibrarySummary>, String> {
-        if self.scan_generation.load(Ordering::SeqCst) != generation {
+        let mut guard = self.lock()?;
+        if !self.is_generation_current(generation) {
             return Ok(None);
         }
-        let mut guard = self.lock()?;
         let Some(library) = guard.as_mut() else {
             return Ok(None);
         };
@@ -75,10 +85,10 @@ impl AppState {
     }
 
     pub fn mark_failed(&self, generation: u64) -> Result<Option<LibrarySummary>, String> {
-        if self.scan_generation.load(Ordering::SeqCst) != generation {
+        let mut guard = self.lock()?;
+        if !self.is_generation_current(generation) {
             return Ok(None);
         }
-        let mut guard = self.lock()?;
         let Some(library) = guard.as_mut() else {
             return Ok(None);
         };
@@ -91,10 +101,10 @@ impl AppState {
     }
 
     pub fn refresh_summary(&self, generation: u64) -> Result<Option<LibrarySummary>, String> {
+        let mut guard = self.lock()?;
         if !self.is_generation_current(generation) {
             return Ok(None);
         }
-        let mut guard = self.lock()?;
         let Some(library) = guard.as_mut() else {
             return Ok(None);
         };
@@ -108,6 +118,17 @@ impl AppState {
             .lock()
             .map_err(|_| "Basis library state is unavailable after an internal failure".to_owned())
     }
+}
+
+#[test]
+fn searches_supersede_only_their_own_surface() {
+    let state = AppState::default();
+    let first = state.begin_search(false);
+    let palette = state.begin_search(true);
+    let last = state.begin_search(false);
+    assert!(!first());
+    assert!(palette());
+    assert!(last());
 }
 
 fn ui_count(count: u64) -> u32 {

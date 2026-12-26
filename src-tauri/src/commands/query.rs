@@ -40,14 +40,20 @@ pub async fn query_execute(
 pub async fn search_global(
     state: State<'_, AppState>,
     request: SearchRequest,
+    palette: bool,
 ) -> Result<GlobalSearchResults, String> {
     let library = active_library(&state)?;
+    let current = state.begin_search(palette);
     tauri::async_runtime::spawn_blocking(move || {
         let input = request.input.clone();
         let limit = usize::try_from(request.limit_per_section).unwrap_or(usize::MAX);
-        let mut results = library
-            .database
-            .global_search(library.summary.library_id, request)?;
+        let mut results =
+            library
+                .database
+                .search_while(library.summary.library_id, request, &current)?;
+        if !current() {
+            return Err("Search superseded".to_owned());
+        }
         let normalized_input = comparison_key(&input);
         if !normalized_input.is_empty() {
             results.views = load_views(&library.root)?
@@ -60,6 +66,9 @@ pub async fn search_global(
                     kind: "view".to_owned(),
                 })
                 .collect();
+            if !current() {
+                return Err("Search superseded".to_owned());
+            }
             results.playlists = load_playlists(&library.root)?
                 .playlists
                 .into_iter()

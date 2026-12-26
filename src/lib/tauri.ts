@@ -1,4 +1,5 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { libraryCache, queryGroup } from "./libraryCache";
 import { commands, events } from "./bindings";
 import type {
   DesktopState,
@@ -123,7 +124,9 @@ export async function removeLinuxDesktopIntegration(): Promise<LinuxDesktopInteg
 }
 
 export async function chooseLibraryRoot(): Promise<LibrarySummary | null> {
-  return unwrapResult(await commands.libraryChooseRoot());
+  const result = unwrapResult(await commands.libraryChooseRoot());
+  if (result) libraryCache.invalidate();
+  return result;
 }
 
 export async function getLibraryStatus(): Promise<LibrarySummary | null> {
@@ -137,11 +140,24 @@ export async function getArtworkThumbnail(
   return unwrapResult(await commands.artworkThumbnail(artworkKey, dimension));
 }
 
+let lyricsRequestId = 0;
+
 export async function resolveLyrics(
   trackId: string,
   allowNetwork = true,
+  signal?: AbortSignal,
 ): Promise<LyricsResolution> {
-  return unwrapResult(await commands.lyricsResolve(trackId, allowNetwork));
+  const id = (lyricsRequestId = (lyricsRequestId % 0xffffffff) + 1);
+  const cancel = () => void commands.lyricsCancel(id).catch(() => undefined);
+  signal?.throwIfAborted();
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    return unwrapResult(
+      await commands.lyricsResolve(trackId, allowNetwork, id),
+    );
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
 }
 
 export async function chooseLyricsCandidate(
@@ -194,13 +210,20 @@ export async function parseLibraryQuery(input: string): Promise<Expr> {
 export async function executeLibraryQuery(
   request: QueryRequest,
 ): Promise<QueryPage> {
-  return unwrapResult(await commands.queryExecute(request));
+  return libraryCache.read(
+    queryGroup(request),
+    "queryExecute:" + JSON.stringify(request),
+    async () => unwrapResult(await commands.queryExecute(request)),
+  );
 }
 
 export async function searchLibrary(
   request: SearchRequest,
+  palette = false,
 ): Promise<GlobalSearchResults> {
-  return unwrapResult(await commands.searchGlobal(request));
+  return libraryCache.search(palette, JSON.stringify(request), async () =>
+    unwrapResult(await commands.searchGlobal(request, palette)),
+  );
 }
 
 export async function listViews(): Promise<ViewDefinition[]> {
@@ -208,18 +231,23 @@ export async function listViews(): Promise<ViewDefinition[]> {
 }
 
 export async function saveView(view: ViewDefinition): Promise<ViewDefinition> {
-  return unwrapResult(await commands.viewsSave(view));
+  const next = unwrapResult(await commands.viewsSave(view));
+  libraryCache.invalidate(["search"]);
+  return next;
 }
 
 export async function duplicateView(
   sourceId: string,
   name: string,
 ): Promise<ViewDefinition> {
-  return unwrapResult(await commands.viewsDuplicate(sourceId, name));
+  const next = unwrapResult(await commands.viewsDuplicate(sourceId, name));
+  libraryCache.invalidate(["search"]);
+  return next;
 }
 
 export async function deleteView(id: string): Promise<void> {
   unwrapResult(await commands.viewsDelete(id));
+  libraryCache.invalidate(["search"]);
 }
 
 export async function setPinnedViews(ids: string[]): Promise<string[]> {
@@ -229,13 +257,21 @@ export async function setPinnedViews(ids: string[]): Promise<string[]> {
 export async function getAlbumDetail(
   albumKey: string,
 ): Promise<AlbumDetailDto | null> {
-  return unwrapResult(await commands.albumDetail(albumKey));
+  return libraryCache.read(
+    "tracks",
+    "albumDetail:" + JSON.stringify(albumKey),
+    async () => unwrapResult(await commands.albumDetail(albumKey)),
+  );
 }
 
 export async function getArtistDetail(
   artistKey: string,
 ): Promise<ArtistDetailDto | null> {
-  return unwrapResult(await commands.artistDetail(artistKey));
+  return libraryCache.read(
+    "tracks",
+    "artistDetail:" + JSON.stringify(artistKey),
+    async () => unwrapResult(await commands.artistDetail(artistKey)),
+  );
 }
 
 export async function listThemes(): Promise<ThemeCatalog> {
@@ -305,6 +341,8 @@ export function onLibraryScanProgress(
   handler: (event: LibraryScanEvent) => void,
 ): Promise<UnlistenFn> {
   return events.libraryScanProgress.listen((event) => {
+    if (event.payload.progress.complete || event.payload.error)
+      libraryCache.invalidate();
     handler(event.payload);
   });
 }
@@ -313,6 +351,14 @@ export function onLibraryChanged(
   handler: (event: LibraryChangedEvent) => void,
 ): Promise<UnlistenFn> {
   return events.libraryChanged.listen((event) => {
+    const { kinds } = event.payload;
+    if (kinds.includes("audio")) libraryCache.invalidate();
+    else if (kinds.includes("events"))
+      libraryCache.invalidate(["tracks", "search"]);
+    else if (
+      kinds.some((k) => k === "views" || k === "playlists" || k === "workspace")
+    )
+      libraryCache.invalidate(["search"]);
     handler(event.payload);
   });
 }
@@ -393,15 +439,20 @@ export async function listPlaylists(): Promise<PlaylistCatalog> {
 }
 
 export async function createPlaylist(draft: PlaylistDraft): Promise<Playlist> {
-  return unwrapResult(await commands.playlistsCreate(draft));
+  const next = unwrapResult(await commands.playlistsCreate(draft));
+  libraryCache.invalidate(["search"]);
+  return next;
 }
 
 export async function updatePlaylist(playlist: Playlist): Promise<Playlist> {
-  return unwrapResult(await commands.playlistsUpdate(playlist));
+  const next = unwrapResult(await commands.playlistsUpdate(playlist));
+  libraryCache.invalidate(["search"]);
+  return next;
 }
 
 export async function removePlaylist(id: string): Promise<void> {
   unwrapResult(await commands.playlistsDelete(id));
+  libraryCache.invalidate(["search"]);
 }
 
 export async function resolvePlaylist(id: string): Promise<ResolvedPlaylist> {
@@ -413,7 +464,12 @@ export async function setFavorite(
   value: boolean,
 ): Promise<HistoryEvent> {
   const event = unwrapResult(await commands.favoriteSet(trackId, value));
-  window.dispatchEvent(new CustomEvent("basis:library-projection-changed"));
+  libraryCache.invalidate(["tracks", "search"]);
+  window.dispatchEvent(
+    new CustomEvent("basis:library-projection-changed", {
+      detail: { kinds: ["events"] },
+    }),
+  );
   return event;
 }
 

@@ -51,7 +51,7 @@ export function ArtistDetail() {
     };
   }, [artistKey, libraryRevision]);
 
-  if (loading) {
+  if (loading && detail?.artist.artistKey !== artistKey) {
     return (
       <section
         className="page detail-loading-state"

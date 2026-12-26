@@ -150,8 +150,135 @@ pub fn load_events(root: &Path) -> Result<EventCatalog, String> {
     Ok(EventCatalog { events, warnings })
 }
 
+type Stamp = (u64, std::time::SystemTime);
+#[derive(Default, Debug)]
+pub(crate) struct HistorySync {
+    // Only acknowledge our own append if the same log still has that stamp.
+    own_log: Option<(Uuid, Stamp)>,
+    favorites: HashMap<String, (i128, Uuid)>,
+    ready: bool,
+    events: usize,
+}
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+fn lock_history(
+    database: &IndexDatabase,
+) -> Result<std::sync::MutexGuard<'_, HistorySync>, String> {
+    database
+        .history
+        .lock()
+        .map_err(|_| "History is unavailable".to_owned())
+}
+
+// Only called for freshly generated local events, never for synced/replayed IDs.
+pub fn append_and_project(
+    root: &Path,
+    database: &IndexDatabase,
+    device: Uuid,
+    event: HistoryEvent,
+) -> Result<HistoryEvent, String> {
+    let mut sync = lock_history(database)?;
+    let path = event_directory(root).join(format!("{device}.jsonl"));
+    let before = stamp(&path);
+    let known = sync.own_log.take();
+    let event = append_event(root, device, event)?;
+    let after = stamp(&path);
+    let expected = before
+        .map_or(0, |v| v.0)
+        .saturating_add(serde_json::to_vec(&event).map_err(|e| e.to_string())?.len() as u64 + 1);
+    // Unknown pre-existing logs, external replacements and races must go
+    // through validation, relinking, ID deduplication and timestamp ordering.
+    if !sync.ready
+        || sync.events >= MAX_EVENTS
+        || before.is_some() && known != before.map(|s| (device, s))
+        || known.is_some() && before.is_none()
+        || !after.is_some_and(|s| s.0 == expected && s.0 <= MAX_EVENT_FILE_BYTES)
+    {
+        rebuild_locked(root, database, &mut sync)?;
+    } else {
+        let order = (
+            event
+                .clone()
+                .normalize_and_validate()?
+                .unix_timestamp_nanos(),
+            event.id,
+        );
+        let relative = &event.track.path;
+        let connection = database.connect()?;
+        let updated = match event.payload {
+            HistoryPayload::Seconds { .. } if event.event_type == HistoryEventType::Played => {
+                let ms = order.0 / 1_000_000;
+                let ms =
+                    i64::try_from(ms).unwrap_or(if ms.is_negative() { i64::MIN } else { i64::MAX });
+                connection.execute("UPDATE tracks SET play_count=MIN(play_count+1,4294967295),last_played=MAX(COALESCE(last_played,?1),?1) WHERE rel_path=?2",rusqlite::params![ms,relative]).map_err(|e|e.to_string())?
+            }
+            HistoryPayload::Favorite { value }
+                if sync
+                    .favorites
+                    .get(relative)
+                    .map_or(true, |previous| order > *previous) =>
+            {
+                let n = connection
+                    .execute(
+                        "UPDATE tracks SET favorite=?1 WHERE rel_path=?2",
+                        rusqlite::params![value, relative],
+                    )
+                    .map_err(|e| e.to_string())?;
+                if n != 0 {
+                    sync.favorites.insert(relative.clone(), order);
+                }
+                n
+            }
+            _ => 1,
+        };
+        if updated == 0 {
+            rebuild_locked(root, database, &mut sync)?;
+        } else {
+            sync.events += 1;
+        }
+    }
+    sync.own_log = after.map(|s| (device, s));
+    Ok(event)
+}
+
+pub fn reconcile_history(
+    root: &Path,
+    database: &IndexDatabase,
+    changes: &std::collections::BTreeSet<String>,
+) -> Result<(), String> {
+    let mut sync = lock_history(database)?;
+    if let Some((id, expected)) = sync.own_log {
+        let file = format!(".musiclib/events/{id}.jsonl");
+        if changes.len() == 1
+            && changes.contains(&file)
+            && stamp(&root.join(file)) == Some(expected)
+        {
+            return Ok(());
+        }
+    }
+    rebuild_locked(root, database, &mut sync).map(|_| ())
+}
+
 pub fn rebuild_projection(root: &Path, database: &IndexDatabase) -> Result<Vec<String>, String> {
+    let mut sync = lock_history(database)?;
+    rebuild_locked(root, database, &mut sync)
+}
+
+fn rebuild_locked(
+    root: &Path,
+    database: &IndexDatabase,
+    sync: &mut HistorySync,
+) -> Result<Vec<String>, String> {
+    sync.ready = false;
+    sync.own_log = None;
+    let connection = database.connect()?;
+    let mut exists = connection
+        .prepare("SELECT EXISTS(SELECT 1 FROM tracks WHERE rel_path=?1)")
+        .map_err(|e| e.to_string())?;
     let catalog = load_events(root)?;
+    sync.events = catalog.events.len();
     let mut unique_ids = HashSet::new();
     let mut by_path: HashMap<String, HistoryProjection> = HashMap::new();
     let mut favorite_order: HashMap<String, (i128, Uuid)> = HashMap::new();
@@ -160,10 +287,13 @@ pub fn rebuild_projection(root: &Path, database: &IndexDatabase) -> Result<Vec<S
             continue;
         }
         let timestamp = event.normalize_and_validate()?;
-        let resolved_path = if database.track_exists(&event.track.path)? {
+        let resolved_path = if exists
+            .query_row([&event.track.path], |row| row.get::<_, bool>(0))
+            .map_err(|e| e.to_string())?
+        {
             Some(event.track.path.clone())
         } else {
-            let candidates = database.find_relink_candidates(&event.track.hint)?;
+            let candidates = IndexDatabase::relink_on(&connection, &event.track.hint)?;
             (candidates.len() == 1).then(|| candidates[0].rel_path.clone())
         };
         let Some(path) = resolved_path else {
@@ -202,7 +332,9 @@ pub fn rebuild_projection(root: &Path, database: &IndexDatabase) -> Result<Vec<S
             _ => unreachable!("validated history event payload"),
         }
     }
-    database.replace_history_projections(by_path.into_values().collect())?;
+    database.replace_history_projections(by_path)?;
+    sync.favorites = favorite_order;
+    sync.ready = catalog.warnings.is_empty();
     Ok(catalog.warnings)
 }
 
@@ -311,6 +443,151 @@ mod tests {
             1
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn opening_a_migrated_index_restores_missing_album_keys_before_queries() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("migrated.sqlite3");
+        let id = Uuid::new_v4();
+        let db = IndexDatabase::open(path.clone()).unwrap();
+        let session = db.scan_session(1).unwrap();
+        session.upsert_track(&track(id)).unwrap();
+        session.finish().unwrap();
+        db.connect()
+            .unwrap()
+            .execute("UPDATE tracks SET album_key = ''", [])
+            .unwrap();
+        let (restored, count) = IndexDatabase::open_for_library(path, id).unwrap();
+        assert_eq!(count, 1);
+        assert!(!restored.album_identity_projection_is_stale().unwrap());
+        let key: String = restored
+            .connect()
+            .unwrap()
+            .query_row("SELECT album_key FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(key, track(id).album_key.to_string());
+    }
+
+    #[test]
+    #[ignore = "isolated filesystem and SQLite performance probe"]
+    fn measure_history_projection() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        ensure_layout(root).unwrap();
+        let db = IndexDatabase::open(root.join("index.sqlite3")).unwrap();
+        let id = Uuid::new_v4();
+        let session = db.scan_session(1).unwrap();
+        let mut log = Vec::new();
+        for n in 0..1000 {
+            let mut item = track(id);
+            item.rel_path = format!("Album/{n}.flac");
+            item.id = Uuid::new_v5(&id, item.rel_path.as_bytes());
+            session.upsert_track(&item).unwrap();
+            let mut event = event_at(
+                "2026-08-30T22:00:00Z",
+                HistoryEventType::Played,
+                HistoryPayload::Seconds { seconds: 150.0 },
+            );
+            event.track.path = item.rel_path;
+            serde_json::to_writer(&mut log, &event).unwrap();
+            log.push(b'\n');
+        }
+        session.finish().unwrap();
+        fs::write(
+            super::event_directory(root).join(format!("{id}.jsonl")),
+            log,
+        )
+        .unwrap();
+        db.reproject_album_identities(id).unwrap();
+        for i in 0..3 {
+            let start = std::time::Instant::now();
+            for _ in 0..10 {
+                let (_, count) =
+                    IndexDatabase::open_for_library(root.join("index.sqlite3"), id).unwrap();
+                assert_eq!(count, 1000);
+            }
+            println!(
+                "10 warm opens and track counts pass {i}: {:?}",
+                start.elapsed()
+            );
+            let start = std::time::Instant::now();
+            rebuild_projection(root, &db).unwrap();
+            println!("history 1000 tracks/events pass {i}: {:?}", start.elapsed());
+            assert_eq!(db.history_for_track("Album/1.flac").unwrap().0, 1);
+            let start = std::time::Instant::now();
+            for _ in 0..10 {
+                let results = db
+                    .global_search(
+                        id,
+                        crate::domain::query::SearchRequest {
+                            input: "song".to_owned(),
+                            limit_per_section: 40,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(results.tracks.len(), 40);
+            }
+            println!("10 searches, 1000 tracks pass {i}: {:?}", start.elapsed());
+        }
+    }
+
+    #[test]
+    fn local_appends_are_incremental_and_external_replacements_reconcile() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        ensure_layout(root).unwrap();
+        let db = IndexDatabase::open(root.join("index.sqlite3")).unwrap();
+        let session = db.scan_session(1).unwrap();
+        let item = track(Uuid::new_v4());
+        session.upsert_track(&item).unwrap();
+        session.finish().unwrap();
+        let id = Uuid::new_v4();
+        rebuild_projection(root, &db).unwrap();
+        for _ in 0..2 {
+            super::append_and_project(
+                root,
+                &db,
+                id,
+                event_at(
+                    "2026-08-30T22:00:00Z",
+                    HistoryEventType::Played,
+                    HistoryPayload::Seconds { seconds: 150.0 },
+                ),
+            )
+            .unwrap();
+        }
+        for (ts, value) in [
+            ("2026-08-30T22:01:00Z", true),
+            ("2026-08-30T22:00:00Z", false),
+        ] {
+            super::append_and_project(
+                root,
+                &db,
+                id,
+                event_at(
+                    ts,
+                    HistoryEventType::FavoriteSet,
+                    HistoryPayload::Favorite { value },
+                ),
+            )
+            .unwrap();
+        }
+        let path = format!(".musiclib/events/{id}.jsonl");
+        let paths = std::collections::BTreeSet::from([path.clone()]);
+        super::reconcile_history(root, &db, &paths).unwrap();
+        let actual = db.history_for_track(&item.rel_path).unwrap();
+        assert_eq!(actual.0, 2);
+        assert!(actual.1);
+        assert!(db.history.lock().unwrap().own_log.is_some());
+        rebuild_projection(root, &db).unwrap();
+        assert_eq!(actual, db.history_for_track(&item.rel_path).unwrap());
+        fs::write(root.join(path), b"").unwrap();
+        super::reconcile_history(root, &db, &paths).unwrap();
+        assert_eq!(
+            db.history_for_track(&item.rel_path).unwrap(),
+            (0, false, None)
+        );
     }
 
     fn event_at(

@@ -12,6 +12,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useRef,
   type CSSProperties,
   type DragEvent,
   type MouseEvent,
@@ -24,6 +25,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { useGridWindow } from "../components/library/useGridWindow";
 import { ArtworkPlaceholder } from "../components/library/ArtworkPlaceholder";
 import {
   displayTrackTitle,
@@ -69,6 +71,7 @@ import type {
   TrackDto,
   ViewDefinition,
 } from "../lib/types";
+import { queryGroup } from "../lib/libraryCache";
 import { useNavigationStore, type ViewEntryState } from "../stores/navigation";
 import { useLibraryContext } from "../components/shell/LibraryContext";
 import { usePlayer } from "../components/player/PlayerContext";
@@ -117,6 +120,9 @@ export function GenericView() {
     [storedEntry, view],
   );
   const [items, setItems] = useState<QueryItems | null>(null);
+  const generation = useRef(0);
+  const libraryKey = library?.rootInstanceHash;
+  const lastRequest = useRef<string | null>(null);
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -164,56 +170,89 @@ export function GenericView() {
       !executionEntity ||
       !executionQuery ||
       !executionSort ||
-      library === null
+      libraryKey === undefined
     )
       return;
     let active = true;
     setLoading(true);
     setError(null);
-    setPage(0);
-    setItems(null);
-    void executeLibraryQuery({
+    const request = {
       entity: executionEntity,
       query: executionQuery,
       sort: executionSort,
-      page: 0,
       pageSize: 100,
-    })
-      .then((result) => {
+    };
+    const key = JSON.stringify([location.key, libraryKey, request]);
+    if (lastRequest.current !== key) {
+      setPage(0);
+      setItems(null);
+      setHasMore(false);
+    }
+    lastRequest.current = key;
+    const target =
+      useNavigationStore.getState().viewEntries[location.key]?.lastPage ?? 0;
+    async function refreshPages() {
+      let combined: QueryItems | null = null;
+      for (let index = 0; index <= target; index++) {
+        const result = await executeLibraryQuery({ ...request, page: index });
         if (!active) return;
-        setItems(result.items);
-        setHasMore(result.hasMore);
-      })
+        combined = appendItems(combined, result.items);
+        if (index === target || !result.hasMore) {
+          setPage(index);
+          setItems(combined);
+          setHasMore(result.hasMore);
+          break;
+        }
+      }
+    }
+    void refreshPages()
       .catch((cause: unknown) => {
-        if (active) {
+        if (active)
           setError(
             cause instanceof Error
               ? cause.message
               : "The View could not be loaded.",
           );
-        }
       })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
+      generation.current++;
     };
   }, [
     executionEntity,
     executionQuery,
     executionSort,
-    library,
+    libraryKey,
+    location.key,
     projectionRevision,
     view,
   ]);
 
   useEffect(() => {
-    const refresh = () => setProjectionRevision((revision) => revision + 1);
+    const refresh = (event: Event) => {
+      const kinds = (event as CustomEvent<{ kinds?: string[] }>).detail?.kinds;
+      if (
+        kinds?.includes("events") &&
+        !kinds.includes("audio") &&
+        executionEntity &&
+        executionQuery &&
+        executionSort &&
+        queryGroup({
+          entity: executionEntity,
+          query: executionQuery,
+          sort: executionSort,
+        }) === "catalog"
+      )
+        return;
+      setProjectionRevision((revision) => revision + 1);
+    };
     window.addEventListener("basis:library-projection-changed", refresh);
     return () =>
       window.removeEventListener("basis:library-projection-changed", refresh);
-  }, []);
+  }, [executionEntity, executionQuery, executionSort]);
 
   if (library === null) {
     return <LibraryRequired />;
@@ -231,7 +270,11 @@ export function GenericView() {
 
   function updateEntry(next: Partial<ViewEntryState>) {
     if (!entry) return;
-    setViewEntry(location.key, { ...entry, ...next });
+    setViewEntry(location.key, {
+      ...entry,
+      ...(next.query || next.sort ? { lastPage: 0 } : {}),
+      ...next,
+    });
   }
 
   async function loadMore() {
@@ -244,6 +287,7 @@ export function GenericView() {
       !hasMore
     )
       return;
+    const request = generation.current;
     const nextPage = page + 1;
     setLoading(true);
     try {
@@ -254,17 +298,23 @@ export function GenericView() {
         page: nextPage,
         pageSize: 100,
       });
+      if (request !== generation.current) return;
       setItems((current) => appendItems(current, result.items));
       setPage(nextPage);
+      const currentEntry =
+        useNavigationStore.getState().viewEntries[location.key];
+      if (currentEntry)
+        setViewEntry(location.key, { ...currentEntry, lastPage: nextPage });
       setHasMore(result.hasMore);
     } catch (cause) {
+      if (request !== generation.current) return;
       setError(
         cause instanceof Error
           ? cause.message
           : "More results could not be loaded.",
       );
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
   }
 
@@ -1054,6 +1104,10 @@ function PlayableTracks({
     x: number;
     y: number;
   } | null>(null);
+  const grid = useGridWindow(
+    entry.layout === "grid" ? tracks.length : 0,
+    entry.density + entry.coverSize,
+  );
   const selectedTracks = tracks.filter((track) =>
     entry.selectedIds.includes(track.id),
   );
@@ -1135,6 +1189,7 @@ function PlayableTracks({
       <>
         {renderSelectionActions()}
         <div
+          ref={grid.ref}
           className="track-grid"
           data-density={entry.density}
           style={
@@ -1145,7 +1200,15 @@ function PlayableTracks({
               : undefined
           }
         >
-          {tracks.map((track, index) => {
+          {grid.top > 0 && (
+            <div
+              data-grid-spacer
+              aria-hidden="true"
+              style={{ gridColumn: "1 / -1", height: grid.top }}
+            />
+          )}
+          {tracks.slice(grid.start, grid.end).map((track, localIndex) => {
+            const index = localIndex + grid.start;
             const selected = entry.selectedIds.includes(track.id);
             const playing =
               player.snapshot?.currentTrack?.track.id === track.id;
@@ -1206,6 +1269,13 @@ function PlayableTracks({
               </div>
             );
           })}
+          {grid.bottom > 0 && (
+            <div
+              data-grid-spacer
+              aria-hidden="true"
+              style={{ gridColumn: "1 / -1", height: grid.bottom }}
+            />
+          )}
         </div>
         {contextMenu &&
           tracks.find((track) => track.id === contextMenu.trackId) && (

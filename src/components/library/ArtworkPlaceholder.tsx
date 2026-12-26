@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { getArtworkThumbnail } from "../../lib/tauri";
+import { useEffect, useState, useRef } from "react";
+import { requestThumbnail } from "./thumbnailQueue";
 import { ArtworkFrame } from "../ui";
 
 type ArtworkPlaceholderProps = {
@@ -7,6 +7,7 @@ type ArtworkPlaceholderProps = {
   artworkKey?: string | null;
   seed?: string;
   className?: string;
+  priority?: boolean;
   dimension?: 64 | 128 | 256 | 512;
 };
 
@@ -15,8 +16,10 @@ export function ArtworkPlaceholder({
   artworkKey,
   seed,
   className = "",
+  priority = false,
   dimension = 256,
 }: ArtworkPlaceholderProps) {
+  const frame = useRef<HTMLDivElement>(null);
   const [source, setSource] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const letters = title
@@ -28,21 +31,43 @@ export function ArtworkPlaceholder({
 
   useEffect(() => {
     setLoaded(false);
-    if (!artworkKey) {
-      setSource(null);
-      return;
-    }
+    setSource(null);
+    if (!artworkKey) return;
+    const load = () =>
+      requestThumbnail(artworkKey, dimension, priority, setSource);
+    if (!frame.current || typeof IntersectionObserver === "undefined")
+      return load();
+    let cancel: (() => void) | undefined;
     let active = true;
-    void loadThumbnail(artworkKey, dimension).then((next) => {
-      if (active) setSource(next);
-    });
+    let visible = false;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        // A fast scroll can queue multiple crossings or outlive this tile.
+        const entry = entries[entries.length - 1];
+        if (!active || !entry || entry.isIntersecting === visible) return;
+        visible = entry.isIntersecting;
+        if (visible) {
+          cancel = load();
+        } else {
+          cancel?.();
+          cancel = undefined;
+          setSource(null);
+          setLoaded(false);
+        }
+      },
+      { rootMargin: priority ? "0px" : "360px 0px" },
+    );
+    observer.observe(frame.current);
     return () => {
       active = false;
+      observer.disconnect();
+      cancel?.();
     };
-  }, [artworkKey, dimension]);
+  }, [artworkKey, dimension, priority]);
 
   return (
     <ArtworkFrame
+      ref={frame}
       className={`artwork-placeholder ${className}`.trim()}
       data-artwork-key={artworkKey ?? undefined}
       data-loading={Boolean(source && !loaded) || undefined}
@@ -57,6 +82,7 @@ export function ArtworkPlaceholder({
       <span>{letters || "B"}</span>
       {source && (
         <img
+          decoding="async"
           alt=""
           src={source}
           data-loaded={loaded || undefined}
@@ -69,21 +95,6 @@ export function ArtworkPlaceholder({
       )}
     </ArtworkFrame>
   );
-}
-
-const thumbnailCache = new Map<string, Promise<string | null>>();
-
-function loadThumbnail(key: string, dimension: 64 | 128 | 256 | 512) {
-  const cacheKey = `${key}:${dimension}`;
-  const cached = thumbnailCache.get(cacheKey);
-  if (cached) return cached;
-  const request = getArtworkThumbnail(key, dimension).catch(() => null);
-  if (thumbnailCache.size >= 240) {
-    const oldest = thumbnailCache.keys().next();
-    if (!oldest.done) thumbnailCache.delete(oldest.value);
-  }
-  thumbnailCache.set(cacheKey, request);
-  return request;
 }
 
 function seedAngle(seed: string) {

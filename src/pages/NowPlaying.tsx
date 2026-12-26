@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Captions,
@@ -15,7 +15,12 @@ import {
 import { useNavigate } from "react-router-dom";
 import { ArtworkPlaceholder } from "../components/library/ArtworkPlaceholder";
 import { displayTrackTitle } from "../components/library/format";
-import { usePlayer } from "../components/player/PlayerContext";
+import { useDesktop } from "../components/desktop/DesktopContext";
+import {
+  usePlayer,
+  useProgress,
+  useWindowVisible,
+} from "../components/player/PlayerContext";
 import { Button, Dialog, IconButton, InlineStatus } from "../components/ui";
 import {
   chooseLyricsCandidate,
@@ -33,6 +38,8 @@ import type {
 export function NowPlaying() {
   const navigate = useNavigate();
   const player = usePlayer();
+  const mini = useDesktop()?.state.mini;
+  const visible = useWindowVisible() && !mini;
   const { snapshot } = player;
   const track = snapshot?.currentTrack?.track;
   const [resolution, setResolution] = useState<LyricsResolution | null>(null);
@@ -59,16 +66,47 @@ export function NowPlaying() {
   const artworkAnimationRef = useRef<Animation | null>(null);
 
   useEffect(() => {
-    const reload = () => setRequestVersion((version) => version + 1);
+    const reload = (event: Event) => {
+      const paths = (event as CustomEvent<{ changedPaths?: string[] }>).detail
+        ?.changedPaths;
+      if (paths?.length && track) {
+        const lrc = track.relPath.replace(/\.[^./]+$/, ".lrc");
+        if (
+          !paths.some(
+            (path) =>
+              path === lrc ||
+              path === ".musiclib/lyrics/" + lrc ||
+              path ===
+                ".musiclib/lyrics/preferences/" + track.relPath + ".json" ||
+              path === ".musiclib/lyrics",
+          )
+        )
+          return;
+      }
+      setRequestVersion((version) => version + 1);
+    };
     window.addEventListener("basis:lyrics-changed", reload);
     return () => window.removeEventListener("basis:lyrics-changed", reload);
-  }, []);
+  }, [track]);
 
+  const resolvedKey = useRef<string | null>(null);
   useEffect(() => {
     if (!track) {
+      resolvedKey.current = null;
       setResolution(null);
       setLyricsError(null);
       setLoadingLyrics(false);
+      return;
+    }
+    const key = track.id + ":" + requestVersion;
+    if (resolvedKey.current === key) return;
+    resolvedKey.current = null;
+    if (!visible || !lyricsVisible) {
+      setResolution(null);
+      setLoadingLyrics(false);
+      setLyricsError(null);
+      setManualResults(null);
+      setSearchOpen(false);
       return;
     }
     let active = true;
@@ -79,9 +117,13 @@ export function NowPlaying() {
     setSearchOpen(false);
     setLyricsActionError(null);
     setFollowing(true);
-    void resolveLyrics(track.id, true)
+    const request = new AbortController();
+    void resolveLyrics(track.id, true, request.signal)
       .then((next) => {
-        if (active) setResolution(next);
+        if (active) {
+          resolvedKey.current = key;
+          setResolution(next);
+        }
       })
       .catch((cause: unknown) => {
         if (active) setLyricsError(messageFrom(cause));
@@ -91,19 +133,22 @@ export function NowPlaying() {
       });
     return () => {
       active = false;
+      request.abort();
     };
-  }, [requestVersion, track?.id]);
+  }, [requestVersion, track?.id, visible, lyricsVisible]);
 
-  const activeLine = useMemo(() => {
+  const activeLine = useProgress(visible && lyricsVisible, (ms) => {
     const lines = resolution?.document?.lines ?? [];
-    const position = (snapshot?.positionMs ?? 0) - (resolution?.offsetMs ?? 0);
-    let active = -1;
-    for (let index = 0; index < lines.length; index += 1) {
-      if (lines[index].timestampMs > position) break;
-      active = index;
+    const position = ms - (resolution?.offsetMs ?? 0);
+    let low = 0,
+      high = lines.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (lines[mid].timestampMs <= position) low = mid + 1;
+      else high = mid;
     }
-    return active;
-  }, [resolution?.document?.lines, resolution?.offsetMs, snapshot?.positionMs]);
+    return low - 1;
+  });
 
   const instrumental = resolution?.document?.instrumental === true;
   const showLyrics = lyricsVisible && !instrumental;
@@ -125,6 +170,7 @@ export function NowPlaying() {
   }, [showLyrics]);
 
   useLayoutEffect(() => {
+    if (!visible) return;
     const viewport = lyricsScrollRef.current;
     if (
       loadingLyrics ||
@@ -181,6 +227,7 @@ export function NowPlaying() {
     if (line.parentElement) observer.observe(line.parentElement);
     return () => observer.disconnect();
   }, [
+    visible,
     activeLine,
     following,
     loadingLyrics,
@@ -375,6 +422,7 @@ export function NowPlaying() {
           aria-labelledby="now-playing-title"
         >
           <ArtworkPlaceholder
+            priority
             className="now-playing-artwork"
             dimension={512}
             title={title}

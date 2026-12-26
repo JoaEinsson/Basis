@@ -277,6 +277,9 @@ describe("Basis definitive shell", () => {
     expect(canvas).not.toBeNull();
     if (!canvas) return;
     canvas.scrollTop = 137;
+    fireEvent.scroll(canvas);
+    // Removing a tall page can clamp scrollTop before the parent cleanup.
+    canvas.scrollTop = 0;
     const openSecond = screen.getByRole("button", { name: "Open second" });
     openSecond.focus();
     fireEvent.click(openSecond);

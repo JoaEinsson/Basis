@@ -124,9 +124,10 @@ updater key.
 
 Before tagging, align the version in `package.json`, `src-tauri/Cargo.toml`,
 `src-tauri/Cargo.lock` (the Basis entry only), and `src-tauri/tauri.conf.json`.
-Add `docs/releases/<version>.md` with the matching heading, changes, outstanding
-native verification, and signing disclosures. The same notes feed the GitHub
-release and the updater. Run:
+Add `docs/releases/<version>.md` with the matching heading, user-facing changes
+and signing disclosures. The same notes feed the GitHub release and the
+updater. Keep pending checks and internal verification details in `STATUS.md`.
+Run:
 
 ```powershell
 pnpm install --frozen-lockfile

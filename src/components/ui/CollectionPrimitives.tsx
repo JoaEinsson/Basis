@@ -13,6 +13,7 @@ export function ArtworkFrame({
   hasArtwork,
   ...props
 }: HTMLAttributes<HTMLDivElement> & {
+  ref?: React.Ref<HTMLDivElement>;
   hasArtwork?: boolean;
 }) {
   return (

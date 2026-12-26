@@ -1,10 +1,11 @@
 use std::{
+    collections::{HashMap, VecDeque},
     fs,
     io::Read,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        Arc, Mutex, Weak,
     },
     thread,
     time::{Duration, Instant},
@@ -88,13 +89,39 @@ struct ProviderCacheEntry {
     results: Vec<LrclibTrack>,
 }
 
+type FileStamp = (u64, std::time::SystemTime);
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+#[derive(Default)]
+struct CachedProvider {
+    data: Option<ProviderCache>,
+    stamp: Option<FileStamp>,
+}
+struct Embedded {
+    path: PathBuf,
+    stamp: FileStamp,
+    document: Option<LyricsDocument>,
+}
+
+#[derive(Default)]
+struct Lookup {
+    gate: Mutex<()>,
+    foreground: AtomicU64,
+}
+
 pub struct LyricsService {
     client: Client,
     base_url: String,
     network_gate: Mutex<Option<Instant>>,
     provider_cache_path: PathBuf,
-    provider_cache_gate: Mutex<()>,
+    provider_cache_gate: Mutex<CachedProvider>,
+    embedded: Mutex<VecDeque<Embedded>>,
+    lookups: Mutex<HashMap<String, Weak<Lookup>>>,
     prefetch_generation: AtomicU64,
+    visible_request: AtomicU64,
 }
 
 impl LyricsService {
@@ -128,17 +155,57 @@ impl LyricsService {
             base_url: base_url.trim_end_matches('/').to_owned(),
             network_gate: Mutex::new(None),
             provider_cache_path,
-            provider_cache_gate: Mutex::new(()),
+            provider_cache_gate: Default::default(),
+            embedded: Default::default(),
+            lookups: Default::default(),
             prefetch_generation: AtomicU64::new(0),
+            visible_request: AtomicU64::new(0),
         })
     }
 
-    pub fn resolve(
+    pub fn begin_visible(&self, id: u32) {
+        self.visible_request.store(u64::from(id), Ordering::SeqCst);
+    }
+
+    pub fn cancel_visible(&self, id: u32) {
+        let _ = self.visible_request.compare_exchange(
+            u64::from(id),
+            0,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+    }
+
+    fn is_visible(&self, request: u64) -> bool {
+        request == u64::MAX
+            || (request != 0 && self.visible_request.load(Ordering::SeqCst) == request)
+    }
+
+    // Explicit selection resets are independent of the current page request.
+    fn resolve(
         &self,
         root: &Path,
         track: &TrackDto,
         allow_network: bool,
     ) -> Result<LyricsResolution, String> {
+        self.resolve_visible(root, track, allow_network, u64::MAX)
+    }
+
+    pub fn resolve_visible(
+        &self,
+        root: &Path,
+        track: &TrackDto,
+        allow_network: bool,
+        request: u64,
+    ) -> Result<LyricsResolution, String> {
+        let current = || {
+            if self.is_visible(request) {
+                Ok(())
+            } else {
+                Err("Lyrics request was superseded".to_owned())
+            }
+        };
+        current()?;
         let audio_path = resolve_inside_root(root, &track.rel_path)?;
         let (preference, preference_warning) = match read_preference(root, track) {
             Ok(preference) => (preference, None),
@@ -159,7 +226,7 @@ impl LyricsService {
                 preference_warning.as_deref(),
             ));
         }
-        if let Some(document) = resolve_local(root, &audio_path, &track.rel_path)? {
+        if let Some(document) = resolve_local(self, root, &audio_path, &track.rel_path)? {
             return Ok(decorate_resolution(
                 LyricsResolution::found(document),
                 preference.as_ref(),
@@ -176,6 +243,7 @@ impl LyricsService {
                 ))
             }
         };
+        current()?;
         if let Some(entry) = self.cached_entry(&cache_key)? {
             return self
                 .resolve_provider_entry(root, &audio_path, track, entry, true)
@@ -196,8 +264,25 @@ impl LyricsService {
                 preference_warning.as_deref(),
             ));
         }
-        let entry = self.fetch_automatic(track, None)?;
-        let _ = self.store_cache_entry(entry.clone());
+        let lookup = self.lookup(&cache_key)?;
+        lookup.foreground.store(request, Ordering::SeqCst);
+        let _gate = lookup
+            .gate
+            .lock()
+            .map_err(|_| "Lyrics lookup failed".to_owned())?;
+        current()?;
+        let entry = match self.cached_entry(&cache_key)? {
+            Some(entry) => entry,
+            None => {
+                let entry = self.fetch_automatic(track, None, &lookup)?;
+                if self.is_visible(lookup.foreground.load(Ordering::SeqCst)) {
+                    let _ = self.store_cache_entry(entry.clone());
+                }
+                entry
+            }
+        };
+        drop(_gate);
+        current()?;
         self.resolve_provider_entry(root, &audio_path, track, entry, true)
             .map(|resolution| {
                 decorate_resolution(
@@ -335,6 +420,39 @@ impl LyricsService {
         self.resolve(root, track, true)
     }
 
+    fn lookup(&self, key: &str) -> Result<Arc<Lookup>, String> {
+        let mut requests = self
+            .lookups
+            .lock()
+            .map_err(|_| "Lyrics lookup failed".to_owned())?;
+        requests.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = requests.get(key).and_then(Weak::upgrade) {
+            return Ok(existing);
+        }
+        let lookup = Arc::new(Lookup::default());
+        requests.insert(key.to_owned(), Arc::downgrade(&lookup));
+        Ok(lookup)
+    }
+
+    fn embedded_lyrics(&self, path: &Path) -> Option<LyricsDocument> {
+        let stamp = file_stamp(path)?;
+        let mut recent = self.embedded.lock().ok()?;
+        if let Some(hit) = recent.iter().find(|e| e.path == path && e.stamp == stamp) {
+            return hit.document.clone();
+        }
+        drop(recent);
+        let document = read_embedded(path);
+        recent = self.embedded.lock().ok()?;
+        recent.retain(|e| e.path != path);
+        recent.push_front(Embedded {
+            path: path.to_owned(),
+            stamp,
+            document: document.clone(),
+        });
+        recent.truncate(3);
+        document
+    }
+
     pub fn begin_prefetch(&self) -> u64 {
         self.prefetch_generation.fetch_add(1, Ordering::SeqCst) + 1
     }
@@ -344,20 +462,29 @@ impl LyricsService {
     }
 
     pub fn prefetch(&self, root: &Path, track: &TrackDto, generation: u64) -> Result<bool, String> {
+        self.ensure_prefetch_current(Some(generation))?;
         let audio_path = resolve_inside_root(root, &track.rel_path)?;
         if read_preference(root, track)?
             .and_then(|value| value.selected)
             .is_some()
-            || resolve_local(root, &audio_path, &track.rel_path)?.is_some()
+            || resolve_local(self, root, &audio_path, &track.rel_path)?.is_some()
         {
             return Ok(false);
         }
         let key = automatic_cache_key(track)?;
+        let lookup = self.lookup(&key)?;
+        let _gate = lookup
+            .gate
+            .lock()
+            .map_err(|_| "Lyrics lookup failed".to_owned())?;
+        self.ensure_prefetch_current(Some(generation))?;
         if self.cached_entry(&key)?.is_some() {
             return Ok(false);
         }
-        let entry = self.fetch_automatic(track, Some(generation))?;
-        if !self.prefetch_is_current(generation) {
+        let entry = self.fetch_automatic(track, Some(generation), &lookup)?;
+        if !self.prefetch_is_current(generation)
+            && !self.is_visible(lookup.foreground.load(Ordering::SeqCst))
+        {
             return Ok(false);
         }
         self.store_cache_entry(entry)?;
@@ -368,13 +495,24 @@ impl LyricsService {
         &self,
         track: &TrackDto,
         generation: Option<u64>,
+        lookup: &Lookup,
     ) -> Result<ProviderCacheEntry, String> {
+        let current = || {
+            if self.is_visible(lookup.foreground.load(Ordering::SeqCst)) {
+                Ok(())
+            } else if generation.is_none() {
+                Err("Lyrics request was superseded".to_owned())
+            } else {
+                self.ensure_prefetch_current(generation)
+            }
+        };
+        current()?;
         let (title, artist) = automatic_identity(track)?;
         let key = automatic_cache_key(track)?;
         let exact_query = automatic_query_parameters(track, title, artist);
         let get_endpoint = format!("{}/api/get", self.base_url);
-        let primary = self.request_json::<LrclibTrack>(&get_endpoint, &exact_query)?;
-        self.ensure_prefetch_current(generation)?;
+        let primary = self.request_while::<LrclibTrack>(&get_endpoint, &exact_query, &current)?;
+        current()?;
         if matches!(
             select_remote_match(track, primary.clone(), Vec::new()),
             RemoteMatch::Selected(_)
@@ -392,7 +530,8 @@ impl LyricsService {
             ("artist_name", artist.to_owned()),
         ];
         let mut results =
-            match self.request_json::<Vec<LrclibTrack>>(&search_endpoint, &search_query) {
+            match self.request_while::<Vec<LrclibTrack>>(&search_endpoint, &search_query, &current)
+            {
                 Ok(results) => results.unwrap_or_default(),
                 Err(error) => {
                     if let Some(fallback) = primary.as_ref().filter(|item| {
@@ -410,7 +549,7 @@ impl LyricsService {
                     return Err(error);
                 }
             };
-        self.ensure_prefetch_current(generation)?;
+        current()?;
         results.truncate(MAX_REMOTE_RESULTS);
         Ok(ProviderCacheEntry {
             key,
@@ -498,48 +637,68 @@ impl LyricsService {
         self.prefetch_generation.load(Ordering::SeqCst) == generation
     }
 
-    fn cached_entry(&self, key: &str) -> Result<Option<ProviderCacheEntry>, String> {
-        let _guard = self
+    fn provider_cache(&self) -> Result<std::sync::MutexGuard<'_, CachedProvider>, String> {
+        let mut guard = self
             .provider_cache_gate
             .lock()
-            .map_err(|_| "The lyric cache is unavailable after an internal failure".to_owned())?;
-        Ok(read_provider_cache(&self.provider_cache_path)?
-            .entries
-            .into_iter()
-            .find(|entry| entry.key == key))
+            .map_err(|_| "Lyrics cache unavailable".to_owned())?;
+        let stamp = file_stamp(&self.provider_cache_path);
+        if guard.data.is_none() || guard.stamp != stamp {
+            guard.data = Some(read_provider_cache(&self.provider_cache_path)?);
+            guard.stamp = stamp;
+        }
+        Ok(guard)
+    }
+
+    fn cached_entry(&self, key: &str) -> Result<Option<ProviderCacheEntry>, String> {
+        let cache = self.provider_cache()?;
+        Ok(cache
+            .data
+            .as_ref()
+            .and_then(|data| data.entries.iter().find(|entry| entry.key == key).cloned()))
     }
 
     fn cached_candidate(&self, id: u32) -> Result<Option<LrclibTrack>, String> {
-        let _guard = self
-            .provider_cache_gate
-            .lock()
-            .map_err(|_| "The lyric cache is unavailable after an internal failure".to_owned())?;
-        Ok(read_provider_cache(&self.provider_cache_path)?
-            .entries
-            .into_iter()
-            .flat_map(|entry| entry.primary.into_iter().chain(entry.results))
-            .find(|candidate| candidate.id == id))
+        let cache = self.provider_cache()?;
+        Ok(cache.data.as_ref().and_then(|data| {
+            data.entries
+                .iter()
+                .flat_map(|entry| entry.primary.iter().chain(&entry.results))
+                .find(|candidate| candidate.id == id)
+                .cloned()
+        }))
     }
 
     fn store_cache_entry(&self, entry: ProviderCacheEntry) -> Result<(), String> {
-        let _guard = self
-            .provider_cache_gate
-            .lock()
-            .map_err(|_| "The lyric cache is unavailable after an internal failure".to_owned())?;
-        let mut cache = read_provider_cache(&self.provider_cache_path)?;
+        let mut guard = self.provider_cache()?;
+        let cache = guard.data.get_or_insert_with(ProviderCache::default);
         cache.entries.retain(|candidate| candidate.key != entry.key);
         cache.entries.push(entry);
         cache.entries.sort_by_key(|candidate| candidate.stored_at);
         while cache.entries.len() > MAX_PROVIDER_CACHE_ENTRIES {
             cache.entries.remove(0);
         }
-        write_bounded_provider_cache(&self.provider_cache_path, &mut cache)
+        if let Err(error) = write_bounded_provider_cache(&self.provider_cache_path, cache) {
+            guard.data = None;
+            return Err(error);
+        }
+        guard.stamp = file_stamp(&self.provider_cache_path);
+        Ok(())
     }
 
     fn request_json<T: DeserializeOwned>(
         &self,
         endpoint: &str,
         query: &[(&str, String)],
+    ) -> Result<Option<T>, String> {
+        self.request_while(endpoint, query, &|| Ok(()))
+    }
+
+    fn request_while<T: DeserializeOwned>(
+        &self,
+        endpoint: &str,
+        query: &[(&str, String)],
+        current: &impl Fn() -> Result<(), String>,
     ) -> Result<Option<T>, String> {
         {
             let mut last_started = self.network_gate.lock().map_err(|_| {
@@ -551,6 +710,7 @@ impl LyricsService {
                     thread::sleep(REQUEST_INTERVAL - elapsed);
                 }
             }
+            current()?;
             *last_started = Some(Instant::now());
         }
 
@@ -772,7 +932,7 @@ fn write_bounded_provider_cache(path: &Path, cache: &mut ProviderCache) -> Resul
     loop {
         let mut bytes = serde_json::to_vec(cache)
             .map_err(|error| format!("Could not serialize lyric provider cache: {error}"))?;
-        if bytes.len() <= MAX_PROVIDER_CACHE_BYTES {
+        if bytes.len() < MAX_PROVIDER_CACHE_BYTES {
             bytes.push(b'\n');
             return write_atomic_bytes(path, &bytes);
         }
@@ -974,6 +1134,7 @@ fn duration_delta(local_duration_ms: Option<f64>, remote_seconds: f64) -> Option
 }
 
 fn resolve_local(
+    service: &LyricsService,
     root: &Path,
     audio_path: &Path,
     rel_path: &str,
@@ -984,7 +1145,7 @@ fn resolve_local(
             return Ok(Some(document));
         }
     }
-    if let Some(document) = read_embedded(audio_path) {
+    if let Some(document) = service.embedded_lyrics(audio_path) {
         return Ok(Some(document));
     }
     let mirror = portable_lyrics_path(root, rel_path)?;
@@ -1369,6 +1530,129 @@ mod tests {
         assert!(audio.with_extension("lrc").is_file());
         assert!(!preference_path(&root, &current.rel_path).unwrap().exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_prefetch_and_foreground_share_one_http_lookup() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let track = track();
+        let audio = root.join(&track.rel_path);
+        fs::create_dir_all(audio.parent().unwrap()).unwrap();
+        fs::write(&audio, b"fixture").unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let service = LyricsService::with_paths(
+            &format!("http://{}", server.local_addr().unwrap()),
+            root.join("cache.json"),
+        )
+        .unwrap();
+        let generation = service.begin_prefetch();
+        let mut record = result();
+        record.duration = 120.;
+        record.synced_lyrics = Some("[00:01.00]First\n[00:50.00]Second\n[01:40.00]Third".into());
+        let json = serde_json::to_string(&record).unwrap();
+        std::thread::scope(|scope| {
+            let prefetch = scope.spawn(|| service.prefetch(root, &track, generation));
+            server.set_nonblocking(true).unwrap();
+            let timeout = std::time::Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                if let Ok((stream, _)) = server.accept() {
+                    break stream;
+                }
+                assert!(std::time::Instant::now() < timeout);
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut bytes = [0; 2048];
+            let n = stream.read(&mut bytes).unwrap();
+            assert!(bytes[..n].starts_with(b"GET /api/get"));
+            let foreground = scope.spawn(|| service.resolve(root, &track, true));
+            let key = super::automatic_cache_key(&track).unwrap();
+            while service
+                .lookup(&key)
+                .unwrap()
+                .foreground
+                .load(std::sync::atomic::Ordering::SeqCst)
+                == 0
+            {
+                assert!(std::time::Instant::now() < timeout);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            service.cancel_prefetch();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                json.len(),
+                json
+            )
+            .unwrap();
+            drop(stream);
+            assert!(prefetch.join().unwrap().unwrap());
+            assert!(foreground.join().unwrap().unwrap().document.unwrap().synced);
+            assert_eq!(
+                server.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+    }
+
+    #[test]
+    fn closed_lyrics_stop_before_a_fallback_request_or_cache_write() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            time::{Duration, Instant},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let track = track();
+        let audio = root.join(&track.rel_path);
+        fs::create_dir_all(audio.parent().unwrap()).unwrap();
+        fs::write(&audio, b"fixture").unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let service = LyricsService::with_paths(
+            &format!("http://{}", server.local_addr().unwrap()),
+            root.join("cache.json"),
+        )
+        .unwrap();
+        service.begin_visible(1);
+        std::thread::scope(|scope| {
+            let request = scope.spawn(|| service.resolve_visible(root, &track, true, 1));
+            let timeout = Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                if let Ok((stream, _)) = server.accept() {
+                    break stream;
+                }
+                assert!(Instant::now() < timeout);
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            assert!(stream.read(&mut [0; 2048]).unwrap() > 0);
+            service.begin_visible(2);
+            service.cancel_visible(1);
+            assert!(service.is_visible(2));
+            write!(
+                stream,
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            drop(stream);
+            assert!(request.join().unwrap().unwrap_err().contains("superseded"));
+            assert!(server.accept().is_err());
+            assert!(!root.join("cache.json").exists());
+        });
     }
 
     #[test]

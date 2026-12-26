@@ -13,31 +13,55 @@ import {
   VolumeX,
 } from "lucide-react";
 import { IconSwap, RangeInput } from "../ui";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { displayTrackTitle, formatDuration } from "../library/format";
 import { ArtworkPlaceholder } from "../library/ArtworkPlaceholder";
-import { usePlayer } from "./PlayerContext";
+import { useDesktop } from "../desktop/DesktopContext";
+import { usePlayer, useProgress } from "./PlayerContext";
 import { DesktopTransportTools } from "../desktop/DesktopControls";
+
+function Timeline({ duration }: { duration: number }) {
+  const player = usePlayer();
+  const shown = !useDesktop()?.state.mini;
+  const current = useProgress(shown);
+  const [scrubbing, setScrubbing] = useState<number | null>(null);
+  const position = Math.min(scrubbing ?? current, duration);
+  const commitSeek = () => {
+    if (scrubbing === null) return;
+    void player.seek(scrubbing);
+    setScrubbing(null);
+  };
+
+  return (
+    <div className="player-timeline">
+      <span>{formatDuration(position)}</span>
+      <RangeInput
+        aria-label="Playback position"
+        min="0"
+        max={Math.max(duration, 1)}
+        step="250"
+        value={position}
+        aria-valuetext={`${formatDuration(position)} of ${formatDuration(duration)}`}
+        disabled={duration <= 0}
+        onChange={(event) => setScrubbing(Number(event.target.value))}
+        onPointerUp={commitSeek}
+        onKeyUp={commitSeek}
+      />
+      <span>{formatDuration(duration)}</span>
+    </div>
+  );
+}
 
 export function PlayerBar() {
   const navigate = useNavigate();
   const player = usePlayer();
-  const [scrubbing, setScrubbing] = useState<number | null>(null);
   const snapshot = player.snapshot;
   const current = snapshot?.currentTrack?.track;
-  const currentQueueId = snapshot?.currentTrack?.queueId;
-
-  useEffect(() => setScrubbing(null), [currentQueueId]);
-
   if (!snapshot || !current) return null;
 
   const title = displayTrackTitle(current.title, current.relPath);
   const duration = Math.max(snapshot.durationMs ?? current.durationMs ?? 0, 0);
-  const position = Math.min(
-    scrubbing ?? snapshot.positionMs ?? 0,
-    duration || 0,
-  );
   const playing = snapshot.status === "playing";
   const loading = snapshot.status === "loading";
   const VolumeIcon =
@@ -46,12 +70,6 @@ export function PlayerBar() {
       : snapshot.volume < 50
         ? Volume1
         : Volume2;
-
-  const commitSeek = () => {
-    if (scrubbing === null) return;
-    void player.seek(scrubbing);
-    setScrubbing(null);
-  };
 
   return (
     <footer className="player-bar" aria-label="Now playing controls">
@@ -63,10 +81,12 @@ export function PlayerBar() {
       >
         <span
           className="player-track-transition"
-          key={currentQueueId}
+          key={snapshot.currentTrack?.queueId}
           aria-live="polite"
         >
           <ArtworkPlaceholder
+            priority
+            dimension={128}
             className="player-artwork"
             title={title}
             artworkKey={current.artworkKey}
@@ -139,22 +159,7 @@ export function PlayerBar() {
             />
           </button>
         </div>
-        <div className="player-timeline">
-          <span>{formatDuration(position)}</span>
-          <RangeInput
-            aria-label="Playback position"
-            min="0"
-            max={Math.max(duration, 1)}
-            step="250"
-            value={position}
-            aria-valuetext={`${formatDuration(position)} of ${formatDuration(duration)}`}
-            disabled={duration <= 0}
-            onChange={(event) => setScrubbing(Number(event.target.value))}
-            onPointerUp={commitSeek}
-            onKeyUp={commitSeek}
-          />
-          <span>{formatDuration(duration)}</span>
-        </div>
+        <Timeline duration={duration} key={snapshot.currentTrack?.queueId} />
       </div>
 
       <div className="player-secondary-controls">

@@ -7,7 +7,10 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{
+    event::{AccessKind, AccessMode},
+    Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::AppHandle;
@@ -16,12 +19,15 @@ use tauri_specta::Event as TauriSpectaEvent;
 use crate::{
     app_state::{ActiveLibrary, AppState},
     domain::track::LibrarySummary,
-    portable::{events::rebuild_projection, paths::normalize_from_absolute},
+    portable::{
+        events::{rebuild_projection, reconcile_history},
+        paths::normalize_from_absolute,
+    },
 };
 
 use super::scanner::{
     is_supported_audio_path, reindex_audio_path, reindex_audio_tree, remove_indexed_path_prefix,
-    scan_library,
+    scan_while,
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(500);
@@ -63,6 +69,18 @@ pub fn start_library_watcher(app: AppHandle, state: AppState, generation: u64) {
     });
 }
 
+// inotify reports OPEN for our own reads. Never let those events restart
+// the debounce timer or turn a history read into another projection rebuild.
+fn relevant(event: &Event) -> bool {
+    if event.need_rescan() {
+        return true;
+    }
+    match event.kind {
+        EventKind::Access(access) => matches!(access, AccessKind::Close(AccessMode::Write)),
+        _ => true,
+    }
+}
+
 fn watch_loop(
     app: &AppHandle,
     state: &AppState,
@@ -71,8 +89,10 @@ fn watch_loop(
 ) -> Result<(), String> {
     let (sender, receiver) = mpsc::channel();
     let mut watcher = RecommendedWatcher::new(
-        move |event| {
-            let _ = sender.send(event);
+        move |event: notify::Result<Event>| {
+            if event.as_ref().map_or(true, relevant) {
+                let _ = sender.send(event);
+            }
         },
         Config::default(),
     )
@@ -131,7 +151,7 @@ fn watch_loop(
 }
 
 fn collect_paths(root: &Path, event: &Event, paths: &mut BTreeSet<PathBuf>) -> bool {
-    let mut overflowed = false;
+    let mut overflowed = event.need_rescan();
     for path in &event.paths {
         if paths.len() >= MAX_BATCH_PATHS {
             overflowed = true;
@@ -155,12 +175,13 @@ fn rescan_after_overflow(
     generation: u64,
     active: &ActiveLibrary,
 ) -> Result<(), String> {
-    scan_library(
+    scan_while(
         &active.root,
         active.summary.library_id,
         &active.database,
         &active.artwork_cache_dir,
         |_| {},
+        || state.is_generation_current(generation),
     )?;
     rebuild_projection(&active.root, &active.database)?;
     let Some(summary) = state.refresh_summary(generation)? else {
@@ -195,7 +216,11 @@ fn process_paths(
     let mut changed_paths = BTreeSet::new();
     let mut projection_changed = false;
     let mut first_error = None;
-
+    // A single burst can contain a directory and every file under it.
+    // Sample the entire batch together, never sleep per song.
+    let unstable = wait_until_stable(&paths, state, generation);
+    let mut artwork = super::artwork::ArtworkBatch::new(&active.artwork_cache_dir);
+    let mut indexed_trees: Vec<PathBuf> = Vec::new();
     for path in paths {
         if !state.is_generation_current(generation) {
             return Ok(());
@@ -203,7 +228,9 @@ fn process_paths(
         let Some(kind) = classify_path(&active.root, &path) else {
             continue;
         };
-        kinds.insert(kind);
+        if kind != LibraryChangeKind::Audio {
+            kinds.insert(kind);
+        }
         if let Ok(relative) = normalize_from_absolute(&active.root, &path) {
             changed_paths.insert(relative);
         }
@@ -214,41 +241,47 @@ fn process_paths(
             continue;
         }
 
+        if indexed_trees.iter().any(|tree| path.starts_with(tree)) {
+            continue;
+        }
+        if unstable.contains(&path) {
+            first_error.get_or_insert_with(|| {
+                "A changed audio file did not become stable in time".to_owned()
+            });
+            kinds.insert(kind);
+            continue;
+        }
         let result = if path.is_dir() {
+            if unstable.iter().any(|file| file.starts_with(&path)) {
+                continue;
+            }
             reindex_audio_tree(
                 &active.root,
                 active.summary.library_id,
                 &active.database,
-                &active.artwork_cache_dir,
+                &mut artwork,
                 &path,
             )
-        } else if path.exists() {
-            wait_until_stable(&path, state, generation).and_then(|stable| {
-                if stable {
-                    reindex_audio_path(
-                        &active.root,
-                        active.summary.library_id,
-                        &active.database,
-                        &active.artwork_cache_dir,
-                        &path,
-                    )
-                    .map(|_| ())
-                } else {
-                    Ok(())
-                }
+            .map(|_| {
+                indexed_trees.push(path.clone());
+                true
             })
         } else if is_supported_audio_path(&path) {
             reindex_audio_path(
                 &active.root,
                 active.summary.library_id,
                 &active.database,
-                &active.artwork_cache_dir,
+                &mut artwork,
                 &path,
             )
-            .map(|_| ())
+            .map(|outcome| outcome != super::scanner::IncrementalIndexOutcome::Unchanged)
         } else {
-            remove_indexed_path_prefix(&active.root, &active.database, &path)
+            remove_indexed_path_prefix(&active.root, &active.database, &path).map(|_| true)
         };
+        if matches!(result, Ok(false)) {
+            continue;
+        }
+        kinds.insert(kind);
         if let Err(error) = result {
             first_error.get_or_insert(error);
         } else {
@@ -268,7 +301,12 @@ fn process_paths(
         }
     }
     if projection_changed {
-        if let Err(error) = rebuild_projection(&active.root, &active.database) {
+        let result = if kinds.contains(&LibraryChangeKind::Audio) {
+            rebuild_projection(&active.root, &active.database).map(|_| ())
+        } else {
+            reconcile_history(&active.root, &active.database, &changed_paths)
+        };
+        if let Err(error) = result {
             first_error.get_or_insert(error);
         }
     }
@@ -321,32 +359,44 @@ fn classify_path(root: &Path, path: &Path) -> Option<LibraryChangeKind> {
     None
 }
 
-fn wait_until_stable(path: &Path, state: &AppState, generation: u64) -> Result<bool, String> {
-    let mut previous = None;
-    let mut stable_samples = 0;
+fn wait_until_stable(
+    paths: &BTreeSet<PathBuf>,
+    state: &AppState,
+    generation: u64,
+) -> BTreeSet<PathBuf> {
+    let mut pending: Vec<_> = paths
+        .iter()
+        .filter(|path| is_supported_audio_path(path))
+        .map(|p| (p, None, 0u8))
+        .collect();
     for _ in 0..MAX_STABILITY_SAMPLES {
-        if !state.is_generation_current(generation) {
-            return Ok(false);
+        if pending.is_empty() || !state.is_generation_current(generation) {
+            break;
         }
-        let metadata = match fs::metadata(path) {
-            Ok(metadata) if metadata.is_file() => metadata,
-            Ok(_) => return Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
-            Err(error) => return Err(format!("Could not inspect changed library file: {error}")),
-        };
-        let fingerprint = (metadata.len(), modified_ns(&metadata));
-        if previous == Some(fingerprint) {
-            stable_samples += 1;
-            if stable_samples >= 2 {
-                return Ok(true);
+        pending.retain_mut(|(path, previous, stable_samples)| {
+            let metadata = match fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.is_file() => metadata,
+                Ok(_) => return false,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+                Err(_) => return true,
+            };
+            let fingerprint = (metadata.len(), modified_ns(&metadata));
+            if *previous == Some(fingerprint) {
+                *stable_samples += 1;
+            } else {
+                *previous = Some(fingerprint);
+                *stable_samples = 0;
             }
-        } else {
-            previous = Some(fingerprint);
-            stable_samples = 0;
+            *stable_samples < 2
+        });
+        if !pending.is_empty() {
+            thread::sleep(STABILITY_SAMPLE);
         }
-        thread::sleep(STABILITY_SAMPLE);
     }
-    Err("A changed audio file did not become stable in time".to_owned())
+    pending
+        .into_iter()
+        .map(|(path, _, _)| path.clone())
+        .collect()
 }
 
 fn modified_ns(metadata: &fs::Metadata) -> u128 {
@@ -375,6 +425,90 @@ mod tests {
     use std::fs;
 
     use super::{classify_path, LibraryChangeKind};
+
+    #[test]
+    fn ignores_reads_but_keeps_close_write_and_mutations() {
+        use super::{relevant, AccessKind, AccessMode, Event, EventKind};
+        for kind in [
+            AccessKind::Open(AccessMode::Any),
+            AccessKind::Read,
+            AccessKind::Close(AccessMode::Read),
+        ] {
+            assert!(!relevant(&Event::new(EventKind::Access(kind))));
+        }
+        for kind in [
+            EventKind::Access(AccessKind::Close(AccessMode::Write)),
+            EventKind::Create(notify::event::CreateKind::Any),
+            EventKind::Modify(notify::event::ModifyKind::Any),
+            EventKind::Remove(notify::event::RemoveKind::Any),
+        ] {
+            assert!(relevant(&Event::new(kind)));
+        }
+    }
+
+    #[test]
+    fn samples_a_batch_of_audio_changes_together() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = (0..25)
+            .map(|n| {
+                let file = temp.path().join(format!("{n}.wav"));
+                fs::write(&file, b"test").unwrap();
+                file
+            })
+            .collect();
+        let state = super::AppState::default();
+        assert!(super::wait_until_stable(&paths, &state, 0).is_empty());
+        assert_eq!(super::wait_until_stable(&paths, &state, 1).len(), 25);
+    }
+
+    #[test]
+    fn watcher_skips_its_own_reads_and_receives_external_changes() {
+        use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+        use std::{sync::mpsc, time::Duration};
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("example.lrc");
+        fs::write(&path, b"first").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut watcher = RecommendedWatcher::new(
+            move |event: notify::Result<notify::Event>| {
+                if let Ok(event) = event {
+                    if super::relevant(&event) {
+                        let _ = tx.send(event);
+                    }
+                }
+            },
+            notify::Config::default(),
+        )
+        .unwrap();
+        watcher
+            .watch(temp.path(), RecursiveMode::Recursive)
+            .unwrap();
+        for _ in 0..12 {
+            fs::read(&path).unwrap();
+        }
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(350)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        fs::write(&path, b"changed").unwrap();
+        assert!(rx
+            .recv_timeout(Duration::from_secs(4))
+            .unwrap()
+            .paths
+            .iter()
+            .any(|p| p.ends_with("example.lrc")));
+        let target = temp.path().join("renamed.lrc");
+        fs::rename(path, &target).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        loop {
+            let event = rx
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+            if event.paths.iter().any(|p| p.ends_with("renamed.lrc")) {
+                break;
+            }
+        }
+    }
 
     #[test]
     fn classifies_portable_atomic_replacement_by_final_path() {
