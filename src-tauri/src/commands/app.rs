@@ -215,6 +215,7 @@ fn linux_desktop_integration_install_impl(
         .map_err(|error| format!("Could not make Basis executable: {error}"))?;
 
     atomic_write(&paths.icon, include_bytes!("../../icons/128x128@2x.png"))?;
+    crate::desktop::startup::sync_install(&paths.executable, true).map_err(|e| e.to_string())?;
     Ok(integration_dto(&paths))
 }
 
@@ -233,6 +234,7 @@ fn linux_desktop_integration_remove_impl(
     if !integration_is_managed(&paths) {
         return Err("No Basis-managed desktop integration was found.".to_string());
     }
+    crate::desktop::startup::sync_install(&paths.executable, false).map_err(|e| e.to_string())?;
     // Keep the ownership marker until last so an interrupted removal can be retried safely.
     for path in [&paths.executable, &paths.icon, &paths.desktop_entry] {
         if path.is_file() {
@@ -317,6 +319,12 @@ fn desktop_entry(executable: &std::path::Path) -> String {
     format!(
         "[Desktop Entry]\nType=Application\nName=Basis\nComment=Local-first music player\nExec={exec}\nTryExec={try_exec}\nIcon=basis\nTerminal=false\nCategories=AudioVideo;Audio;Player;\nStartupWMClass=Basis\nX-Basis-Managed=true\n"
     )
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn managed_appimage(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let paths = linux_paths(app).ok()?;
+    (integration_is_managed(&paths) && paths.executable.is_file()).then_some(paths.executable)
 }
 
 #[cfg(target_os = "linux")]

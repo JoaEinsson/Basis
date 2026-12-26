@@ -129,12 +129,17 @@ impl DesktopService {
         next: DesktopPreferences,
     ) -> Result<DesktopState, String> {
         validate_shortcuts(&next.shortcuts)?;
-        if next.track_notifications {
+        if next.track_notifications && !self.state()?.preferences.track_notifications {
             app.notification()
                 .request_permission()
                 .map_err(|e| e.to_string())?;
         }
-        {
+        let before = self.state()?.preferences.minimize_to_tray;
+        let tray = next.minimize_to_tray;
+        if tray && !before {
+            super::shell::set_tray(app, true)?;
+        }
+        let result = (|| {
             let mut c = self.lock()?;
             if !c.writable {
                 return Err(
@@ -147,6 +152,16 @@ impl DesktopService {
             saved.preferences = next;
             write_atomic_json(&self.path, &saved)?;
             c.saved = saved;
+            Ok::<_, String>(())
+        })();
+        if let Err(error) = result {
+            if tray && !before {
+                super::shell::set_tray(app, false)?;
+            }
+            return Err(error);
+        }
+        if before && !tray {
+            super::shell::set_tray(app, false)?;
         }
         if let Some(w) = app.get_webview_window("main") {
             let s = self.state()?;
@@ -339,6 +354,7 @@ impl DesktopService {
         let app = app.clone();
         std::thread::spawn(move || {
             let mut last_track = None;
+
             loop {
                 std::thread::sleep(Duration::from_millis(500));
                 let (Some(s), Some(p)) = (service.upgrade(), player.upgrade()) else {
@@ -359,17 +375,20 @@ impl DesktopService {
                     }
                     s.emit(&app);
                 }
+                if !s
+                    .lock()
+                    .is_ok_and(|c| c.saved.preferences.track_notifications)
+                {
+                    continue;
+                }
                 if let Ok(snapshot) = p.media_state() {
                     let current = snapshot.track.as_ref().map(|t| t.id);
                     if current != last_track && snapshot.status == PlaybackStatus::Playing {
                         if let Some(track) = snapshot.track.as_ref() {
-                            let notify = s
-                                .state()
-                                .is_ok_and(|state| state.preferences.track_notifications);
                             let unfocused = app
                                 .get_webview_window("main")
                                 .is_some_and(|w| !w.is_focused().unwrap_or(true));
-                            if notify && unfocused {
+                            if unfocused {
                                 let title = track.title.as_deref().unwrap_or("Now playing");
                                 let body = track.artist.as_deref().unwrap_or("Unknown artist");
                                 if let Err(e) =
@@ -561,12 +580,28 @@ mod tests {
         {
             let mut c = s.lock().unwrap();
             c.saved.preferences.restore_position = false;
+            c.saved.preferences.minimize_to_tray = true;
             c.dirty = true;
         }
         s.flush().unwrap();
         assert!(!DesktopService::load(d.path()).restore_position());
         let bytes = std::fs::read(&s.path).unwrap();
         let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            DesktopService::load(d.path())
+                .state()
+                .unwrap()
+                .preferences
+                .minimize_to_tray
+        );
+        v["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("minimizeToTray");
+        write_atomic_json(&s.path, &v).unwrap();
+        let migrated = DesktopService::load(d.path()).state().unwrap();
+        assert!(!migrated.preferences.minimize_to_tray);
+        assert!(!migrated.preferences.restore_position);
         v["schema_version"] = 99.into();
         write_atomic_json(&s.path, &v).unwrap();
         let before = std::fs::read(&s.path).unwrap();

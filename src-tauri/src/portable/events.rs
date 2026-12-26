@@ -19,12 +19,6 @@ const MAX_EVENT_LINE_BYTES: usize = 256 * 1024;
 const MAX_EVENT_FILES: usize = 1_024;
 const MAX_EVENTS: usize = 2_000_000;
 
-#[derive(Debug)]
-pub struct EventCatalog {
-    pub events: Vec<HistoryEvent>,
-    pub warnings: Vec<String>,
-}
-
 pub fn append_event(
     root: &Path,
     device_id: Uuid,
@@ -53,7 +47,10 @@ pub fn append_event(
     Ok(event)
 }
 
-pub fn load_events(root: &Path) -> Result<EventCatalog, String> {
+fn visit_events(
+    root: &Path,
+    mut visit: impl FnMut(HistoryEvent, time::OffsetDateTime) -> Result<(), String>,
+) -> Result<(usize, Vec<String>), String> {
     let directory = event_directory(root);
     fs::create_dir_all(&directory)
         .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
@@ -73,7 +70,7 @@ pub fn load_events(root: &Path) -> Result<EventCatalog, String> {
         ));
     }
 
-    let mut events = Vec::new();
+    let mut count = 0;
     let mut warnings = Vec::new();
     for path in paths {
         let name = path
@@ -109,7 +106,7 @@ pub fn load_events(root: &Path) -> Result<EventCatalog, String> {
             }
         };
         for (line_index, line) in BufReader::new(file).split(b'\n').enumerate() {
-            if events.len() >= MAX_EVENTS {
+            if count >= MAX_EVENTS {
                 return Err(format!(
                     "Portable history contains more than {MAX_EVENTS} events"
                 ));
@@ -136,18 +133,21 @@ pub fn load_events(root: &Path) -> Result<EventCatalog, String> {
                 .and_then(|mut event| {
                     event
                         .normalize_and_validate()
-                        .map(|_| event)
+                        .map(|ts| (event, ts))
                         .map_err(|error| error.to_string())
                 });
             match parsed {
-                Ok(event) => events.push(event),
+                Ok((event, timestamp)) => {
+                    visit(event, timestamp)?;
+                    count += 1;
+                }
                 Err(error) => warnings.push(format!(
                     "Skipped {relative}:{line_number}: invalid event: {error}"
                 )),
             }
         }
     }
-    Ok(EventCatalog { events, warnings })
+    Ok((count, warnings))
 }
 
 type Stamp = (u64, std::time::SystemTime);
@@ -206,13 +206,29 @@ pub fn append_and_project(
             event.id,
         );
         let relative = &event.track.path;
-        let connection = database.connect()?;
+        let mut connection = database.connect()?;
         let updated = match event.payload {
             HistoryPayload::Seconds { .. } if event.event_type == HistoryEventType::Played => {
                 let ms = order.0 / 1_000_000;
                 let ms =
                     i64::try_from(ms).unwrap_or(if ms.is_negative() { i64::MIN } else { i64::MAX });
-                connection.execute("UPDATE tracks SET play_count=MIN(play_count+1,4294967295),last_played=MAX(COALESCE(last_played,?1),?1) WHERE rel_path=?2",rusqlite::params![ms,relative]).map_err(|e|e.to_string())?
+                let tx = connection.transaction().map_err(|e| e.to_string())?;
+                let added = tx
+                    .execute(
+                        "INSERT OR IGNORE INTO indexed_plays(event_id,rel_path,played_at)
+                     VALUES(?1,?2,?3)",
+                        rusqlite::params![event.id.to_string(), relative, ms],
+                    )
+                    .map_err(|e| e.to_string())?;
+                let n = if added == 1 {
+                    tx.execute("UPDATE tracks SET play_count=MIN(play_count+1,4294967295),last_played=MAX(COALESCE(last_played,?1),?1) WHERE rel_path=?2",rusqlite::params![ms,relative]).map_err(|e|e.to_string())?
+                } else {
+                    0
+                };
+                if n != 0 {
+                    tx.commit().map_err(|e| e.to_string())?;
+                }
+                n
             }
             HistoryPayload::Favorite { value }
                 if sync
@@ -277,16 +293,14 @@ fn rebuild_locked(
     let mut exists = connection
         .prepare("SELECT EXISTS(SELECT 1 FROM tracks WHERE rel_path=?1)")
         .map_err(|e| e.to_string())?;
-    let catalog = load_events(root)?;
-    sync.events = catalog.events.len();
+    let mut plays = HashMap::new();
     let mut unique_ids = HashSet::new();
     let mut by_path: HashMap<String, HistoryProjection> = HashMap::new();
     let mut favorite_order: HashMap<String, (i128, Uuid)> = HashMap::new();
-    for mut event in catalog.events {
+    let (count, warnings) = visit_events(root, |event, timestamp| {
         if !unique_ids.insert(event.id) {
-            continue;
+            return Ok(());
         }
-        let timestamp = event.normalize_and_validate()?;
         let resolved_path = if exists
             .query_row([&event.track.path], |row| row.get::<_, bool>(0))
             .map_err(|e| e.to_string())?
@@ -297,7 +311,7 @@ fn rebuild_locked(
             (candidates.len() == 1).then(|| candidates[0].rel_path.clone())
         };
         let Some(path) = resolved_path else {
-            continue;
+            return Ok(());
         };
         let projection = by_path
             .entry(path.clone())
@@ -311,6 +325,7 @@ fn rebuild_locked(
                 } else {
                     i64::MAX
                 });
+                plays.insert(event.id, (path, millis));
                 projection.last_played = Some(
                     projection
                         .last_played
@@ -331,11 +346,14 @@ fn rebuild_locked(
             (HistoryEventType::Skipped, HistoryPayload::Seconds { .. }) => {}
             _ => unreachable!("validated history event payload"),
         }
-    }
-    database.replace_history_projections(by_path)?;
+        Ok(())
+    })?;
+    drop(unique_ids);
+    sync.events = count;
+    database.replace_history_projections(plays, by_path)?;
     sync.favorites = favorite_order;
-    sync.ready = catalog.warnings.is_empty();
-    Ok(catalog.warnings)
+    sync.ready = warnings.is_empty();
+    Ok(warnings)
 }
 
 fn event_directory(root: &Path) -> std::path::PathBuf {
@@ -359,7 +377,7 @@ mod tests {
         portable::manifest::ensure_layout,
     };
 
-    use super::{append_event, load_events, rebuild_projection};
+    use super::{append_event, rebuild_projection, visit_events};
 
     #[test]
     fn device_logs_are_append_only_and_rebuild_local_projection() {
@@ -412,7 +430,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(load_events(&root).unwrap().events.len(), 5);
+        assert_eq!(visit_events(&root, |_, _| Ok(())).unwrap().0, 5);
         assert_eq!(
             fs::read_dir(root.join(".musiclib/events"))
                 .unwrap()
@@ -424,7 +442,22 @@ mod tests {
         let projection = database.history_for_track("Artist/Album/01.flac").unwrap();
         assert_eq!(projection.0, 1);
         assert!(projection.1);
-        assert!(projection.2.is_some());
+        let at = projection.2.unwrap() as f64;
+        for (from, count) in [(at, 1), (at + 1.0, 0)] {
+            let report = database
+                .insights(
+                    library_id,
+                    crate::index::query::ReportKind::History,
+                    Some(from),
+                    at + 100.0,
+                    0,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(report.total, count);
+            assert_eq!(report.rows.len(), count as usize);
+            assert_eq!(report.albums.len(), count as usize);
+        }
 
         let database_path = database.path().to_path_buf();
         drop(database);
@@ -577,13 +610,28 @@ mod tests {
         let paths = std::collections::BTreeSet::from([path.clone()]);
         super::reconcile_history(root, &db, &paths).unwrap();
         let actual = db.history_for_track(&item.rel_path).unwrap();
+        let count = || {
+            db.insights(
+                Uuid::nil(),
+                crate::index::query::ReportKind::History,
+                None,
+                4_000_000_000_000.,
+                0,
+                None,
+            )
+            .unwrap()
+            .total
+        };
+        assert_eq!(count(), 2);
         assert_eq!(actual.0, 2);
         assert!(actual.1);
         assert!(db.history.lock().unwrap().own_log.is_some());
         rebuild_projection(root, &db).unwrap();
         assert_eq!(actual, db.history_for_track(&item.rel_path).unwrap());
+        assert_eq!(count(), 2);
         fs::write(root.join(path), b"").unwrap();
         super::reconcile_history(root, &db, &paths).unwrap();
+        assert_eq!(count(), 0);
         assert_eq!(
             db.history_for_track(&item.rel_path).unwrap(),
             (0, false, None)

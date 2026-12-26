@@ -136,11 +136,47 @@ impl IndexDatabase {
     // compute a full projection, but still only write differences.
     pub fn replace_history_projections(
         &self,
+        mut plays: std::collections::HashMap<uuid::Uuid, (String, i64)>,
         mut projections: std::collections::HashMap<String, HistoryProjection>,
     ) -> Result<(), String> {
         let mut connection = self.connect()?;
         let transaction = connection.transaction().map_err(sql_error)?;
         {
+            // Diff the disposable play log too. A warm scan must not rewrite history.
+            let mut played = transaction
+                .prepare("SELECT event_id, rel_path, played_at FROM indexed_plays")
+                .map_err(sql_error)?;
+            let mut remove = transaction
+                .prepare("DELETE FROM indexed_plays WHERE event_id=?1")
+                .map_err(sql_error)?;
+            let mut rows = played.query([]).map_err(sql_error)?;
+            while let Some(row) = rows.next().map_err(sql_error)? {
+                let id: String = row.get(0).map_err(sql_error)?;
+                if let Some((key, (path, time))) = uuid::Uuid::parse_str(&id)
+                    .ok()
+                    .and_then(|key| plays.get_key_value(&key))
+                {
+                    if path == &row.get::<_, String>(1).map_err(sql_error)?
+                        && *time == row.get::<_, i64>(2).map_err(sql_error)?
+                    {
+                        let key = *key;
+                        plays.remove(&key);
+                    }
+                } else {
+                    remove.execute([id]).map_err(sql_error)?;
+                }
+            }
+            let mut insert = transaction
+                .prepare(
+                    "INSERT OR REPLACE INTO indexed_plays(event_id,rel_path,played_at)
+                 VALUES (?1,?2,?3)",
+                )
+                .map_err(sql_error)?;
+            for (id, (path, time)) in plays {
+                insert
+                    .execute(params![id.to_string(), path, time])
+                    .map_err(sql_error)?;
+            }
             let mut previous = transaction
                 .prepare(
                     "SELECT rel_path, last_played, play_count, favorite FROM tracks
@@ -783,6 +819,10 @@ fn migrate(connection: &mut Connection) -> Result<(), String> {
     connection
         .execute_batch(
             r#"
+            CREATE TABLE IF NOT EXISTS indexed_plays (
+                event_id TEXT PRIMARY KEY, rel_path TEXT NOT NULL, played_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_plays_time ON indexed_plays(played_at DESC, event_id DESC);
             CREATE TABLE IF NOT EXISTS index_metadata (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL

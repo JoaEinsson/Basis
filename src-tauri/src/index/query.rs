@@ -16,6 +16,10 @@ use crate::domain::{
 
 use super::db::IndexDatabase;
 
+#[path = "insights.rs"]
+mod insights;
+pub use insights::{HistoryCursor, LibraryReport, ReportKind};
+
 const DEFAULT_PAGE_SIZE: u32 = 100;
 const MAX_PAGE_SIZE: u32 = 500;
 const MAX_SEARCH_SECTION_SIZE: u32 = 50;
@@ -154,7 +158,7 @@ impl IndexDatabase {
         };
         let mut statement = connection
             .prepare(&format!(
-                "{} WHERE t.album_key = ?1 ORDER BY COALESCE(t.disc_no, 0), COALESCE(t.track_no, 0), t.rel_path",
+                "{} WHERE t.album_key = ?1 ORDER BY COALESCE(NULLIF(t.disc_no, 0), 1), COALESCE(t.track_no, 0), t.rel_path",
                 track_select()
             ))
             .map_err(sql_error)?;
@@ -321,11 +325,7 @@ impl IndexDatabase {
         })
     }
 
-    fn query_tracks(
-        connection: &Connection,
-        request: QueryRequest,
-        page_size: u32,
-    ) -> Result<QueryPage, String> {
+    fn track_query(request: &QueryRequest) -> Result<(String, Vec<Value>), String> {
         validate_sort(EntityKind::Track, &request.sort)?;
         validate_expr(&request.query)?;
         let rank_query = if request.sort.is_empty() {
@@ -343,13 +343,49 @@ impl IndexDatabase {
         } else {
             format!("WHERE {}", compile_node(&request.query, &mut parameters)?)
         };
+
+        Ok((format!("{filter} ORDER BY {order}"), parameters))
+    }
+
+    pub fn playlist_exceeds(&self, query: &Expr, limit: usize) -> Result<bool, String> {
+        let mut filter = compile_expression(query)?;
+        filter.parameters.push(Value::Integer(limit as i64));
+        self.connect()?
+            .query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM tracks t WHERE {} LIMIT 1 OFFSET ?)",
+                    filter.sql
+                ),
+                params_from_iter(filter.parameters),
+                |row| row.get(0),
+            )
+            .map_err(sql_error)
+    }
+
+    pub fn playlist_ids(&self, request: &QueryRequest, limit: usize) -> Result<Vec<Uuid>, String> {
+        let (query, mut params) = Self::track_query(request)?;
+        params.push(Value::Integer(limit as i64));
+        let db = self.connect()?;
+        let mut stmt = db
+            .prepare(&format!("SELECT t.id FROM tracks t {query} LIMIT ?"))
+            .map_err(sql_error)?;
+        let rows = stmt
+            .query_map(params_from_iter(params), |row| row.get::<_, String>(0))
+            .map_err(sql_error)?;
+        rows.map(|id| Uuid::parse_str(&id.map_err(sql_error)?).map_err(|e| e.to_string()))
+            .collect()
+    }
+
+    fn query_tracks(
+        connection: &Connection,
+        request: QueryRequest,
+        page_size: u32,
+    ) -> Result<QueryPage, String> {
+        let (query, mut parameters) = Self::track_query(&request)?;
         let (limit, offset) = page_window(request.page, page_size);
         parameters.push(Value::Integer(limit));
         parameters.push(Value::Integer(offset));
-        let sql = format!(
-            "{} {filter} ORDER BY {order} LIMIT ? OFFSET ?",
-            track_select()
-        );
+        let sql = format!("{} {query} LIMIT ? OFFSET ?", track_select());
         let mut statement = connection.prepare(&sql).map_err(sql_error)?;
         let mut tracks = statement
             .query_map(params_from_iter(parameters), map_track)
@@ -956,15 +992,14 @@ fn sql_direction(direction: SortDirection) -> &'static str {
     }
 }
 
-fn track_select() -> &'static str {
-    r#"
-    SELECT
+const TRACK_COLUMNS: &str = r#"
         t.id, t.rel_path, t.title, t.artist, t.artists_text, t.album_artist, t.album,
         t.year, t.track_no, t.disc_no, t.genres_json, t.composer, t.duration_ms,
         t.codec, t.container, t.sample_rate, t.bit_depth, t.channels, t.bitrate,
         t.artwork_key, t.added_at, t.last_played, t.play_count, t.favorite
-    FROM tracks t
-    "#
+    "#;
+fn track_select() -> String {
+    format!("SELECT {TRACK_COLUMNS} FROM tracks t")
 }
 
 fn map_track(row: &Row<'_>) -> rusqlite::Result<TrackDto> {
@@ -1683,6 +1718,72 @@ mod tests {
             .len()
     }
 
+    #[test]
+    fn reports_separate_disc_numbers_and_flag_possible_duplicates() {
+        use super::ReportKind::*;
+        let (root, db, id) = database_with_tracks();
+        let report = |kind| db.insights(id, kind, None, 1000., 0, None).unwrap();
+        assert_eq!(report(Collections).total, 1);
+        assert_eq!(report(Duplicates).total, 0);
+        db.connect().unwrap().execute_batch("UPDATE tracks SET title_search='match',duration_ms=130000 WHERE track_no=1 AND artist='Sleep Token'; UPDATE tracks SET year=NULL;").unwrap();
+        assert_eq!(report(Duplicates).total, 2);
+        db.connect().unwrap().execute_batch("UPDATE tracks SET artist=CASE WHEN disc_no=2 THEN 'BJÖRK' ELSE 'Björk' END; UPDATE track_artists SET normalized_artist='björk';").unwrap();
+        assert_eq!(report(Duplicates).total, 2);
+        assert_eq!(report(Metadata).total, 4);
+        assert_eq!(report(History).total, 0);
+        db.connect().unwrap().execute_batch("WITH RECURSIVE numbers(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM numbers WHERE i<52)
+        INSERT INTO indexed_plays SELECT i,(SELECT MIN(rel_path) FROM tracks),i FROM numbers;").unwrap();
+        let first = report(History);
+        assert_eq!(first.total, 52);
+        assert!(first.has_more);
+        assert_eq!(first.rows.len(), 50);
+        db.connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO indexed_plays SELECT 'new',MIN(rel_path),60 FROM tracks",
+                [],
+            )
+            .unwrap();
+        let second = db
+            .insights(id, History, None, 1000., 1, first.cursor)
+            .unwrap();
+        assert_eq!(second.rows[0].played_at, Some(2.));
+        assert_eq!(second.rows.len(), 2);
+        assert!(!second.has_more);
+        assert!(db
+            .insights(id, History, Some(1000.), 900., 0, None)
+            .is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn large_smart_playlist_stays_browsable_beyond_queue_limit() {
+        let (root, db, library) = database_with_tracks();
+        db.connect().unwrap().execute_batch("WITH RECURSIVE series(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM series WHERE n<10001)
+        INSERT INTO tracks(id,rel_path,path_search,genres_json,file_size,mtime_ns,added_at,scanned_at)
+        SELECT printf('00000000-0000-4000-8000-%012d',n),printf('large/%05d',n),printf('large/%05d',n),'[]',0,0,0,0 FROM series").unwrap();
+        let query = Expr::Predicate {
+            field: QueryField::Path,
+            op: QueryOperator::StartsWith,
+            value: QueryValue::Text("large/".into()),
+        };
+        assert!(db.playlist_exceeds(&query, 10000).unwrap());
+        assert!(!db.playlist_exceeds(&query, 10001).unwrap());
+        let request = QueryRequest {
+            entity: EntityKind::Track,
+            query,
+            sort: vec![],
+            page: 40,
+            page_size: 250,
+        };
+        let ids = db.playlist_ids(&request, 10001).unwrap();
+        let tail = db.execute_query(library, request).unwrap();
+        let QueryItems::Tracks(rows) = tail.items else {
+            panic!()
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, ids[10000]);
+        fs::remove_dir_all(root).unwrap();
+    }
     fn database_with_tracks() -> (std::path::PathBuf, IndexDatabase, Uuid) {
         let root = temporary_root();
         let database = IndexDatabase::open(root.join("index.sqlite3")).unwrap();

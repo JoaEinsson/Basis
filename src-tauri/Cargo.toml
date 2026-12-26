@@ -1,6 +1,6 @@
 [package]
 name = "basis"
-version = "0.6.2"
+version = "0.7.0"
 description = "A local-first, data-driven music player"
 authors = ["JoaEinsson"]
 license = "Apache-2.0"
@@ -30,7 +30,7 @@ serde_json = "1"
 specta = { version = "2.0.0-rc.25", features = ["derive", "uuid"] }
 specta-typescript = "0.0.12"
 souvlaki = "=0.8.3"
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
@@ -45,7 +45,11 @@ unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 voxio = "=0.2.3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"
+
 [target.'cfg(windows)'.dependencies]
+basis-taskbar = { path = "taskbar" }
 winreg = "0.55"
 
 [dev-dependencies]

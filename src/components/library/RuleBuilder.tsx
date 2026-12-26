@@ -1,0 +1,207 @@
+import { useState } from "react";
+import type { Expr, QueryField } from "../../lib/types";
+type Predicate = Extract<Expr, { kind: "predicate" }>;
+const units: Partial<Record<QueryField, string>> = {
+  year: "",
+  duration: "seconds",
+  bitrate: "kbps",
+  sampleRate: "Hz",
+  bitDepth: "bits",
+  channels: "",
+  playCount: "",
+  track: "",
+  disc: "",
+};
+const fields: QueryField[] = [
+  "artist",
+  "album",
+  "albumArtist",
+  "title",
+  "genre",
+  "composer",
+  "codec",
+  "path",
+  "favorite",
+  ...(Object.keys(units) as QueryField[]),
+];
+const operators = {
+  contains: "contains",
+  eq: "=",
+  neq: "≠",
+  gt: ">",
+  gte: "≥",
+  lt: "<",
+  lte: "≤",
+  startsWith: "starts with",
+  in: "in",
+};
+function label(field: QueryField) {
+  const name =
+    field === "codec"
+      ? "Format"
+      : field.charAt(0).toUpperCase() +
+        field.slice(1).replace(/[A-Z]/g, (c) => " " + c.toLowerCase());
+  return units[field] ? name + " (" + units[field] + ")" : name;
+}
+export function describeRule(rule: Expr): string {
+  switch (rule.kind) {
+    case "predicate":
+      return [
+        label(rule.field),
+        operators[rule.op],
+        rule.field === "duration" && typeof rule.value === "number"
+          ? rule.value / 1000
+          : String(rule.value),
+      ].join(" ");
+    case "text":
+      return rule.value;
+    case "not":
+      return "Not (" + describeRule(rule.item) + ")";
+    default:
+      return rule.items.length
+        ? "(" +
+            rule.items
+              .map(describeRule)
+              .join(rule.kind === "and" ? " and " : " or ") +
+            ")"
+        : "All tracks";
+  }
+}
+export function RuleBuilder({
+  onAdd,
+  action = "Add rule",
+}: {
+  onAdd: (rule: Predicate) => void;
+  action?: string;
+}) {
+  const [field, setField] = useState<QueryField>("artist");
+  const [op, setOp] = useState<Predicate["op"]>("contains");
+  const [text, setText] = useState("");
+  const numeric = field in units;
+  const boolean = field === "favorite";
+  const choices: Predicate["op"][] = numeric
+    ? ["eq", "neq", "gt", "gte", "lt", "lte"]
+    : boolean
+      ? ["eq"]
+      : ["contains", "eq", "neq", "startsWith"];
+  const value = boolean
+    ? text !== "false"
+    : numeric
+      ? Number(text) * (field === "duration" ? 1000 : 1)
+      : text.trim();
+  const valid =
+    boolean ||
+    (!!text.trim() &&
+      (!numeric || (Number.isSafeInteger(value) && Number(value) >= 0)));
+  return (
+    <div className="rule-builder">
+      <select
+        aria-label="Field"
+        value={field}
+        onChange={(e) => {
+          const next = e.target.value as QueryField;
+          setField(next);
+          setOp(next in units || next === "favorite" ? "eq" : "contains");
+          setText("");
+        }}
+      >
+        {fields.map((f) => (
+          <option key={f} value={f}>
+            {label(f)}
+          </option>
+        ))}
+      </select>
+      {!boolean && (
+        <select
+          aria-label="Comparison"
+          value={op}
+          onChange={(e) => setOp(e.target.value as Predicate["op"])}
+        >
+          {choices.map((c) => (
+            <option key={c} value={c}>
+              {operators[c]}
+            </option>
+          ))}
+        </select>
+      )}
+      {boolean ? (
+        <select
+          aria-label="Value"
+          value={text || "true"}
+          onChange={(e) => setText(e.target.value)}
+        >
+          <option value="true">Yes</option>
+          <option value="false">No</option>
+        </select>
+      ) : (
+        <input
+          aria-label="Value"
+          placeholder="Value"
+          type={numeric ? "number" : "text"}
+          step={field === "duration" ? 0.001 : 1}
+          min={numeric ? 0 : undefined}
+          value={text}
+          maxLength={1024}
+          onChange={(e) => setText(e.target.value)}
+        />
+      )}
+      <button
+        type="button"
+        disabled={!valid}
+        onClick={() => {
+          onAdd({ kind: "predicate", field, op, value });
+          setText("");
+        }}
+      >
+        {action}
+      </button>
+    </div>
+  );
+}
+export type Rules = { kind: "and" | "or"; items: Expr[] };
+export function rulesFrom(query?: Expr): Rules {
+  if (query?.kind === "and" || query?.kind === "or") return query;
+  return { kind: "and", items: query ? [query] : [] };
+}
+export function PlaylistRules({
+  rules,
+  change,
+}: {
+  rules: Rules;
+  change: (rules: Rules) => void;
+}) {
+  return (
+    <div className="playlist-rules">
+      <select
+        aria-label="Match rules"
+        value={rules.kind}
+        onChange={(e) =>
+          change({ ...rules, kind: e.target.value as Rules["kind"] })
+        }
+      >
+        <option value="and">Match all</option>
+        <option value="or">Match any</option>
+      </select>
+      {rules.items.map((rule, i) => (
+        <button
+          type="button"
+          key={i}
+          aria-label={"Remove " + describeRule(rule)}
+          onClick={() =>
+            change({
+              ...rules,
+              items: rules.items.filter((_, idx) => idx !== i),
+            })
+          }
+        >
+          {describeRule(rule)} ×
+        </button>
+      ))}
+      {rules.items.length < 50 && (
+        <RuleBuilder
+          onAdd={(rule) => change({ ...rules, items: [...rules.items, rule] })}
+        />
+      )}
+    </div>
+  );
+}

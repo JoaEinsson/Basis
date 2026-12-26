@@ -1,3 +1,8 @@
+import {
+  PlaylistRules,
+  rulesFrom,
+  type Rules,
+} from "../components/library/RuleBuilder";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
@@ -32,6 +37,7 @@ import {
   parseLibraryQuery,
   removePlaylist,
   resolvePlaylist,
+  smartPlaylistIds,
   setFavorite,
   updatePlaylist,
 } from "../lib/tauri";
@@ -45,7 +51,11 @@ import type {
 
 export function Playlists() {
   const { playlistId } = useParams();
-  return playlistId ? <PlaylistDetail id={playlistId} /> : <PlaylistIndex />;
+  return playlistId ? (
+    <PlaylistDetail key={playlistId} id={playlistId} />
+  ) : (
+    <PlaylistIndex />
+  );
 }
 
 function PlaylistIndex() {
@@ -160,6 +170,7 @@ function CreatePlaylistDialog({
   const [name, setName] = useState("");
   const [type, setType] = useState<"static" | "smart">("static");
   const [query, setQuery] = useState("");
+  const [rules, setRules] = useState<Rules>(rulesFrom());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -175,7 +186,7 @@ function CreatePlaylistDialog({
         await createPlaylist({
           type,
           name: trimmed,
-          query: await parseLibraryQuery(query),
+          query: rules.items.length ? rules : await parseLibraryQuery(query),
           sort: [{ field: "title", direction: "asc" }],
         });
       }
@@ -226,7 +237,10 @@ function CreatePlaylistDialog({
             <option value="smart">Smart</option>
           </select>
         </label>
-        {type === "smart" && (
+        {type === "smart" && !query.trim() && (
+          <PlaylistRules rules={rules} change={setRules} />
+        )}
+        {type === "smart" && !rules.items.length && (
           <label>
             Query
             <input
@@ -245,7 +259,14 @@ function CreatePlaylistDialog({
           <button type="button" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" disabled={saving || !name.trim()}>
+          <button
+            type="submit"
+            disabled={
+              saving ||
+              !name.trim() ||
+              (type === "smart" && !query.trim() && !rules.items.length)
+            }
+          >
             {saving ? "Creating…" : "Create"}
           </button>
         </DialogActions>
@@ -257,10 +278,12 @@ function CreatePlaylistDialog({
 function PlaylistDetail({ id }: { id: string }) {
   const navigate = useNavigate();
   const player = usePlayer();
+  const [page, setPage] = useState(0);
   const [resolved, setResolved] = useState<ResolvedPlaylist | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Rules | null>(null);
   const [queryText, setQueryText] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -272,20 +295,29 @@ function PlaylistDetail({ id }: { id: string }) {
     return () => window.removeEventListener("basis:playlists-changed", reload);
   }, []);
 
-  async function refresh() {
-    const next = await resolvePlaylist(id);
-    setResolved(next);
-  }
+  const smart = resolved?.playlist.type === "smart";
+  useEffect(() => {
+    if (!smart) return;
+    const reload = () => setPortableRevision((rev) => rev + 1);
+    window.addEventListener("basis:library-projection-changed", reload);
+    return () =>
+      window.removeEventListener("basis:library-projection-changed", reload);
+  }, [smart]);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    void resolvePlaylist(id)
+    void resolvePlaylist(id, page)
       .then((next) => {
-        if (active) setResolved(next);
+        if (!active) return;
+        if (page > 0 && !next.items.length) {
+          setPage(0);
+          return;
+        }
+        setResolved(next);
       })
       .catch((cause: unknown) => {
         if (active) {
+          setResolved(null);
           setError(
             cause instanceof Error ? cause.message : "Playlist could not load.",
           );
@@ -297,14 +329,18 @@ function PlaylistDetail({ id }: { id: string }) {
     return () => {
       active = false;
     };
-  }, [id, portableRevision]);
+  }, [id, portableRevision, page]);
 
   async function savePlaylist(playlist: Playlist) {
     setSaving(true);
     setError(null);
     try {
-      await updatePlaylist(playlist);
-      await refresh();
+      const saved = await updatePlaylist(playlist);
+      setResolved((current) =>
+        current ? { ...current, playlist: saved } : null,
+      );
+      setPage(0);
+      setPortableRevision((rev) => rev + 1);
       return true;
     } catch (cause) {
       setError(
@@ -335,17 +371,28 @@ function PlaylistDetail({ id }: { id: string }) {
     }
   }
 
-  async function playAll() {
+  async function playAll(start?: string) {
     if (!resolved) return;
-    const tracks = resolved.items.flatMap((item) =>
-      item.track ? [item.track] : [],
-    );
-    if (tracks.length === 0) return;
-    const started = await player.playCollection(
-      tracks.map((track) => track.id),
-      tracks[0].id,
-    );
-    if (started) navigate("/now-playing");
+    try {
+      const ids =
+        resolved.playlist.type === "smart" &&
+        !resolved.page_only &&
+        (page > 0 || resolved.has_more)
+          ? await smartPlaylistIds(id)
+          : resolved.items.flatMap((item) =>
+              item.track ? [item.track.id] : [],
+            );
+      if (!ids.length || (start && !ids.includes(start))) {
+        setPortableRevision((r) => r + 1);
+        return;
+      }
+      if (await player.playCollection(ids, start ?? ids[0]))
+        navigate("/now-playing");
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not play playlist.",
+      );
+    }
   }
 
   if (loading) {
@@ -376,7 +423,7 @@ function PlaylistDetail({ id }: { id: string }) {
             disabled={!resolved.items.some((item) => item.track)}
             onClick={() => void playAll()}
           >
-            Play
+            {resolved.page_only ? "Play page" : "Play"}
           </Button>
           <Button
             variant="destructive"
@@ -414,8 +461,17 @@ function PlaylistDetail({ id }: { id: string }) {
             className="smart-playlist-editor"
             onSubmit={(event) => {
               event.preventDefault();
-              void parseLibraryQuery(queryText)
-                .then((query) => savePlaylist({ ...playlist, query }))
+              void (
+                queryText.trim()
+                  ? parseLibraryQuery(queryText)
+                  : Promise.resolve(draft ?? playlist.query)
+              )
+                .then(async (query) => {
+                  if (await savePlaylist({ ...playlist, query })) {
+                    setDraft(null);
+                    setQueryText("");
+                  }
+                })
                 .catch((cause: unknown) =>
                   setError(
                     cause instanceof Error
@@ -425,14 +481,27 @@ function PlaylistDetail({ id }: { id: string }) {
                 );
             }}
           >
-            <label>
-              Replace query
-              <input
-                value={queryText}
-                onChange={(event) => setQueryText(event.target.value)}
-                placeholder="artist:Name year:>=2020"
+            {!queryText.trim() && (
+              <PlaylistRules
+                rules={draft ?? rulesFrom(playlist.query)}
+                change={setDraft}
               />
-            </label>
+            )}
+            {draft && (
+              <button type="button" onClick={() => setDraft(null)}>
+                Cancel changes
+              </button>
+            )}
+            {!draft && (
+              <label>
+                Replace query
+                <input
+                  value={queryText}
+                  onChange={(event) => setQueryText(event.target.value)}
+                  placeholder="artist:Name year:>=2020"
+                />
+              </label>
+            )}
             <label>
               Sort
               <select
@@ -456,20 +525,40 @@ function PlaylistDetail({ id }: { id: string }) {
                 <option value="playCount">play count</option>
               </select>
             </label>
-            <button type="submit" disabled={saving || !queryText.trim()}>
+            <button
+              type="submit"
+              disabled={saving || (!queryText.trim() && !draft?.items.length)}
+            >
               Apply query
             </button>
           </form>
+          {(page > 0 || resolved.has_more) && (
+            <div className="page-actions">
+              <Button
+                disabled={!page}
+                onClick={() => {
+                  setLoading(true);
+                  setPage(page - 1);
+                }}
+              >
+                Previous
+              </Button>
+              <span>Page {page + 1}</span>
+              <Button
+                disabled={!resolved.has_more}
+                onClick={() => {
+                  setLoading(true);
+                  setPage(page + 1);
+                }}
+              >
+                Next
+              </Button>
+            </div>
+          )}
           <SmartPlaylistTracks
+            key={page}
             items={resolved.items}
-            onPlay={(track) =>
-              void player.playCollection(
-                resolved.items.flatMap((item) =>
-                  item.track ? [item.track.id] : [],
-                ),
-                track.id,
-              )
-            }
+            onPlay={(track) => void playAll(track.id)}
           />
         </>
       )}

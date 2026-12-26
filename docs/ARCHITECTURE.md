@@ -147,6 +147,18 @@ An unknown or externally modified log takes the full validation, deduplication
 and relinking path. Reconciliation reuses a prepared path lookup and only writes
 changed projections. The device logs remain authoritative.
 
+Rebuilds process validated events one at a time and retain UUIDs for
+deduplication instead of keeping a second copy of every full event.
+The disposable indexed_plays table stores one resolved play per event ID,
+with the relative path and timestamp. Updates share the transaction that
+projects track statistics. Library insights joins these events to the current
+catalog for time ranges and ranks primary artists and albums on the first
+page. Reports return up to 50 rows per page. Listening history uses a
+timestamp and event ID cursor so new plays cannot shift the next page.
+Duplicate candidates share a normalized title, the primary artist's Unicode
+comparison key and durations within two seconds. Numbering conflicts are scoped to album and
+disc. Review reports never write tags or remove files.
+
 ## Query and View Engine
 
 One serializable AST is used by search, filter chips, the builder, views, and
@@ -166,6 +178,12 @@ parse errors, not free-text fallback. Rust generates frontend DTOs through
 Built-ins are immutable `ViewDefinition` values supplied by the app and rendered
 by the same `GenericView`. Saving a change to a built-in means duplicating it to
 `.musiclib/views/`, never mutating the embedded definition.
+
+Custom views restore saved predicates as removable chips. The built-in
+query stays fixed until the view is duplicated. Smart playlists resolve
+250 tracks per page. On playback, the same query and sort can project just
+the IDs up to the 10,000-track queue limit. Larger lists remain editable
+and offer playback of the displayed page. Album discs share a virtual list.
 
 Home reuses the Recently Added filter and sort for a six-album preview.
 Album sorting by `addedAt` uses the newest matching track per album
@@ -367,6 +385,17 @@ window mode, paused resume-position policy, notifications, always-on-top, and
 validated per-action in-app shortcuts. A single native window retains the same
 React canvas and PlayerService in both modes. Bounds are clamped to connected
 monitor work areas and writes are coalesced; invalid/newer files are preserved.
+
+Windows taskbar preview buttons and the optional Tauri tray menu dispatch
+bounded commands to the same player as SMTC and MPRIS. The local Windows-only
+`basis-taskbar` crate confines Win32 subclass and COM calls to the window thread.
+Player state events update the controls on the main thread when availability
+or playback changes. Minimize hides the window only with an enabled tray.
+Linux also checks for an active StatusNotifier host and an item owned by
+the Basis process over D-Bus. Failure falls back to regular minimization.
+Close exits. Login registration uses HKCU Run or an owned XDG entry. Linux
+desktop installation retargets an existing opt-in to the managed AppImage.
+Removal clears that entry only if it still targets the managed executable.
 
 A Rust worker checks the process-local sleep deadline independently of the
 WebView and pauses PlayerService once it expires, including after suspension.

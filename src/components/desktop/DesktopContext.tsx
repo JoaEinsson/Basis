@@ -188,11 +188,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     if (action === "history" || action === "settings") {
       void (async () => {
         if (state.mini && !(await mini(false))) return;
-        navigate(
-          action === "history"
-            ? "/views/builtin%3Arecently-played"
-            : "/settings",
-        );
+        navigate(action === "history" ? "/insights" : "/settings");
       })();
       return;
     }

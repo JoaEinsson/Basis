@@ -20,8 +20,8 @@ use crate::{
     },
 };
 
-const RESOLVE_PAGE_SIZE: u32 = 500;
-const MAX_RESOLVED_ITEMS: usize = 10_000;
+use crate::player::service::MAX_QUEUE_ITEMS;
+const RESOLVE_PAGE_SIZE: u32 = 250;
 
 #[tauri::command]
 #[specta::specta]
@@ -62,9 +62,10 @@ pub fn playlists_delete(state: State<'_, AppState>, id: Uuid) -> Result<(), Stri
 pub async fn playlists_resolve(
     state: State<'_, AppState>,
     id: Uuid,
+    page: u32,
 ) -> Result<ResolvedPlaylist, String> {
     let library = active_library(&state)?;
-    tauri::async_runtime::spawn_blocking(move || resolve_playlist(&library, id))
+    tauri::async_runtime::spawn_blocking(move || resolve_playlist(&library, id, page))
         .await
         .map_err(|error| format!("Playlist worker failed: {error}"))?
 }
@@ -100,8 +101,41 @@ pub async fn favorite_set(
     .map_err(|error| format!("Favorite worker failed: {error}"))?
 }
 
-fn resolve_playlist(library: &ActiveLibrary, id: Uuid) -> Result<ResolvedPlaylist, String> {
+#[tauri::command]
+#[specta::specta]
+pub async fn smart_playlist_ids(state: State<'_, AppState>, id: Uuid) -> Result<Vec<Uuid>, String> {
+    let library = active_library(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Playlist::Smart { query, sort, .. } = find_playlist(&library.root, id)? else {
+            return Err("Expected a smart playlist".into());
+        };
+        let ids = library.database.playlist_ids(
+            &QueryRequest {
+                entity: EntityKind::Track,
+                query,
+                sort,
+                page: 0,
+                page_size: RESOLVE_PAGE_SIZE,
+            },
+            MAX_QUEUE_ITEMS + 1,
+        )?;
+        if ids.len() > MAX_QUEUE_ITEMS {
+            return Err("Playlist changed. Refresh before playing.".into());
+        }
+        Ok(ids)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn resolve_playlist(
+    library: &ActiveLibrary,
+    id: Uuid,
+    page: u32,
+) -> Result<ResolvedPlaylist, String> {
     let playlist = find_playlist(&library.root, id)?;
+    let mut has_more = false;
+    let mut page_only = false;
     let items = match &playlist {
         Playlist::Static { items, .. } => {
             let paths = items
@@ -129,33 +163,23 @@ fn resolve_playlist(library: &ActiveLibrary, id: Uuid) -> Result<ResolvedPlaylis
                 .collect::<Result<Vec<_>, String>>()?
         }
         Playlist::Smart { query, sort, .. } => {
-            let mut page = 0;
-            let mut tracks = Vec::new();
-            loop {
-                let result = library.database.execute_query(
-                    library.summary.library_id,
-                    QueryRequest {
-                        entity: EntityKind::Track,
-                        query: query.clone(),
-                        sort: sort.clone(),
-                        page,
-                        page_size: RESOLVE_PAGE_SIZE,
-                    },
-                )?;
-                let QueryItems::Tracks(mut page_tracks) = result.items else {
-                    return Err("Smart playlist returned an unexpected entity kind".to_owned());
-                };
-                tracks.append(&mut page_tracks);
-                if tracks.len() > MAX_RESOLVED_ITEMS {
-                    return Err(format!(
-                        "Smart playlist exceeds the {MAX_RESOLVED_ITEMS}-track materialization limit"
-                    ));
-                }
-                if !result.has_more {
-                    break;
-                }
-                page = page.saturating_add(1);
+            let request = QueryRequest {
+                entity: EntityKind::Track,
+                query: query.clone(),
+                sort: sort.clone(),
+                page,
+                page_size: RESOLVE_PAGE_SIZE,
+            };
+            let result = library
+                .database
+                .execute_query(library.summary.library_id, request)?;
+            has_more = result.has_more;
+            if has_more || page > 0 {
+                page_only = library.database.playlist_exceeds(query, MAX_QUEUE_ITEMS)?;
             }
+            let QueryItems::Tracks(tracks) = result.items else {
+                return Err("Expected tracks".into());
+            };
             tracks
                 .into_iter()
                 .map(|track| ResolvedPlaylistItem {
@@ -169,7 +193,12 @@ fn resolve_playlist(library: &ActiveLibrary, id: Uuid) -> Result<ResolvedPlaylis
                 .collect()
         }
     };
-    Ok(ResolvedPlaylist { playlist, items })
+    Ok(ResolvedPlaylist {
+        playlist,
+        items,
+        has_more,
+        page_only,
+    })
 }
 
 fn active_library(state: &State<'_, AppState>) -> Result<ActiveLibrary, String> {

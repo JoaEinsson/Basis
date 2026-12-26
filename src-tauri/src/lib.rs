@@ -40,6 +40,9 @@ pub fn run() {
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if args.get(1).is_some_and(|a| a == "--login") {
+                return;
+            }
             let paths =
                 desktop::files::launch_paths(args.into_iter().skip(1), std::path::Path::new(&cwd));
             if !paths.is_empty() {
@@ -48,6 +51,7 @@ pub fn run() {
                 }
             }
             if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_focus();
             }
@@ -87,6 +91,7 @@ pub fn run() {
             let player = player::service::PlayerService::load(&app_data_dir)?;
             player.configure_resume_position(desktop.restore_position());
             app.manage(Arc::clone(&player));
+            desktop::shell::install(app.handle(), &player, &desktop);
             if let Err(error) = player::media_controls::start(app.handle(), &player) {
                 desktop.media_controls_status(
                     app.handle(),
@@ -119,6 +124,7 @@ pub fn run() {
             if !paths.is_empty() {
                 desktop.receive_files(app.handle(), paths);
             }
+            player.emit_state(app.handle());
             desktop.start(app.handle(), &player);
             Ok(())
         })
@@ -131,6 +137,8 @@ fn api_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             commands::app::app_health,
             commands::desktop::desktop_state,
+            commands::desktop::desktop_minimize,
+            commands::desktop::desktop_startup,
             commands::desktop::desktop_set_preferences,
             commands::desktop::desktop_set_mini,
             commands::desktop::desktop_sleep_timer,
@@ -157,6 +165,7 @@ fn api_builder() -> Builder<tauri::Wry> {
             commands::lyrics::lyrics_prefetch_policy,
             commands::lyrics::lyrics_set_prefetch,
             commands::lyrics::lyrics_prefetch,
+            commands::query::library_insights,
             commands::query::query_parse,
             commands::query::query_execute,
             commands::query::search_global,
@@ -185,6 +194,7 @@ fn api_builder() -> Builder<tauri::Wry> {
             commands::playlists::playlists_update,
             commands::playlists::playlists_delete,
             commands::playlists::playlists_resolve,
+            commands::playlists::smart_playlist_ids,
             commands::playlists::favorite_set,
             commands::theme::themes_list,
             commands::theme::theme_get_editable,

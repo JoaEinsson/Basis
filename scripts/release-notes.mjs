@@ -16,14 +16,8 @@ export function validateReleaseNotes(tag, notes) {
   if (notes.split(/\r?\n/, 1)[0] !== `# Basis ${tag.slice(1)}`) {
     errors.push("release notes heading must match the release version");
   }
-  if (
-    !/Tauri updater/.test(notes) ||
-    !/Authenticode/.test(notes) ||
-    !/SmartScreen/.test(notes)
-  ) {
-    errors.push(
-      "release notes must disclose updater signing and Windows publisher-signing status",
-    );
+  if (!notes.split("\n").slice(1).join("\n").trim()) {
+    errors.push("release notes must describe the changes");
   }
   return errors;
 }

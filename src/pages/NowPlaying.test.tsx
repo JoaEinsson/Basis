@@ -89,6 +89,22 @@ describe("Now Playing lyrics", () => {
     mocks.prefetchLyrics.mockResolvedValue(false);
   });
 
+  it("reveals the side controls on pointer entry without relying on hover detection", async () => {
+    renderNowPlaying();
+    const pane = (
+      await screen.findByRole("button", { name: "First line" })
+    ).closest(".lyrics-pane")!;
+    fireEvent.pointerEnter(pane);
+    expect(pane).toHaveAttribute("data-tools-visible");
+    fireEvent.pointerLeave(pane);
+    expect(pane).not.toHaveAttribute("data-tools-visible");
+    const touch = new Event("pointerdown", { bubbles: true });
+    Object.defineProperty(touch, "pointerType", { value: "touch" });
+    fireEvent(pane, touch);
+    expect(pane).toHaveAttribute("data-tools-visible", "touch");
+    fireEvent.pointerDown(document.body);
+    expect(pane).not.toHaveAttribute("data-tools-visible");
+  });
   it("highlights the current synchronized line and seeks from timestamps", async () => {
     renderNowPlaying();
 

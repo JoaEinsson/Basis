@@ -32,6 +32,8 @@ pub struct ShortcutBinding {
 pub struct DesktopPreferences {
     pub restore_position: bool,
     pub track_notifications: bool,
+    #[serde(default)]
+    pub minimize_to_tray: bool,
     pub mini_always_on_top: bool,
     pub shortcuts: Vec<ShortcutBinding>,
 }
@@ -43,6 +45,7 @@ impl Default for DesktopPreferences {
             restore_position: true,
             track_notifications: false,
             mini_always_on_top: false,
+            minimize_to_tray: false,
             shortcuts: [
                 (PlayPause, "Space"),
                 (Next, "Ctrl+ArrowRight"),

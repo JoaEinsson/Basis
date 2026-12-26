@@ -15,6 +15,35 @@ use uuid::Uuid;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn desktop_minimize(
+    app: AppHandle,
+    desktop: State<'_, Arc<DesktopService>>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let window = app.get_webview_window("main").ok_or("Window unavailable")?;
+    let tray = desktop.state()?.preferences.minimize_to_tray && app.tray_by_id("basis").is_some();
+    #[cfg(target_os = "linux")]
+    let tray = tray
+        && tauri::async_runtime::spawn_blocking(crate::desktop::shell::tray_host_active)
+            .await
+            .unwrap_or(false);
+    if tray && app.tray_by_id("basis").is_some() && desktop.state()?.preferences.minimize_to_tray {
+        desktop.capture(&window);
+        if window.hide().is_ok() {
+            return Ok(());
+        }
+    }
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn desktop_startup(app: AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+    crate::desktop::startup::registration(&app, enabled).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn desktop_state(desktop: State<'_, Arc<DesktopService>>) -> Result<DesktopState, String> {
     desktop.state()
 }

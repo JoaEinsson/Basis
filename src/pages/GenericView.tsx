@@ -50,12 +50,10 @@ import {
   SegmentedControl,
   SelectInput,
   Skeleton,
-  TextInput,
 } from "../components/ui";
 import {
   duplicateView,
   executeLibraryQuery,
-  parseLibraryQuery,
   saveView,
   setFavorite,
 } from "../lib/tauri";
@@ -76,18 +74,7 @@ import { useNavigationStore, type ViewEntryState } from "../stores/navigation";
 import { useLibraryContext } from "../components/shell/LibraryContext";
 import { usePlayer } from "../components/player/PlayerContext";
 
-const FILTER_FIELDS: QueryField[] = [
-  "title",
-  "artist",
-  "album",
-  "albumArtist",
-  "genre",
-  "composer",
-  "year",
-  "codec",
-  "path",
-  "favorite",
-];
+import { RuleBuilder, describeRule } from "../components/library/RuleBuilder";
 const VISIBLE_TRACK_FIELDS: QueryField[] = [
   "artist",
   "album",
@@ -127,10 +114,8 @@ export function GenericView() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [filterField, setFilterField] = useState<QueryField>("artist");
-  const [filterValue, setFilterValue] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<string | null>(null);
+  const filters = entry?.filters ?? [];
   const [saveName, setSaveName] = useState<string | null>(null);
   const [projectionRevision, setProjectionRevision] = useState(0);
   const activeQuery = entry?.query;
@@ -318,24 +303,14 @@ export function GenericView() {
     }
   }
 
-  async function applyFilter() {
+  function applyFilters(next: Expr[]) {
     if (!view) return;
-    const value = filterValue.trim();
-    if (!value) return;
-    try {
-      const expression = await parseLibraryQuery(
-        `${filterField}:${JSON.stringify(value)}`,
-      );
-      updateEntry({ query: combineExpressions(view.query, expression) });
-      setActiveFilter(`${fieldLabel(filterField)}: ${value}`);
-      setFilterValue("");
-      setFilterOpen(false);
-      setError(null);
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "The filter is invalid.",
-      );
-    }
+    updateEntry({
+      query: filteredQuery(view, next),
+      selectedIds: [],
+      filters: next,
+    });
+    setFilterOpen(false);
   }
 
   async function persistCurrentView(name: string) {
@@ -466,19 +441,17 @@ export function GenericView() {
           {hasMore ? "+" : ""}{" "}
           {itemCount === 1 && !hasMore ? "result" : "results"}
         </span>
-        {activeFilter && (
+        {filters.map((rule, index) => (
           <FilterChip
+            key={index}
             className="filter-chip"
             active
-            onClick={() => {
-              updateEntry({ query: view.query });
-              setActiveFilter(null);
-            }}
+            onClick={() => applyFilters(filters.filter((_, i) => i !== index))}
           >
-            <span title={activeFilter}>{activeFilter}</span>{" "}
+            <span title={describeRule(rule)}>{describeRule(rule)}</span>
             <X aria-hidden="true" size={14} />
           </FilterChip>
-        )}
+        ))}
         <Popover
           ariaLabel="Add filter"
           open={filterOpen}
@@ -490,31 +463,10 @@ export function GenericView() {
             </Button>
           }
         >
-          <label>
-            Field
-            <SelectInput
-              value={filterField}
-              onChange={(event) =>
-                setFilterField(event.target.value as QueryField)
-              }
-            >
-              {FILTER_FIELDS.map((field) => (
-                <option key={field} value={field}>
-                  {fieldLabel(field)}
-                </option>
-              ))}
-            </SelectInput>
-          </label>
-          <label>
-            Value
-            <TextInput
-              value={filterValue}
-              onChange={(event) => setFilterValue(event.target.value)}
-            />
-          </label>
-          <button type="button" onClick={() => void applyFilter()}>
-            Apply
-          </button>
+          <RuleBuilder
+            action="Apply"
+            onAdd={(rule) => applyFilters([...filters, rule])}
+          />
         </Popover>
         <SegmentedControl
           ariaLabel="Representation"
@@ -669,7 +621,7 @@ export function GenericView() {
       {!loading &&
         items &&
         itemCount === 0 &&
-        (view.id === "builtin:favorites" && !activeFilter ? (
+        (view.id === "builtin:favorites" && filters.length === 0 ? (
           <EmptyState
             title="No favorites yet"
             action={<Link to="/views/builtin%3Atracks">Browse tracks</Link>}
@@ -1561,11 +1513,30 @@ function ViewLoadingState({ label }: { label: string }) {
   );
 }
 
+export function savedFilters(
+  view: Pick<ViewDefinition, "id" | "query">,
+): Expr[] {
+  if (view.id.startsWith("builtin:")) return [];
+  const query = view.query;
+  return query.kind === "and"
+    ? query.items.filter((rule) => rule.kind !== "and" || rule.items.length > 0)
+    : [query];
+}
+export function filteredQuery(
+  view: Pick<ViewDefinition, "id" | "query">,
+  filters: Expr[],
+): Expr {
+  const base = view.id.startsWith("builtin:") ? [view.query] : [];
+  const items = [...base, ...filters];
+  return items.length === 1 ? items[0] : { kind: "and", items };
+}
+
 function entryFromView(view: ViewDefinition): ViewEntryState {
   return {
     layout: view.layout.kind,
     density: view.layout.density,
     query: view.query,
+    filters: savedFilters(view),
     sort: view.sort,
     groupBy: view.group_by,
     visibleFields: view.layout.visible_fields,

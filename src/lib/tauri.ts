@@ -52,6 +52,17 @@ export function getAppHealth(): Promise<AppHealth> {
   return commands.appHealth();
 }
 
+export async function getLibraryReport(
+  kind: import("./types").ReportKind,
+  from: number | null,
+  until: number,
+  page: number,
+  cursor: import("./types").LibraryReport["cursor"] = null,
+) {
+  return unwrapResult(
+    await commands.libraryInsights(kind, from, until, page, cursor),
+  );
+}
 export async function getDesktopState(): Promise<DesktopState> {
   return unwrapResult(await commands.desktopState());
 }
@@ -75,6 +86,14 @@ export async function openAudioFiles(
 }
 export async function dismissOpenFiles(): Promise<void> {
   unwrapResult(await commands.desktopDismissFiles());
+}
+export async function startupRegistration(
+  enabled: boolean | null = null,
+): Promise<boolean> {
+  return unwrapResult(await commands.desktopStartup(enabled));
+}
+export async function minimizeDesktop(): Promise<void> {
+  unwrapResult(await commands.desktopMinimize());
 }
 export async function fileRegistration(
   enabled: boolean | null = null,
@@ -455,8 +474,14 @@ export async function removePlaylist(id: string): Promise<void> {
   libraryCache.invalidate(["search"]);
 }
 
-export async function resolvePlaylist(id: string): Promise<ResolvedPlaylist> {
-  return unwrapResult(await commands.playlistsResolve(id));
+export async function smartPlaylistIds(id: string) {
+  return unwrapResult(await commands.smartPlaylistIds(id));
+}
+export async function resolvePlaylist(
+  id: string,
+  page = 0,
+): Promise<ResolvedPlaylist> {
+  return unwrapResult(await commands.playlistsResolve(id, page));
 }
 
 export async function setFavorite(

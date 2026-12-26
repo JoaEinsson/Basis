@@ -23,6 +23,7 @@ export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
   restorePosition: true,
   trackNotifications: false,
   miniAlwaysOnTop: false,
+  minimizeToTray: false,
   shortcuts: DEFAULT_SHORTCUTS,
 };
 export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {

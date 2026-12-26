@@ -1,3 +1,4 @@
+import { minimizeDesktop } from "../../lib/tauri";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -33,7 +34,7 @@ export function createWindowAdapter(): WindowAdapter {
     available: true,
     close: () => appWindow.close(),
     isMaximized: () => appWindow.isMaximized(),
-    minimize: () => appWindow.minimize(),
+    minimize: minimizeDesktop,
     startDragging: () => appWindow.startDragging(),
     subscribeMaximized: (listener) =>
       appWindow.onResized(() => {

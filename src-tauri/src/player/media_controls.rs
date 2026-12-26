@@ -161,7 +161,7 @@ pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String>
     Ok(())
 }
 
-fn dispatch(
+pub(crate) fn dispatch(
     player: &Arc<PlayerService>,
     app: &AppHandle,
     event: MediaControlEvent,

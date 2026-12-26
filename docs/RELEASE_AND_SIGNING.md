@@ -37,9 +37,7 @@ Initial version         0.1.0
 - Download/install only after explicit consent; expose progress and errors.
 - Store updater preferences in app-data, never under `.musiclib/`.
 - Tauri updater signing is mandatory but does not provide Windows Authenticode
-  trust. No Authenticode certificate is currently available; release notes must
-  disclose the likely SmartScreen warning instead of implying the installer is
-  publisher-signed.
+  trust. Keep installation guidance in the README. Release notes describe changes only.
 
 ## Expected files
 
@@ -124,9 +122,8 @@ updater key.
 
 Before tagging, align the version in `package.json`, `src-tauri/Cargo.toml`,
 `src-tauri/Cargo.lock` (the Basis entry only), and `src-tauri/tauri.conf.json`.
-Add `docs/releases/<version>.md` with the matching heading, user-facing changes
-and signing disclosures. The same notes feed the GitHub release and the
-updater. Keep pending checks and internal verification details in `STATUS.md`.
+Add `docs/releases/<version>.md` with the matching heading and user-facing changes.
+The same notes feed the GitHub release and the updater. Keep pending checks and internal verification details in `STATUS.md`.
 Run:
 
 ```powershell
@@ -154,7 +151,7 @@ The tag is the only release trigger. `release:validate` rejects a tag whose
 version differs from the three project manifests. The workflow leaves the
 release as a draft until the cross-platform `latest.json` passes validation.
 The release validator also requires the matching Cargo.lock entry and versioned
-notes; missing notes or signing disclosures fail before platform packaging.
+notes. Missing or empty notes fail before platform packaging.
 Native checks listed in STATUS remain manual gates and must not be described
 as passed simply because the workflow is green.
 
@@ -252,7 +249,5 @@ Record only IDs/versions/results, never key material.
 - valid and negative tests have current evidence in `STATUS.md` (historical
   evidence is preserved in `legacy/history/PROGRESS_M0_P8.md`);
 - update failure was tested during playback and did not interrupt audio;
-- README/release notes explain which secrets a maintainer must configure and how
-  to create a release tag, without including real values;
-- release notes distinguish mandatory Tauri updater signatures from the absent
-  Authenticode publisher signature and mention the expected SmartScreen warning.
+- Maintainer documentation covers secret names and release steps. Public notes
+  contain only changes relevant to users.

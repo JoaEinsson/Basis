@@ -2042,6 +2042,17 @@ input:not([type="range"]):not([type="checkbox"]) {
   border-left: var(--mv-border-width) solid var(--mv-color-border);
 }
 
+.disc-heading {
+  position: absolute;
+  top: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  padding-inline: var(--mv-space-2);
+  color: var(--mv-color-text-secondary);
+  font-size: var(--mv-font-size-sm);
+}
+
 .track-list-virtual {
   position: relative;
   width: 100%;
@@ -3077,6 +3088,7 @@ button.list-entity {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   justify-content: safe center;
   gap: var(--mv-space-1);
 }
@@ -3105,11 +3117,20 @@ button.list-entity {
   margin-top: var(--mv-space-3);
   font-variant-numeric: tabular-nums;
 }
+.lyrics-tools {
+  opacity: 0;
+  pointer-events: none;
+}
 @media (hover: hover) and (pointer: fine) {
-  .lyrics-pane:not(:hover) .lyrics-tools:not(:has(:focus-visible)) {
-    opacity: 0;
-    pointer-events: none;
+  .lyrics-pane:hover .lyrics-tools {
+    opacity: 1;
+    pointer-events: auto;
   }
+}
+.lyrics-pane[data-tools-visible] .lyrics-tools,
+.lyrics-tools:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
 }
 .ui-dialog.lyrics-search-dialog {
   align-self: center;
@@ -4195,5 +4216,93 @@ button.list-entity {
   .queue-reorder-controls {
     opacity: 1;
     transform: none;
+  }
+}
+
+.rule-builder,
+.playlist-rules,
+.insights nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--mv-space-2);
+}
+.rule-builder,
+.playlist-rules {
+  width: 100%;
+  min-width: 0;
+}
+.rule-builder > * {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+}
+.rule-builder input {
+  width: 8rem;
+}
+.playlist-rules button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.insights nav {
+  margin-bottom: var(--mv-space-6);
+}
+.insights nav button,
+.insight-row {
+  border: 0;
+  background: transparent;
+}
+.insights nav button[aria-pressed="true"],
+.insight-rank strong {
+  color: var(--mv-color-accent);
+}
+.insight-ranks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+  gap: var(--mv-space-8);
+  margin-bottom: var(--mv-space-8);
+}
+.insight-row,
+.insight-rank {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--mv-space-3);
+  width: 100%;
+  padding: var(--mv-space-2);
+  text-align: left;
+  transition: background-color var(--mv-motion-fast) var(--mv-motion-easing);
+}
+.insight-rank:hover,
+button.insight-row:hover,
+a.insight-row:hover {
+  background: var(--mv-color-bg-hover);
+}
+.insights small,
+.insight-row > span:last-child,
+.insight-rank > span:first-child {
+  color: var(--mv-color-text-secondary);
+  font-size: var(--mv-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+.insight-row > span {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.insight-row small {
+  display: block;
+}
+.insight-row > span:last-child {
+  max-width: 22rem;
+}
+.insight-row .artwork-placeholder {
+  width: 2.75rem;
+}
+@media (max-width: 760px) {
+  .insight-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .insight-row > span:last-child {
+    grid-column: 2;
   }
 }

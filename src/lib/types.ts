@@ -1,4 +1,8 @@
 export type {
+  LibraryReport,
+  ReportKind,
+  ReportRow,
+  Ranking,
   DesktopState,
   DesktopPreferences,
   ShortcutAction,

@@ -11,6 +11,7 @@ export type ViewEntryState = {
   layout: LayoutKind;
   density: ViewDensity;
   query: Expr;
+  filters?: Expr[];
   sort: QuerySort[];
   groupBy: QueryField[];
   visibleFields: QueryField[];

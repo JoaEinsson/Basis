@@ -131,6 +131,7 @@ export function AlbumDetail() {
         <h2 id="album-tracks">Tracks</h2>
         {detail.tracks.length > 0 ? (
           <TrackList
+            showDiscs
             albumArtist={detail.album.albumArtist}
             tracks={detail.tracks}
             playingTrackId={player.snapshot?.currentTrack?.track.id}

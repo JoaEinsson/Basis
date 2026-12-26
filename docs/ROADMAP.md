@@ -1,7 +1,9 @@
 # Basis roadmap
 
-Published baseline: 0.6.0, including V1.2–V1.4 and the interface refresh.
-Current authorized work: V1.1 performance across the library and player.
+Latest tagged baseline: 0.6.2, including V1.2–V1.4, the interface refresh
+and performance work. Desktop follow-up in 0.7.0 adds Windows preview
+controls, optional tray minimization and per-user login startup. See
+[STATUS.md](STATUS.md) for native checks. V1.5 audio controls remain planned.
 
 The next program improves everyday playback, lyrics, and desktop integration
 without sacrificing local-first behavior or responsiveness on modest hardware.

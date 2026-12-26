@@ -38,7 +38,7 @@ use super::audio_engine::{
 };
 
 const SESSION_SCHEMA_VERSION: u32 = 1;
-const MAX_QUEUE_ITEMS: usize = 10_000;
+pub(crate) const MAX_QUEUE_ITEMS: usize = 10_000;
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 const SESSION_WRITE_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -314,6 +314,7 @@ impl PlayerService {
             let mut core = self.core()?;
             core.manual_play_required = false;
             core.status = PlaybackStatus::Playing;
+            core.error = None;
         } else {
             self.start_current(app, position, true)?;
         }
@@ -657,13 +658,14 @@ impl PlayerService {
                 }
             }
             AudioEngineEvent::DeviceLost { name, error } => {
+                eprintln!("Audio output lost ({name}): {error}");
                 self.pause_for_device_change(app);
                 if let Ok(mut core) = self.core() {
-                    core.output_device = Some(name);
+                    core.output_device = None;
                 }
                 self.fail(
                     app,
-                    format!("Audio output unavailable. Press Play to retry: {error}"),
+                    "Audio output disconnected. Press Play to retry.".into(),
                     true,
                 );
             }
@@ -776,10 +778,12 @@ impl PlayerService {
         self.emit_state(app);
     }
 
-    fn emit_state(&self, app: &AppHandle) {
+    pub(crate) fn emit_state(&self, app: &AppHandle) {
         if let Ok(core) = self.core() {
             let event = core.state_event();
+            let available = core.current_item().is_some();
             drop(core);
+            crate::desktop::shell::update(app, available, event.status == PlaybackStatus::Playing);
             let _ = event.emit(app);
         }
     }

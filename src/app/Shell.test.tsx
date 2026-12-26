@@ -45,6 +45,7 @@ vi.mock("../lib/tauri", () => ({
       restorePosition: true,
       trackNotifications: false,
       miniAlwaysOnTop: false,
+      minimizeToTray: false,
       shortcuts: [{ action: "playPause", chord: "Space" }],
     },
     mini: false,

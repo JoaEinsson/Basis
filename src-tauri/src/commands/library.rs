@@ -56,6 +56,7 @@ pub async fn library_choose_root(
         active.summary.root_instance_hash.clone(),
         Some(active.database.clone()),
     )?;
+    player.emit_state(&app);
     state.set_active_library(active)?;
     let generation = state.begin_scan()?;
     let scanning_summary = state

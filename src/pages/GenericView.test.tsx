@@ -4,9 +4,31 @@ import { describe, expect, it, vi } from "vitest";
 import { PlayerProvider } from "../components/player/PlayerContext";
 import type { AlbumDto, QueryItems, TrackDto } from "../lib/types";
 import type { ViewEntryState } from "../stores/navigation";
-import { facetPredicate, NaturalItems } from "./GenericView";
+import {
+  facetPredicate,
+  NaturalItems,
+  filteredQuery,
+  savedFilters,
+} from "./GenericView";
 
 describe("Generic View representations", () => {
+  it("removes saved filters without duplicating rules or stripping built-in constraints", () => {
+    const favorite = {
+      kind: "predicate",
+      field: "favorite",
+      op: "eq",
+      value: true,
+    } as const;
+    const original = { id: "builtin:favorites", query: favorite };
+    const artist = { kind: "text", value: "Björk" } as const;
+    const custom = { id: "custom", query: filteredQuery(original, [artist]) };
+    const chips = savedFilters(custom);
+    expect(chips).toEqual([favorite, artist]);
+    expect(filteredQuery(custom, chips)).toEqual(custom.query);
+    expect(filteredQuery(custom, [artist])).toEqual(artist);
+    expect(filteredQuery(custom, [])).toEqual({ kind: "and", items: [] });
+    expect(filteredQuery(original, [])).toEqual(favorite);
+  });
   it("applies density to the album grid and renders a distinct album table", () => {
     const { container, rerender } = renderNatural(
       { kind: "albums", items: [album()] },

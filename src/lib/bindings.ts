@@ -7,6 +7,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	appHealth: () => __TAURI_INVOKE<AppHealth>("app_health"),
 	desktopState: () => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_state")),
+	desktopMinimize: () => typedError<null, string>(__TAURI_INVOKE("desktop_minimize")),
+	desktopStartup: (enabled: boolean | null) => typedError<boolean, string>(__TAURI_INVOKE("desktop_startup", { enabled })),
 	desktopSetPreferences: (preferences: DesktopPreferences) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_set_preferences", { preferences })),
 	desktopSetMini: (mini: boolean) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_set_mini", { mini })),
 	desktopSleepTimer: (minutes: number | null) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_sleep_timer", { minutes })),
@@ -45,6 +47,10 @@ export const commands = {
 	lyricsPrefetchPolicy: () => typedError<LyricsPrefetchPolicy, string>(__TAURI_INVOKE("lyrics_prefetch_policy")),
 	lyricsSetPrefetch: (enabled: boolean) => typedError<LyricsPrefetchPolicy, string>(__TAURI_INVOKE("lyrics_set_prefetch", { enabled })),
 	lyricsPrefetch: (trackId: string | null) => typedError<boolean, string>(__TAURI_INVOKE("lyrics_prefetch", { trackId })),
+	libraryInsights: (kind: ReportKind, from: number | null, until: number | null, page: number, cursor: {
+	at: number | null,
+	id: string,
+} | null) => typedError<LibraryReport, string>(__TAURI_INVOKE("library_insights", { kind, from, until, page, cursor })),
 	queryParse: (input: string) => typedError<Expr, string>(__TAURI_INVOKE("query_parse", { input })),
 	queryExecute: (request: QueryRequest) => typedError<QueryPage, string>(__TAURI_INVOKE("query_execute", { request })),
 	searchGlobal: (request: SearchRequest, palette: boolean) => typedError<GlobalSearchResults, string>(__TAURI_INVOKE("search_global", { request, palette })),
@@ -79,7 +85,8 @@ export const commands = {
 	playlistsCreate: (draft: PlaylistDraft) => typedError<Playlist, string>(__TAURI_INVOKE("playlists_create", { draft })),
 	playlistsUpdate: (playlist: Playlist) => typedError<Playlist, string>(__TAURI_INVOKE("playlists_update", { playlist })),
 	playlistsDelete: (id: string) => typedError<null, string>(__TAURI_INVOKE("playlists_delete", { id })),
-	playlistsResolve: (id: string) => typedError<ResolvedPlaylist, string>(__TAURI_INVOKE("playlists_resolve", { id })),
+	playlistsResolve: (id: string, page: number) => typedError<ResolvedPlaylist, string>(__TAURI_INVOKE("playlists_resolve", { id, page })),
+	smartPlaylistIds: (id: string) => typedError<string[], string>(__TAURI_INVOKE("smart_playlist_ids", { id })),
 	favoriteSet: (trackId: string, value: boolean) => typedError<HistoryEvent, string>(__TAURI_INVOKE("favorite_set", { trackId, value })),
 	themesList: () => typedError<ThemeCatalog, string>(__TAURI_INVOKE("themes_list")),
 	themeGetEditable: (id: string) => typedError<EditableTheme, string>(__TAURI_INVOKE("theme_get_editable", { id })),
@@ -144,6 +151,7 @@ export type ArtistDto = {
 export type DesktopPreferences = {
 	restorePosition: boolean,
 	trackNotifications: boolean,
+	minimizeToTray?: boolean,
 	miniAlwaysOnTop: boolean,
 	shortcuts: ShortcutBinding[],
 };
@@ -203,6 +211,11 @@ export type GlobalSearchResults = {
 	views: NamedSearchResult[],
 };
 
+export type HistoryCursor = {
+	at: number | null,
+	id: string,
+};
+
 export type HistoryEvent = {
 	id: string,
 	ts: string,
@@ -224,6 +237,15 @@ export type LibraryChangedEvent = {
 	kinds: LibraryChangeKind[],
 	changedPaths: string[],
 	error: string | null,
+};
+
+export type LibraryReport = {
+	total: number,
+	rows: ReportRow[],
+	albums: Ranking[],
+	artists: Ranking[],
+	hasMore: boolean,
+	cursor: HistoryCursor | null,
 };
 
 export type LibraryScanEvent = {
@@ -418,11 +440,29 @@ export type QueryValue = string | number | null | boolean | string[] | (number |
 
 export type QueueInsertMode = "replace" | "next" | "append";
 
+export type Ranking = {
+	key: string,
+	name: string,
+	credit: string | null,
+	plays: number,
+};
+
 export type RepeatMode = "off" | "track" | "queue";
+
+export type ReportKind = "history" | "duplicates" | "metadata" | "collections";
+
+export type ReportRow = {
+	track: TrackDto,
+	albumKey: string,
+	playedAt: number | null,
+	conflict: boolean,
+};
 
 export type ResolvedPlaylist = {
 	playlist: Playlist,
 	items: ResolvedPlaylistItem[],
+	has_more: boolean,
+	page_only: boolean,
 };
 
 export type ResolvedPlaylistItem = {

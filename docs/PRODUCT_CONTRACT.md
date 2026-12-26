@@ -122,6 +122,13 @@ picker requests are reviewed before playback, resolve only inside the active
 indexed library, and never choose another root implicitly. Files outside that
 library get actionable feedback and leave the existing queue untouched.
 
+## Desktop integration and update notes
+
+Thumbnail controls share playback state without raising the window. Tray
+minimization and login startup are opt-in, per-user, and reversible. Close
+still quits. Login startup restores paused playback. Update notes contain
+user-facing changes only. Signing requirements remain enforced separately.
+
 ## Documentation maintenance
 
 Keep this contract and STATUS concise. ARCHITECTURE describes the implemented

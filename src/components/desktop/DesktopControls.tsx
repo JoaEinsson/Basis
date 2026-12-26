@@ -85,7 +85,7 @@ export function DesktopMenuItems({ close }: { close: () => void }) {
       <MenuItem
         onClick={() => {
           close();
-          navigate("/views/builtin%3Arecently-played");
+          navigate("/insights");
         }}
       >
         <History size={16} aria-hidden="true" />

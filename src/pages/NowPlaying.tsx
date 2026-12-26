@@ -57,6 +57,24 @@ export function NowPlaying() {
   const [following, setFollowing] = useState(true);
   const [lyricsVisible, setLyricsVisible] = useState(readLyricsPreference);
   const lineRefs = useRef(new Map<number, HTMLButtonElement>());
+  const lyricsPane = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const dismiss = (event: Event) => {
+      const pane = lyricsPane.current;
+      if (
+        pane?.dataset.toolsVisible === "touch" &&
+        !pane.contains(event.target as Node)
+      ) {
+        pane.removeAttribute("data-tools-visible");
+      }
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("focusin", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("focusin", dismiss, true);
+    };
+  }, []);
   const visibilityControl = useRef<HTMLButtonElement>(null);
   const restoreVisibilityFocus = useRef(false);
   const lyricsScrollRef = useRef<HTMLDivElement>(null);
@@ -445,6 +463,20 @@ export function NowPlaying() {
           <section
             id="now-playing-lyrics"
             className="lyrics-pane"
+            ref={lyricsPane}
+            onPointerEnter={(e) =>
+              e.currentTarget.setAttribute("data-tools-visible", e.pointerType)
+            }
+            onPointerDown={(e) =>
+              e.currentTarget.setAttribute("data-tools-visible", e.pointerType)
+            }
+            onPointerLeave={(e) => {
+              if (e.pointerType !== "touch")
+                e.currentTarget.removeAttribute("data-tools-visible");
+            }}
+            onPointerCancel={(e) =>
+              e.currentTarget.removeAttribute("data-tools-visible")
+            }
             aria-labelledby="lyrics-title"
           >
             <h2 className="sr-only" id="lyrics-title">

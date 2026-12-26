@@ -9,6 +9,7 @@ import type {
   TrackDto,
 } from "../lib/types";
 
+vi.mock("../theme/ThemeProvider", () => ({ useTheme: () => ({ tokens: {} }) }));
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 62,
@@ -47,6 +48,49 @@ import {
 } from "./Playlists";
 
 describe("Playlists", () => {
+  it("combines visual rules and converts seconds to milliseconds", async () => {
+    mocks.listPlaylists.mockResolvedValue({ playlists: [], warnings: [] });
+    render(
+      <MemoryRouter>
+        <Playlists />
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "New playlist" }),
+    );
+    const change = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    change("Name", "Long or lossless");
+    change("Type", "smart");
+    change("Match rules", "or");
+    change("Field", "duration");
+    change("Comparison", "gte");
+    change("Value", "240");
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    change("Field", "codec");
+    change("Comparison", "eq");
+    change("Value", "flac");
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(mocks.createPlaylist).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: {
+            kind: "or",
+            items: [
+              {
+                kind: "predicate",
+                field: "duration",
+                op: "gte",
+                value: 240000,
+              },
+              { kind: "predicate", field: "codec", op: "eq", value: "flac" },
+            ],
+          },
+        }),
+      ),
+    );
+  });
   it("creates a smart playlist from the shared query parser", async () => {
     mocks.listPlaylists.mockResolvedValue({ playlists: [], warnings: [] });
     mocks.parseLibraryQuery.mockResolvedValue({
@@ -193,6 +237,42 @@ describe("Playlists", () => {
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ items: [] }));
   });
 
+  it("keeps large smart playlists editable on later pages", async () => {
+    const resolved = staticPlaylist([track("First/one.flac")]);
+    const playlist = {
+      type: "smart",
+      schema_version: 1,
+      id: "playlist-id",
+      name: "All tracks",
+      query: { kind: "and", items: [] },
+      sort: [],
+    };
+    mocks.resolvePlaylist.mockImplementation(
+      async (_id: string, page: number) => ({
+        ...resolved,
+        playlist,
+        page_only: true,
+        has_more: page === 0,
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/playlists/playlist-id"]}>
+        <PlayerProvider connect={false}>
+          <Routes>
+            <Route path="/playlists/:playlistId" element={<Playlists />} />
+          </Routes>
+        </PlayerProvider>
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Play page" }),
+    ).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Page 2")).toBeVisible();
+    expect(screen.getByLabelText("Replace query")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
+    expect(mocks.resolvePlaylist).toHaveBeenLastCalledWith("playlist-id", 1);
+  });
   it("renames a playlist through an explicit validated dialog", async () => {
     const resolved = staticPlaylist([track("First/one.flac")]);
     mocks.resolvePlaylist.mockResolvedValue(resolved);
@@ -274,6 +354,8 @@ function track(relPath: string): TrackDto {
 function staticPlaylist(tracks: TrackDto[]): ResolvedPlaylist {
   const items = tracks.map((value) => item(value.relPath));
   return {
+    page_only: false,
+    has_more: false,
     playlist: {
       type: "static",
       schema_version: 1,

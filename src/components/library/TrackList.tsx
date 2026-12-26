@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AudioLines, MoreHorizontal } from "lucide-react";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { QueryField, TrackDto, ViewDensity } from "../../lib/types";
 import { useTheme } from "../../theme/ThemeProvider";
 import { resolvedTrackRowHeight } from "../../theme/cssVariables";
@@ -10,6 +10,7 @@ import { TrackActionMenu } from "./TrackActionMenu";
 
 type TrackListProps = {
   tracks: TrackDto[];
+  showDiscs?: boolean;
   albumArtist?: string;
   selectedIds?: string[];
   onSelectionChange?: (ids: string[]) => void;
@@ -26,6 +27,7 @@ type TrackListProps = {
 
 export function TrackList({
   tracks,
+  showDiscs = false,
   albumArtist,
   selectedIds = [],
   onSelectionChange,
@@ -48,8 +50,25 @@ export function TrackList({
     y: number;
   } | null>(null);
   const rowHeight = resolvedTrackRowHeight(tokens, density);
+  // Keep headers and tracks in one virtual viewport. Selection indexes always refer to tracks.
+  const discRows = useMemo(() => {
+    if (
+      !showDiscs ||
+      !tracks.some((t) => (t.discNo || 1) !== (tracks[0].discNo || 1))
+    )
+      return null;
+    const rows: number[] = [];
+    let previous = 0;
+    tracks.forEach((t, i) => {
+      const disc = t.discNo || 1;
+      if (previous !== disc) rows.push(-disc);
+      rows.push(i);
+      previous = disc;
+    });
+    return rows;
+  }, [showDiscs, tracks]);
   const virtualizer = useVirtualizer({
-    count: tracks.length,
+    count: discRows?.length ?? tracks.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,
     overscan: 8,
@@ -103,7 +122,22 @@ export function TrackList({
         style={{ height: virtualizer.getTotalSize() }}
       >
         {virtualizer.getVirtualItems().map((virtualRow) => {
-          const track = tracks[virtualRow.index];
+          const index = discRows?.[virtualRow.index] ?? virtualRow.index;
+          if (index < 0)
+            return (
+              <h3
+                role="presentation"
+                className="disc-heading"
+                key={"disc" + index}
+                style={{
+                  height: virtualRow.size,
+                  transform: "translateY(" + virtualRow.start + "px)",
+                }}
+              >
+                Disc {-index}
+              </h3>
+            );
+          const track = tracks[index];
           const isSelected = selected.has(track.id);
           const isPlaying = playingTrackId === track.id;
           const subtitle = [
@@ -115,7 +149,7 @@ export function TrackList({
             visibleFields.includes("codec") && track.codec?.toUpperCase(),
             visibleFields.includes("lastPlayed") &&
               track.lastPlayed != null &&
-              new Date(track.lastPlayed * 1000).toLocaleString(),
+              new Date(track.lastPlayed).toLocaleString(),
             visibleFields.includes("playCount") &&
               `${track.playCount} ${track.playCount === 1 ? "play" : "plays"}`,
           ]
@@ -174,7 +208,7 @@ export function TrackList({
                 onClick={(event) => {
                   if (onSelectionChange) {
                     toggleSelection(
-                      virtualRow.index,
+                      index,
                       track.id,
                       event.ctrlKey || event.metaKey,
                       event.shiftKey,
@@ -199,8 +233,10 @@ export function TrackList({
                       artworkKey={track.artworkKey}
                       dimension={64}
                     />
+                  ) : albumArtist !== undefined && track.trackNo ? (
+                    track.trackNo
                   ) : (
-                    virtualRow.index + 1
+                    index + 1
                   )}
                 </span>
                 <span className="track-primary">

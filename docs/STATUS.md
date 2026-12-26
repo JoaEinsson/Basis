@@ -1,8 +1,32 @@
 # Current status
 
-The latest local tag is [v0.6.1](releases/0.6.1.md) at `15bc2f9`.
-The grid scrolling fix is prepared for [v0.6.2](releases/0.6.2.md).
-Local validation for tag `v0.6.2` and all 10 release tests passed.
+The latest local tag is [v0.6.2](releases/0.6.2.md) at `42b8ec0`.
+[0.7.0](releases/0.7.0.md) is prepared locally. Tag validation and all 10
+release tests passed. Public notes now cover changes only.
+
+## Desktop integration
+
+- Windows preview commands passed an isolated hidden-window Win32 test
+  (previous, toggle, next, unrelated messages, teardown). Check visible
+  Explorer buttons during playback and after restoring from the tray.
+- Tray and login are opt-in. Verify launch, minimize, restore, quit and
+  disconnected Bluetooth output with the packaged apps. XDG registration
+  retargeting and stale Windows command detection passed isolated tests.
+  Check the packaged AppImage on Arch/KDE with and without a tray host,
+  login after removing the download, and lyric hover, focus and touch.
+  This WSL installation lacks Cargo and WebKitGTK.
+
+## Library insights
+
+- Visual rules and combined filters share the existing query engine. Tests
+  cover a 10,001-track query, editable later pages, saved filter removal,
+  Unicode artist matching, passive review rows, one multi-disc viewport,
+  both history entry points and a new play inserted between pages.
+- Next, compare the counts against a real library before and after a rescan.
+  Check a saved rule after restart and review multi-disc albums on Arch/KDE.
+- Frontend passed 118 tests, type checking, build, ESLint and Prettier.
+  Rust passed 99 library tests, the updater signature test, rustfmt and
+  Clippy. Five opt-in benchmarks/audio tests were skipped.
 
 ## V1.1 performance
 
@@ -22,10 +46,6 @@ Local validation for tag `v0.6.2` and all 10 release tests passed.
   anchoring. A Windows Edge scroll test with 61 synthetic albums in seven columns
   went from two unintended shifts to zero. Scrolling down and back also passed
   with 180 albums in five columns. Repeat in packaged WebView2 and WebKitGTK.
-- Frontend passed 107 tests in 29 suites, type checking, production build,
-  ESLint and Prettier. Rust passed 94 library tests and the updater signature
-  test, rustfmt and Clippy. Three benchmarks and two Windows audio tests
-  ran separately.
 - On Windows the isolated release build displayed the same embedded cover for
   two different FLAC albums after scrolling away and back. Verified the album,
   Now Playing, transport and mini-player artwork, and paused restart at 12 s.

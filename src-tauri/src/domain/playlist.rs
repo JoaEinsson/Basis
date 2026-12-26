@@ -108,6 +108,8 @@ pub struct ResolvedPlaylistItem {
 pub struct ResolvedPlaylist {
     pub playlist: Playlist,
     pub items: Vec<ResolvedPlaylistItem>,
+    pub has_more: bool,
+    pub page_only: bool,
 }
 
 impl Playlist {

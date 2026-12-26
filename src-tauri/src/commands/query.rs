@@ -15,6 +15,26 @@ use crate::{
 
 #[tauri::command]
 #[specta]
+pub async fn library_insights(
+    state: State<'_, AppState>,
+    kind: crate::index::query::ReportKind,
+    from: Option<f64>,
+    until: f64,
+    page: u32,
+    cursor: Option<crate::index::query::HistoryCursor>,
+) -> Result<crate::index::query::LibraryReport, String> {
+    let library = active_library(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        library
+            .database
+            .insights(library.summary.library_id, kind, from, until, page, cursor)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta]
 pub fn query_parse(input: String) -> Result<Expr, String> {
     parse_query(&input)
 }

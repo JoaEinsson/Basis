@@ -412,6 +412,16 @@ export function AppShell() {
                             >
                               Playlists
                             </MenuItem>
+                            {library && (
+                              <MenuItem
+                                onClick={() => {
+                                  close();
+                                  navigate("/insights");
+                                }}
+                              >
+                                Library insights
+                              </MenuItem>
+                            )}
                             <DesktopMenuItems close={close} />
                           </>
                         )}

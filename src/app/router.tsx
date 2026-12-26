@@ -66,6 +66,12 @@ export const router = createHashRouter([
         element: <ArtistDetail />,
       },
       {
+        path: "insights",
+        lazy: async () => ({
+          Component: (await import("../pages/Insights")).Insights,
+        }),
+      },
+      {
         path: "playlists",
         lazy: async () => ({
           Component: (await import("../pages/Playlists")).Playlists,

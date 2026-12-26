@@ -321,10 +321,12 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "basis"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
+ "basis-taskbar",
  "blake3",
+ "dbus",
  "ignore",
  "image",
  "jsonschema",
@@ -354,6 +356,13 @@ dependencies = [
  "uuid",
  "voxio",
  "winreg",
+]
+
+[[package]]
+name = "basis-taskbar"
+version = "0.1.0"
+dependencies = [
+ "windows 0.61.3",
 ]
 
 [[package]]

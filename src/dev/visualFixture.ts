@@ -231,6 +231,8 @@ export function handleFixtureCommand(
             : Date.now() + Number(payload.minutes) * 60_000,
       };
       return desktopState;
+    case "desktop_startup":
+      return Boolean(payload.enabled);
     case "desktop_file_registration":
       return { supported: true, registered: Boolean(payload.enabled) };
     case "desktop_track_destinations":
@@ -274,6 +276,45 @@ export function handleFixtureCommand(
       return null;
     case "query_parse":
       return { kind: "text", value: String(payload.input ?? "") };
+    case "library_insights": {
+      const history = payload.kind === "history";
+      const rows = history
+        ? tracks.map((track, i) => ({
+            track,
+            albumKey:
+              albums.find((a) => a.title === track.album)?.albumKey ??
+              albums[0].albumKey,
+            playedAt: Date.now() - 60000 * (i + 1),
+            conflict: false,
+          }))
+        : [];
+      return {
+        cursor: null,
+        total: rows.length,
+        rows,
+        artists: history
+          ? [
+              {
+                name: artists[0].name,
+                key: artists[0].artistKey,
+                plays: 2,
+                credit: null,
+              },
+            ]
+          : [],
+        albums: history
+          ? [
+              {
+                name: albums[0].title,
+                key: albums[0].albumKey,
+                credit: albums[0].albumArtist,
+                plays: 2,
+              },
+            ]
+          : [],
+        hasMore: false,
+      };
+    }
     case "query_execute":
       return queryPage(payload.request as QueryRequest);
     case "search_global":
@@ -396,8 +437,14 @@ export function handleFixtureCommand(
       };
     case "playlists_update":
       return payload.playlist;
+    case "smart_playlist_ids":
+      return tracks.slice(0, 2).map((t) => t.id);
     case "playlists_resolve":
-      return resolvedPlaylist(String(payload.id ?? staticPlaylist.id));
+      return {
+        ...resolvedPlaylist(String(payload.id ?? staticPlaylist.id)),
+        has_more: false,
+        page_only: false,
+      };
     case "favorite_set":
       return {
         id: "fixture:favorite",

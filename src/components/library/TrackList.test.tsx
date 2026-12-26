@@ -22,6 +22,23 @@ vi.mock("../../theme/ThemeProvider", () => ({
 import { TrackList } from "./TrackList";
 
 describe("TrackList actions", () => {
+  it("keeps disc headers and track actions in one viewport", () => {
+    const second = { ...fixtureTrack("second", "Two"), discNo: 2 };
+    const play = vi.fn();
+    render(
+      <TrackList
+        showDiscs
+        albumArtist="Artist"
+        tracks={[fixtureTrack(), second]}
+        onPlayTrack={play}
+      />,
+    );
+    expect(screen.getAllByRole("listbox")).toHaveLength(1);
+    expect(screen.getByText("Disc 1")).toBeVisible();
+    expect(screen.getByText("Disc 2")).toBeVisible();
+    fireEvent.click(screen.getByText("Two"));
+    expect(play).toHaveBeenCalledWith(second);
+  });
   it("suppresses the browser menu and exposes the same actions from an explicit button", () => {
     const track = fixtureTrack();
     render(

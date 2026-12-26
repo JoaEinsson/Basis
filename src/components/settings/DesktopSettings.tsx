@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Toggle, TextInput } from "../ui";
-import { fileRegistration } from "../../lib/tauri";
+import { fileRegistration, startupRegistration } from "../../lib/tauri";
 import type { FileRegistration, ShortcutAction } from "../../lib/types";
 import { useDesktop } from "../desktop/DesktopContext";
 import {
@@ -18,9 +18,17 @@ export function DesktopSettings() {
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [startup, setStartup] = useState<boolean | null>(null);
   const [registering, setRegistering] = useState(false);
   useEffect(() => {
     let active = true;
+    void startupRegistration()
+      .then((enabled) => {
+        if (active) setStartup(enabled);
+      })
+      .catch((e) => {
+        if (active) setError(String(e));
+      });
     void fileRegistration()
       .then((s) => {
         if (active) setRegistration(s);
@@ -122,6 +130,36 @@ export function DesktopSettings() {
       >
         Show track notifications
       </Toggle>
+      <Toggle
+        className="desktop-checkbox"
+        checked={prefs.minimizeToTray}
+        disabled={desktop.busy}
+        onChange={(e) =>
+          void desktop.preferences({
+            ...prefs,
+            minimizeToTray: e.target.checked,
+          })
+        }
+      >
+        Minimize to system tray
+      </Toggle>
+      {startup !== null && (
+        <Toggle
+          className="desktop-checkbox"
+          checked={startup}
+          disabled={registering}
+          onChange={(e) => {
+            setError(null);
+            setRegistering(true);
+            void startupRegistration(e.target.checked)
+              .then(setStartup)
+              .catch((e) => setError(String(e)))
+              .finally(() => setRegistering(false));
+          }}
+        >
+          Start Basis at login
+        </Toggle>
+      )}
       {registration?.supported && (
         <div className="settings-section-heading">
           <h3>Open With</h3>

@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { DesktopProvider } from "./DesktopContext";
 import { DesktopPresentation, DesktopMenuItems } from "./DesktopControls";
 import { DesktopSettings } from "../settings/DesktopSettings";
@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   openAudioFiles: vi.fn(),
   dismissOpenFiles: vi.fn(),
   fileRegistration: vi.fn(),
+  startupRegistration: vi.fn(),
   pausePlayback: vi.fn(),
   playCollection: vi.fn(),
   chooseLibrary: vi.fn(),
@@ -71,6 +72,9 @@ beforeEach(() => {
     async (preferences: DesktopState["preferences"]) =>
       (state = { ...state, preferences }),
   );
+  mocks.startupRegistration.mockImplementation(
+    async (enabled = false) => enabled,
+  );
   mocks.fileRegistration.mockResolvedValue({
     supported: true,
     registered: false,
@@ -78,9 +82,13 @@ beforeEach(() => {
   mocks.pausePlayback.mockResolvedValue({ ...snapshot, status: "paused" });
   mocks.dismissOpenFiles.mockResolvedValue(undefined);
 });
+function CurrentPath() {
+  return <span>{useLocation().pathname}</span>;
+}
 function setup() {
   return render(
     <MemoryRouter>
+      <CurrentPath />
       <LibraryContext.Provider
         value={{
           library: null,
@@ -107,6 +115,18 @@ function setup() {
   );
 }
 
+it.each(["menu", "shortcut"])(
+  "opens the full listening history from the %s",
+  async (source) => {
+    setup();
+    const history = await screen.findByRole("menuitem", {
+      name: "Listening history",
+    });
+    if (source === "menu") fireEvent.click(history);
+    else fireEvent.keyDown(window, { key: "h", code: "KeyH", ctrlKey: true });
+    expect(await screen.findByText("/insights")).toBeVisible();
+  },
+);
 it("keeps the canvas mounted and its state when the same player enters and leaves mini mode", async () => {
   setup();
   await screen.findByRole("button", { name: "Open mini-player" });
@@ -180,6 +200,8 @@ it("uses labels without explanatory subtext or readiness messages", async () => 
     "Restore saved playback position",
     "Keep mini-player on top",
     "Show track notifications",
+    "Minimize to system tray",
+    "Start Basis at login",
   ]) {
     const checkbox = within(settings).getByRole("switch", { name });
     expect(checkbox.closest("label")).toHaveTextContent(name);
@@ -192,6 +214,26 @@ it("uses labels without explanatory subtext or readiness messages", async () => 
   expect(
     within(settings).getByRole("textbox", { name: "Next track shortcut" }),
   ).toBeInTheDocument();
+});
+it("keeps login registration separate from tray preferences", async () => {
+  setup();
+  const login = await screen.findByRole("switch", {
+    name: "Start Basis at login",
+  });
+  expect(login).not.toBeChecked();
+  fireEvent.click(login);
+  await waitFor(() => expect(login).toBeChecked());
+  expect(mocks.startupRegistration).toHaveBeenLastCalledWith(true);
+  expect(mocks.setDesktopPreferences).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("switch", { name: "Minimize to system tray" }),
+  );
+  await waitFor(() =>
+    expect(mocks.setDesktopPreferences).toHaveBeenCalledWith({
+      ...DEFAULT_DESKTOP_PREFERENCES,
+      minimizeToTray: true,
+    }),
+  );
 });
 it("normalizes physical shortcut chords and protects shell/OS shortcuts", () => {
   expect(

@@ -8,8 +8,7 @@ import {
   validateReleaseNotes,
 } from "./release-notes.mjs";
 
-const notes =
-  "# Basis 0.5.0\n\nSigned with the Tauri updater. No Authenticode; SmartScreen may warn.";
+const notes = "# Basis 0.5.0\n\n- Added a mini-player.";
 
 test("loads versioned release notes for the configured source version", async () => {
   const { version } = JSON.parse(await readFile("package.json", "utf8"));
@@ -24,14 +23,14 @@ test("rejects unsafe, nonstable, and ambiguous release-note paths", () => {
   }
 });
 
-test("requires matching headings and signing disclosures", () => {
+test("requires matching headings and user-facing changes", () => {
   assert.deepEqual(validateReleaseNotes("v0.5.0", notes), []);
   assert.ok(
     validateReleaseNotes("v0.6.0", notes).some((e) => e.includes("heading")),
   );
   assert.ok(
     validateReleaseNotes("v0.5.0", "# Basis 0.5.0").some((e) =>
-      e.includes("signing"),
+      e.includes("changes"),
     ),
   );
   assert.ok(validateReleaseNotes("v0.5.0", "x".repeat(32_769)).length);
