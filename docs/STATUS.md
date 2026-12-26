@@ -1,7 +1,7 @@
 # Current status
 
-Updated 2026-12-25. Local baseline is tag `v0.5.0`. The interface refresh
-is prepared for `v0.6.0`. Tagging and publication are pending.
+Updated 2026-12-25. The first `v0.6.0` run stopped at the production
+dependency audit. A release run on the corrected lockfile is pending.
 
 ## Baseline and current scope
 
@@ -96,6 +96,7 @@ motion alongside the native checks above. See the
 
 The Node, Cargo, Cargo.lock and Tauri versions match `0.6.0`.
 The [release notes](releases/0.6.0.md) feed GitHub Releases and the updater.
-Local validation passed with a simulated `v0.6.0` tag, all 10 release tests
-and frozen Cargo package metadata. CI packaging, signing and verification
-of the final Windows and Linux assets remain pending.
+React Router and react-router-dom now resolve to `7.18.5`. The frozen install,
+`pnpm audit --prod`, tag validation, 10 release tests, lint, frontend build
+and 95 frontend tests passed locally. Next run the release workflow on the
+corrected commit to package, sign and verify both platforms.
