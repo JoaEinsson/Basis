@@ -5,6 +5,27 @@ import { describe, expect, it } from "vitest";
 const css = readFileSync(resolve("src/styles/global.css"), "utf8");
 
 describe("shared primitive CSS contract", () => {
+  it("keeps recycled tiles and deferred covers out of scroll anchoring", () => {
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.append(style);
+    const canvas = document.createElement("main");
+    canvas.className = "main-canvas";
+    document.body.append(canvas);
+    try {
+      for (const name of ["album-grid", "track-grid"]) {
+        const grid = document.createElement("div");
+        grid.className = name;
+        canvas.append(grid);
+        expect(getComputedStyle(grid).overflowAnchor).toBe("none");
+      }
+      expect(getComputedStyle(canvas).overflowAnchor).not.toBe("none");
+    } finally {
+      canvas.remove();
+      style.remove();
+    }
+  });
+
   it("keeps focus, motion, and reduced-motion behavior centralized", () => {
     expect(css).toContain(".ui-button");
     expect(css).toContain(".ui-dialog");

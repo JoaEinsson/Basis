@@ -1658,6 +1658,12 @@ input:not([type="range"]):not([type="checkbox"]) {
   color: var(--mv-color-accent);
 }
 
+/* Deferred covers and recycled rows must not move the canvas scroll position. */
+.album-grid,
+.track-grid {
+  overflow-anchor: none;
+}
+
 .album-grid {
   --mv-view-density-cover-size: var(--mv-view-cover-size);
   display: grid;

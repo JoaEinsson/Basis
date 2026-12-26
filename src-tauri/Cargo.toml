@@ -1,6 +1,6 @@
 [package]
 name = "basis"
-version = "0.6.1"
+version = "0.6.2"
 description = "A local-first, data-driven music player"
 authors = ["JoaEinsson"]
 license = "Apache-2.0"

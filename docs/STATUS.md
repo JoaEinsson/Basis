@@ -1,9 +1,8 @@
 # Current status
 
-The published baseline is [v0.6.0](releases/0.6.0.md) at `dd940ee`.
-The owner confirmed a successful update. The performance changes are prepared
-for [v0.6.1](releases/0.6.1.md) and have not been published.
-Local validation for tag `v0.6.1` and all 10 release tests passed.
+The latest local tag is [v0.6.1](releases/0.6.1.md) at `15bc2f9`.
+The grid scrolling fix is prepared for [v0.6.2](releases/0.6.2.md).
+Local validation for tag `v0.6.2` and all 10 release tests passed.
 
 ## V1.1 performance
 
@@ -19,7 +18,11 @@ Local validation for tag `v0.6.1` and all 10 release tests passed.
   comparison and the Linux procedure. Warm scans, history and search improved
   in synthetic runs. Fresh indexing, launch and active mini-player CPU need
   further profiling. No general startup or hardware budget is established.
-- Frontend passed 106 tests in 29 suites, type checking, production build,
+- Album and track grids exclude recycled tiles and deferred covers from scroll
+  anchoring. A Windows Edge scroll test with 61 synthetic albums in seven columns
+  went from two unintended shifts to zero. Scrolling down and back also passed
+  with 180 albums in five columns. Repeat in packaged WebView2 and WebKitGTK.
+- Frontend passed 107 tests in 29 suites, type checking, production build,
   ESLint and Prettier. Rust passed 94 library tests and the updater signature
   test, rustfmt and Clippy. Three benchmarks and two Windows audio tests
   ran separately.
