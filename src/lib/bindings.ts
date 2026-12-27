@@ -6,6 +6,18 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	appHealth: () => __TAURI_INVOKE<AppHealth>("app_health"),
+	listeningNotes: (trackId: string, changes: {
+	revision: string | null,
+	edited: string | null,
+	translation: string | null,
+	bookmarks: Bookmark[],
+} | null) => typedError<ListeningSheet_Serialize, string>(__TAURI_INVOKE("listening_notes", { trackId, changes })),
+	listeningLrc: (contents: string | null) => typedError<string | null, string>(__TAURI_INVOKE("listening_lrc", { contents })),
+	listeningParse: (text: string) => typedError<LyricsLine_Serialize[], string>(__TAURI_INVOKE("listening_parse", { text })),
+	listeningLoop: (queueId: string, range: [number, number] | null) => typedError<null, string>(__TAURI_INVOKE("listening_loop", { queueId, range })),
+	listeningLevels: () => typedError<(number | null)[], string>(__TAURI_INVOKE("listening_levels")),
+	listeningWaveform: (trackId: string) => typedError<number[], string>(__TAURI_INVOKE("listening_waveform", { trackId })),
+	listeningDisplay: (floating: boolean, action: DisplayAction, top: boolean) => typedError<boolean, string>(__TAURI_INVOKE("listening_display", { floating, action, top })),
 	desktopState: () => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_state")),
 	desktopMinimize: () => typedError<null, string>(__TAURI_INVOKE("desktop_minimize")),
 	desktopStartup: (enabled: boolean | null) => typedError<boolean, string>(__TAURI_INVOKE("desktop_startup", { enabled })),
@@ -38,12 +50,12 @@ export const commands = {
 	status: LibraryStatus,
 } | null, string>(__TAURI_INVOKE("library_status")),
 	artworkThumbnail: (artworkKey: string, dimension: number) => typedError<string | null, string>(__TAURI_INVOKE("artwork_thumbnail", { artworkKey, dimension })),
-	lyricsResolve: (trackId: string, allowNetwork: boolean, requestId: number) => typedError<LyricsResolution, string>(__TAURI_INVOKE("lyrics_resolve", { trackId, allowNetwork, requestId })),
+	lyricsResolve: (trackId: string, allowNetwork: boolean, requestId: number) => typedError<LyricsResolution_Serialize, string>(__TAURI_INVOKE("lyrics_resolve", { trackId, allowNetwork, requestId })),
 	lyricsCancel: (requestId: number) => __TAURI_INVOKE<void>("lyrics_cancel", { requestId }),
-	lyricsSearch: (trackId: string, query: LyricsSearchQuery) => typedError<LyricsResolution, string>(__TAURI_INVOKE("lyrics_search", { trackId, query })),
-	lyricsChooseCandidate: (trackId: string, candidateId: number) => typedError<LyricsResolution, string>(__TAURI_INVOKE("lyrics_choose_candidate", { trackId, candidateId })),
+	lyricsSearch: (trackId: string, query: LyricsSearchQuery) => typedError<LyricsResolution_Serialize, string>(__TAURI_INVOKE("lyrics_search", { trackId, query })),
+	lyricsChooseCandidate: (trackId: string, candidateId: number) => typedError<LyricsResolution_Serialize, string>(__TAURI_INVOKE("lyrics_choose_candidate", { trackId, candidateId })),
 	lyricsSetOffset: (trackId: string, offsetMs: number) => typedError<LyricsPreferenceState, string>(__TAURI_INVOKE("lyrics_set_offset", { trackId, offsetMs })),
-	lyricsClearSelection: (trackId: string) => typedError<LyricsResolution, string>(__TAURI_INVOKE("lyrics_clear_selection", { trackId })),
+	lyricsClearSelection: (trackId: string) => typedError<LyricsResolution_Serialize, string>(__TAURI_INVOKE("lyrics_clear_selection", { trackId })),
 	lyricsPrefetchPolicy: () => typedError<LyricsPrefetchPolicy, string>(__TAURI_INVOKE("lyrics_prefetch_policy")),
 	lyricsSetPrefetch: (enabled: boolean) => typedError<LyricsPrefetchPolicy, string>(__TAURI_INVOKE("lyrics_set_prefetch", { enabled })),
 	lyricsPrefetch: (trackId: string | null) => typedError<boolean, string>(__TAURI_INVOKE("lyrics_prefetch", { trackId })),
@@ -68,19 +80,19 @@ export const commands = {
 	albums: AlbumDto[],
 	tracks: TrackDto[],
 } | null, string>(__TAURI_INVOKE("artist_detail", { artistKey })),
-	playerPlayCollection: (trackIds: string[], startTrackId: string, mode: QueueInsertMode) => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_play_collection", { trackIds, startTrackId, mode })),
-	playerGetState: () => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_get_state")),
-	playerPause: () => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_pause")),
-	playerResume: () => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_resume")),
-	playerSeek: (positionMs: number | null) => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_seek", { positionMs })),
-	playerNext: () => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_next")),
-	playerPrevious: () => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_previous")),
-	playerSetVolume: (volume: number) => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_set_volume", { volume })),
-	playerSetMuted: (muted: boolean) => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_set_muted", { muted })),
-	playerClearUpcoming: () => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_clear_upcoming")),
-	playerSetShuffle: (enabled: boolean) => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_set_shuffle", { enabled })),
-	playerSetRepeat: (repeat: RepeatMode) => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_set_repeat", { repeat })),
-	playerReorderQueue: (queueId: string, targetIndex: number) => typedError<PlayerSnapshot, string>(__TAURI_INVOKE("player_reorder_queue", { queueId, targetIndex })),
+	playerPlayCollection: (trackIds: string[], startTrackId: string, mode: QueueInsertMode) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_play_collection", { trackIds, startTrackId, mode })),
+	playerGetState: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_get_state")),
+	playerPause: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_pause")),
+	playerResume: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_resume")),
+	playerSeek: (positionMs: number | null) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_seek", { positionMs })),
+	playerNext: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_next")),
+	playerPrevious: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_previous")),
+	playerSetVolume: (volume: number) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_set_volume", { volume })),
+	playerSetMuted: (muted: boolean) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_set_muted", { muted })),
+	playerClearUpcoming: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_clear_upcoming")),
+	playerSetShuffle: (enabled: boolean) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_set_shuffle", { enabled })),
+	playerSetRepeat: (repeat: RepeatMode) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_set_repeat", { repeat })),
+	playerReorderQueue: (queueId: string, targetIndex: number) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_reorder_queue", { queueId, targetIndex })),
 	playlistsList: () => typedError<PlaylistCatalog, string>(__TAURI_INVOKE("playlists_list")),
 	playlistsCreate: (draft: PlaylistDraft) => typedError<Playlist, string>(__TAURI_INVOKE("playlists_create", { draft })),
 	playlistsUpdate: (playlist: Playlist) => typedError<Playlist, string>(__TAURI_INVOKE("playlists_update", { playlist })),
@@ -108,7 +120,7 @@ export const events = {
 	libraryScanProgress: makeEvent<LibraryScanEvent>("library://scan-progress"),
 	playerError: makeEvent<PlayerErrorEvent>("player://error"),
 	playerQueueChanged: makeEvent<PlayerQueueChangedEvent>("player://queue-changed"),
-	playerState: makeEvent<PlayerStateEvent>("player://state"),
+	playerState: makeEvent<PlayerStateEvent_Deserialize>("player://state"),
 	playerTrackChanged: makeEvent<PlayerTrackChangedEvent>("player://track-changed"),
 };
 
@@ -148,6 +160,12 @@ export type ArtistDto = {
 	trackCount: number,
 };
 
+export type Bookmark = {
+	positionMs: number,
+	label: string,
+	lyric: boolean,
+};
+
 export type DesktopPreferences = {
 	restorePosition: boolean,
 	trackNotifications: boolean,
@@ -165,6 +183,8 @@ export type DesktopState = {
 	openRequestVersion: number,
 	error: string | null,
 };
+
+export type DisplayAction = "open" | "close" | "lock" | "unlock" | "status";
 
 export type EditableTheme = {
 	id: string,
@@ -274,6 +294,27 @@ export type LinuxDesktopIntegration = {
 	iconPath: string | null,
 };
 
+export type ListeningNotes = {
+	revision: string | null,
+	edited: string | null,
+	translation: string | null,
+	bookmarks: Bookmark[],
+};
+
+export type ListeningSheet = ListeningSheet_Serialize | ListeningSheet_Deserialize;
+
+export type ListeningSheet_Deserialize = {
+	notes: ListeningNotes,
+	lines: LyricsLine_Deserialize[],
+	translations: LyricsLine_Deserialize[],
+};
+
+export type ListeningSheet_Serialize = {
+	notes: ListeningNotes,
+	lines: LyricsLine_Serialize[],
+	translations: LyricsLine_Serialize[],
+};
+
 export type LyricsCandidate = {
 	id: number,
 	trackName: string,
@@ -287,15 +328,34 @@ export type LyricsCandidate = {
 	reasons: string[],
 };
 
-export type LyricsDocument = {
+export type LyricsDocument = LyricsDocument_Serialize | LyricsDocument_Deserialize;
+
+export type LyricsDocument_Deserialize = {
 	source: LyricsSource,
 	synced: boolean,
 	instrumental: boolean,
-	lines: LyricsLine[],
+	lines: LyricsLine_Deserialize[],
 	plainText: string | null,
 };
 
-export type LyricsLine = {
+export type LyricsDocument_Serialize = {
+	source: LyricsSource,
+	synced: boolean,
+	instrumental: boolean,
+	lines: LyricsLine_Serialize[],
+	plainText: string | null,
+};
+
+export type LyricsLine = LyricsLine_Serialize | LyricsLine_Deserialize;
+
+export type LyricsLine_Deserialize = {
+	words?: TimedWord[],
+	timestampMs: number,
+	text: string,
+};
+
+export type LyricsLine_Serialize = {
+	words?: TimedWord[],
 	timestampMs: number,
 	text: string,
 };
@@ -313,8 +373,18 @@ export type LyricsPrefetchPolicy = {
 	cacheBytesLimit: number,
 };
 
-export type LyricsResolution = {
-	document: LyricsDocument | null,
+export type LyricsResolution = LyricsResolution_Serialize | LyricsResolution_Deserialize;
+
+export type LyricsResolution_Deserialize = {
+	document: LyricsDocument_Deserialize | null,
+	candidates: LyricsCandidate[],
+	message: string | null,
+	offsetMs: number,
+	selection: LyricsSelection | null,
+};
+
+export type LyricsResolution_Serialize = {
+	document: LyricsDocument_Serialize | null,
 	candidates: LyricsCandidate[],
 	message: string | null,
 	offsetMs: number,
@@ -373,7 +443,9 @@ export type PlayerQueueItem = {
 	track: TrackDto,
 };
 
-export type PlayerSnapshot = {
+export type PlayerSnapshot = PlayerSnapshot_Serialize | PlayerSnapshot_Deserialize;
+
+export type PlayerSnapshot_Deserialize = {
 	status: PlaybackStatus,
 	queue: PlayerQueueItem[],
 	playOrder: string[],
@@ -387,9 +459,29 @@ export type PlayerSnapshot = {
 	repeat: RepeatMode,
 	error: string | null,
 	outputDevice: string | null,
+	loopRange?: [number, number] | null,
 };
 
-export type PlayerStateEvent = {
+export type PlayerSnapshot_Serialize = {
+	status: PlaybackStatus,
+	queue: PlayerQueueItem[],
+	playOrder: string[],
+	currentIndex: number | null,
+	currentTrack: PlayerQueueItem | null,
+	positionMs: number | null,
+	durationMs: number | null,
+	volume: number,
+	muted: boolean,
+	shuffle: boolean,
+	repeat: RepeatMode,
+	error: string | null,
+	outputDevice: string | null,
+	loopRange?: [number, number] | null,
+};
+
+export type PlayerStateEvent = PlayerStateEvent_Serialize | PlayerStateEvent_Deserialize;
+
+export type PlayerStateEvent_Deserialize = {
 	status: PlaybackStatus,
 	positionMs: number | null,
 	durationMs: number | null,
@@ -399,6 +491,20 @@ export type PlayerStateEvent = {
 	repeat: RepeatMode,
 	error: string | null,
 	outputDevice: string | null,
+	loopRange?: [number, number] | null,
+};
+
+export type PlayerStateEvent_Serialize = {
+	status: PlaybackStatus,
+	positionMs: number | null,
+	durationMs: number | null,
+	volume: number,
+	muted: boolean,
+	shuffle: boolean,
+	repeat: RepeatMode,
+	error: string | null,
+	outputDevice: string | null,
+	loopRange?: [number, number] | null,
 };
 
 export type PlayerTrackChangedEvent = {
@@ -547,6 +653,11 @@ export type ThemeTokenDescriptor = {
 export type ThemeTokenKind = "color" | "number" | "text" | "boolean";
 
 export type ThemeTokenValue = string | number | null | boolean;
+
+export type TimedWord = {
+	timestampMs: number,
+	text: string,
+};
 
 export type TrackDestinations = {
 	albumKey: string | null,

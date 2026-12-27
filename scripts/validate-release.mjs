@@ -6,6 +6,9 @@ const tauri = JSON.parse(await readFile("src-tauri/tauri.conf.json", "utf8"));
 const capabilities = JSON.parse(
   await readFile("src-tauri/capabilities/default.json", "utf8"),
 );
+const displays = JSON.parse(
+  await readFile("src-tauri/capabilities/displays.json", "utf8"),
+);
 const license = await readFile("LICENSE", "utf8");
 const cargo = await readFile("src-tauri/Cargo.toml", "utf8");
 const cargoLock = await readFile("src-tauri/Cargo.lock", "utf8");
@@ -121,6 +124,7 @@ for (const [npmName, rustName] of [
 }
 for (const permission of [
   "core:window:allow-close",
+  "core:window:allow-set-fullscreen",
   "core:window:allow-minimize",
   "core:window:allow-start-dragging",
   "core:window:allow-toggle-maximize",
@@ -134,6 +138,7 @@ for (const permission of [
 const allowedPermissions = new Set([
   "core:default",
   "core:window:allow-close",
+  "core:window:allow-set-fullscreen",
   "core:window:allow-minimize",
   "core:window:allow-start-dragging",
   "core:window:allow-toggle-maximize",
@@ -144,6 +149,27 @@ for (const permission of capabilities.permissions ?? []) {
   if (!allowedPermissions.has(permission)) {
     errors.push(`unexpected main-window capability: ${permission}`);
   }
+}
+const displayPermissions = [
+  "core:event:allow-listen",
+  "core:event:allow-unlisten",
+  "core:window:allow-close",
+  "core:window:allow-start-dragging",
+  "core:window:allow-set-fullscreen",
+  "core:window:allow-is-fullscreen",
+  "core:window:allow-set-always-on-top",
+];
+if (
+  displays.remote ||
+  displays.webviews ||
+  displays.windows?.length !== 2 ||
+  !["floating", "presentation"].every((name) =>
+    displays.windows.includes(name),
+  ) ||
+  displays.permissions?.length !== displayPermissions.length ||
+  !displayPermissions.every((name) => displays.permissions.includes(name))
+) {
+  errors.push("unexpected scope or permissions for the playback displays");
 }
 for (const [file, width, height] of [
   ["src-tauri/icons/32x32.png", 32, 32],

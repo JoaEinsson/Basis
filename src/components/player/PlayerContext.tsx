@@ -110,10 +110,12 @@ export function PlayerProvider({
   children,
   connect = true,
   initialSnapshot = null,
+  displayOnly = false,
 }: {
   children: React.ReactNode;
   connect?: boolean;
   initialSnapshot?: PlayerSnapshot | null;
+  displayOnly?: boolean;
 }) {
   const [snapshot, setSnapshot] = useState<PlayerSnapshot | null>(
     initialSnapshot,
@@ -148,6 +150,8 @@ export function PlayerProvider({
         setSnapshot((current) => {
           if (!current) return current;
           if (
+            current.loopRange?.[0] === event.loopRange?.[0] &&
+            current.loopRange?.[1] === event.loopRange?.[1] &&
             current.status === event.status &&
             current.durationMs === event.durationMs &&
             current.volume === event.volume &&
@@ -158,7 +162,7 @@ export function PlayerProvider({
             current.outputDevice === event.outputDevice
           )
             return current;
-          return { ...current, ...event };
+          return { ...current, ...event, loopRange: event.loopRange };
         });
         setError(event.error);
       }),
@@ -207,7 +211,7 @@ export function PlayerProvider({
   }, [connect, clock]);
 
   useEffect(() => {
-    if (!connect) return;
+    if (!connect || displayOnly) return;
     let active = true;
     void getLyricsPrefetchPolicy()
       .then((policy) => {
@@ -231,26 +235,26 @@ export function PlayerProvider({
         policyChanged,
       );
     };
-  }, [connect]);
+  }, [connect, displayOnly]);
 
   const prefetchTarget = lyricsPrefetchEnabled
     ? nextLyricsPrefetchTrackId(snapshot)
     : null;
   useEffect(() => {
-    if (!connect) return;
+    if (!connect || displayOnly) return;
     if (!lyricsPrefetchEnabled || !prefetchTarget) {
       void prefetchLyrics(null).catch(() => undefined);
       return;
     }
     void prefetchLyrics(prefetchTarget).catch(() => undefined);
-  }, [connect, lyricsPrefetchEnabled, prefetchTarget]);
+  }, [connect, displayOnly, lyricsPrefetchEnabled, prefetchTarget]);
 
   useEffect(() => {
-    if (!connect) return;
+    if (!connect || displayOnly) return;
     return () => {
       void prefetchLyrics(null).catch(() => undefined);
     };
-  }, [connect]);
+  }, [connect, displayOnly]);
 
   const perform = useCallback(
     async (request: () => Promise<PlayerSnapshot>) => {
@@ -317,7 +321,12 @@ export function PlayerProvider({
 }
 
 export function nextLyricsPrefetchTrackId(snapshot: PlayerSnapshot | null) {
-  if (!snapshot?.currentTrack || snapshot.status !== "playing") return null;
+  if (
+    !snapshot?.currentTrack ||
+    snapshot.loopRange ||
+    snapshot.status !== "playing"
+  )
+    return null;
   const current = snapshot.playOrder.indexOf(snapshot.currentTrack.queueId);
   if (current < 0) return null;
   let nextQueueId = snapshot.playOrder[current + 1];

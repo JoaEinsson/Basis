@@ -15,6 +15,14 @@ import {
 import type { PlayerSnapshot, PlayerTrackChangedEvent } from "../lib/types";
 
 const mocks = vi.hoisted(() => ({
+  listening: {
+    lrc: vi.fn(),
+    notes: vi.fn(),
+    parse: vi.fn(),
+    loop: vi.fn(),
+    display: vi.fn(),
+    levels: vi.fn(),
+  },
   resolveLyrics: vi.fn(),
   chooseLyricsCandidate: vi.fn(),
   getPlayerState: vi.fn(),
@@ -31,6 +39,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/tauri", () => ({
+  listening: mocks.listening,
   resolveLyrics: mocks.resolveLyrics,
   chooseLyricsCandidate: mocks.chooseLyricsCandidate,
   searchLyrics: mocks.searchLyrics,
@@ -55,11 +64,19 @@ vi.mock("../lib/tauri", () => ({
   reorderPlaybackQueue: vi.fn(),
 }));
 
+import { defaults, useOptions } from "../components/listening/model";
 import { NowPlaying } from "./NowPlaying";
 
 describe("Now Playing lyrics", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useOptions.setState(defaults);
+    document.documentElement.dataset.visualFixture = "test";
+    mocks.listening.notes.mockResolvedValue({
+      notes: { revision: null, translation: null, edited: null, bookmarks: [] },
+      lines: [],
+      translations: [],
+    });
     window.localStorage.clear();
     mocks.resolveLyrics.mockResolvedValue({
       document: {
@@ -87,6 +104,243 @@ describe("Now Playing lyrics", () => {
       cacheBytesLimit: 8 * 1024 * 1024,
     });
     mocks.prefetchLyrics.mockResolvedValue(false);
+  });
+
+  it("highlights real word boundaries, matches translations, and seeks with the offset", async () => {
+    mocks.listening.notes.mockResolvedValueOnce({
+      notes: { revision: null, bookmarks: [] },
+      translations: [{ timestampMs: 1080, text: "Bonjour" }],
+    });
+    mocks.resolveLyrics.mockResolvedValueOnce({
+      ...syncedLyrics(""),
+      offsetMs: 250,
+      document: {
+        ...syncedLyrics("").document,
+        lines: [
+          {
+            timestampMs: 1000,
+            text: "Hello again",
+            words: [
+              { timestampMs: 1000, text: "Hello " },
+              { timestampMs: 1350, text: "again" },
+            ],
+          },
+          { timestampMs: 4500, text: "Second verse" },
+        ],
+      },
+    });
+    renderNowPlaying();
+    expect(await screen.findByText("Bonjour")).toBeVisible();
+    expect(screen.getByText("Hello")).toHaveAttribute("data-sung", "true");
+    expect(screen.getByText("again")).toHaveAttribute("data-sung", "false");
+    fireEvent.keyDown(window, { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(mocks.seekPlayback).toHaveBeenCalledWith(4750));
+    fireEvent.click(screen.getByLabelText("Search within lyrics"));
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "VERse" },
+    });
+    expect(screen.getByText("verse", { selector: "mark" })).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: /00:04.750.*Second verse/i }),
+    );
+    await waitFor(() => expect(mocks.seekPlayback).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps interrupted edits available without overwriting a newer revision", async () => {
+    const view = renderNowPlaying();
+    await screen.findByText("First line");
+    fireEvent.click(screen.getByLabelText("Sync lyrics"));
+    fireEvent.change(screen.getByLabelText("Timed lyrics"), {
+      target: { value: "[00:01]draft" },
+    });
+    view.unmount();
+    mocks.listening.notes.mockResolvedValueOnce({
+      notes: { revision: "new", bookmarks: [] },
+      translations: [],
+    });
+    renderNowPlaying();
+    await screen.findByText("First line");
+    fireEvent.click(screen.getByLabelText("Sync lyrics"));
+    expect(screen.getByLabelText("Timed lyrics")).toHaveValue("[00:01]draft");
+    expect(screen.getByText("Save lyrics")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Close editor"));
+    fireEvent.click(screen.getByText("Discard edits"));
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Timed lyrics")).toBeNull(),
+    );
+  });
+
+  it("keeps a long transcript paged and follows a distant seek", async () => {
+    const lines = Array.from({ length: 5000 }, (_, i) => ({
+      timestampMs: i * 1000,
+      text: "Row " + i,
+    }));
+    mocks.resolveLyrics.mockResolvedValueOnce({
+      ...syncedLyrics(""),
+      document: { ...syncedLyrics("").document, lines },
+    });
+    const view = renderNowPlaying({
+      initialSnapshot: {
+        ...snapshot(),
+        positionMs: 3456000,
+        durationMs: 5000000,
+      },
+    });
+    expect(await screen.findByText("Row 3456")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(
+      view.container.querySelectorAll(".lyrics-line").length,
+    ).toBeLessThanOrEqual(200);
+    fireEvent.click(screen.getByText("Later lines"));
+    expect(screen.getByText("Row 3600")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Resume follow"));
+    expect(screen.getByText("Row 3456")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
+  it("switches layout, validates the loop and binds it to the queue entry", async () => {
+    const view = renderNowPlaying();
+    await screen.findByText("First line");
+    fireEvent.click(screen.getByLabelText("Now Playing options"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Layout" }), {
+      target: { value: "focus" },
+    });
+    expect(view.container.querySelector(".now-playing-view")).toHaveAttribute(
+      "data-centered",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+    const end = screen.getByLabelText("Loop end in seconds");
+    fireEvent.change(end, { target: { value: "1.6" } });
+    fireEvent.click(screen.getByText("Loop A–B"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/half a second/);
+    expect(mocks.listening.loop).not.toHaveBeenCalled();
+    fireEvent.change(end, { target: { value: "8" } });
+    fireEvent.click(screen.getByText("Loop A–B"));
+    await waitFor(() =>
+      expect(mocks.listening.loop).toHaveBeenCalledWith(
+        "queue-1",
+        [1500, 8000],
+      ),
+    );
+  });
+
+  it("caps the visualizer rate and stops sampling in reduced motion and after unmount", async () => {
+    mocks.listening.levels.mockResolvedValue([0.25, 0.5]);
+    const view = renderNowPlaying();
+    await screen.findByText("First line");
+    expect(mocks.listening.levels).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        useOptions.setState({ fps: 15 });
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(999));
+      expect(mocks.listening.levels).toHaveBeenCalledTimes(15);
+      expect(
+        view.container.querySelector(".live-envelope path")?.getAttribute("d"),
+      ).toMatch(/^M2 8v16/);
+      await act(async () => {
+        document.documentElement.dataset.themeReducedMotion = "true";
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(mocks.listening.levels).toHaveBeenCalledTimes(15);
+      expect(view.container.querySelector(".live-envelope")).toBeNull();
+      await act(async () => {
+        delete document.documentElement.dataset.themeReducedMotion;
+      });
+      expect(mocks.listening.levels).toHaveBeenCalledTimes(16);
+      view.unmount();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mocks.listening.levels).toHaveBeenCalledTimes(16);
+    } finally {
+      delete document.documentElement.dataset.themeReducedMotion;
+      vi.useRealTimers();
+    }
+  });
+
+  it("imports into a draft, rejects untimed rows and exports without saving the draft", async () => {
+    const timed = "[00:03]Local text";
+    mocks.listening.lrc.mockResolvedValueOnce(timed).mockResolvedValueOnce("");
+    mocks.listening.parse.mockResolvedValue([
+      { timestampMs: 3000, text: "Local text" },
+    ]);
+    renderNowPlaying();
+    await screen.findByText("First line");
+    fireEvent.click(screen.getByLabelText("Sync lyrics"));
+    const draft = screen.getByLabelText("Timed lyrics");
+    fireEvent.change(draft, { target: { value: timed + "\nuntimed" } });
+    fireEvent.click(screen.getByText("Save lyrics"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("line 2");
+    expect(mocks.listening.parse).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Import LRC"));
+    await waitFor(() => expect(draft).toHaveValue("[00:03.000]Local text"));
+    fireEvent.click(screen.getByText("Export LRC"));
+    await waitFor(() =>
+      expect(mocks.listening.lrc).toHaveBeenLastCalledWith(
+        "[00:03.000]Local text",
+      ),
+    );
+    expect(mocks.listening.notes).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("Save lyrics"));
+    await waitFor(() =>
+      expect(mocks.listening.notes).toHaveBeenLastCalledWith(
+        snapshot().currentTrack?.track.id,
+        expect.objectContaining({
+          edited: "[00:03.000]Local text",
+          revision: null,
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Timed lyrics")).toBeNull(),
+    );
+  });
+
+  it("shows the next item using play order and suppresses the hint during a loop", async () => {
+    useOptions.setState({ upNext: true });
+    const initial = snapshot();
+    initial.queue.push({
+      queueId: "queue-2",
+      track: { ...initial.queue[0].track, id: "second", title: "Next song" },
+    });
+    initial.playOrder.push("queue-2");
+    initial.positionMs = 115000;
+    const view = renderNowPlaying({ initialSnapshot: initial });
+    await screen.findByText("First line");
+    expect(screen.getByText("Up next · Next song")).toBeVisible();
+    view.unmount();
+    renderNowPlaying({
+      initialSnapshot: { ...initial, loopRange: [114000, 116000] },
+    });
+    await screen.findByText("First line");
+    expect(screen.queryByText(/Up next/)).toBeNull();
+  });
+
+  it("opens the editor from the options tabs and returns to playback", async () => {
+    renderNowPlaying();
+    await screen.findByText("First line");
+    fireEvent.click(screen.getByLabelText("Now Playing options"));
+    const waveform = screen.getByRole("switch", { name: "Waveform timeline" });
+    expect(waveform).not.toBeChecked();
+    fireEvent.click(waveform);
+    expect(waveform).toBeChecked();
+    fireEvent.click(screen.getByRole("tab", { name: "Lyrics" }));
+    fireEvent.click(screen.getByText("Edit or import LRC"));
+    expect(
+      screen.getByRole("slider", { name: "Editor position" }),
+    ).toHaveAttribute("aria-valuetext", "00:01.500");
+    expect(screen.getByLabelText("Timed lyrics")).toHaveValue(
+      "[00:01.000]First line\n[00:02.000]Second line",
+    );
+    fireEvent.click(screen.getByLabelText("Close editor"));
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Timed lyrics")).toBeNull(),
+    );
   });
 
   it("reveals the side controls on pointer entry without relying on hover detection", async () => {

@@ -1,6 +1,6 @@
 [package]
 name = "basis"
-version = "0.7.2"
+version = "0.8.0"
 description = "A local-first, data-driven music player"
 authors = ["JoaEinsson"]
 license = "Apache-2.0"
@@ -43,7 +43,7 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 tempfile = "3.27"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
-voxio = "=0.2.3"
+voxio = { version = "=0.2.3", features = ["waveform"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"

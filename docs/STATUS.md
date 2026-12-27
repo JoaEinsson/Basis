@@ -1,7 +1,38 @@
 # Current status
 
-[0.7.2](releases/0.7.2.md) passed local validation with the expected
-`v0.7.2` tag and all 10 release tests. Tagging and publication are pending.
+[0.8.0](releases/0.8.0.md) is prepared for V1.8. The latest local tag is
+[v0.7.2](releases/0.7.2.md).
+
+## V1.8 playback and lyrics
+
+- Implemented the six [roadmap items](ROADMAP.md#v18--playback-and-lyrics).
+  See [Now Playing](DESIGN_UX.md#immersive-playback-and-displays) and the
+  [playback architecture](ARCHITECTURE.md#playback-displays-and-analysis-v18).
+- The isolated Windows debug build used embedded assets and a synthetic
+  four-minute FLAC. Confirmed A–B wrap, a saved line and 512-byte waveform,
+  floating lyrics, presentation on one display, main-window teardown,
+  fullscreen idle and Escape. Stamping 4.546 s survived restart at 640 × 560.
+  The source LRC stayed at 0 s. Rechecked the centered layout at 640 × 560
+  with the 24 FPS visualizer in its own row. Short CPU samples predate the
+  single-path visualizer and are not a release budget.
+- 135 frontend tests, TypeScript, ESLint, Prettier, production web build, 110 Rust
+  library tests, one signature test and ten release tests passed locally.
+  Clippy with warnings denied and rustfmt passed.
+  Coverage includes offline edits, file round trips, stale revisions,
+  index-independent markers, independent display cancellation, 5,000-line
+  paging, timing, keyboard seek, waveform fallback and sampling limits.
+  Placement tests cover negative screen coordinates, oversized windows and 150% scaling.
+  Reviewed 45 Edge fixture captures across Paper and Nocturne, including
+  300 × 94 floating lyrics, compact editing and full screen. Verified wrapped
+  stamping and that the timeline preview clears the transport in the fixture.
+  Both opt-in Windows output tests passed separately with generated tones,
+  including seven codecs, tap levels, pause, seek and gapless advance.
+- Next, run the AppImage on Arch/KDE. Play a local LRC offline, change the
+  timing and restart, cycle the layouts, toggle click-through and recover
+  clicks from Displays. Check A–B, Alt+Arrow, idle and Escape, playback
+  continuity and CPU with visualization off and at 15 FPS. With two monitors,
+  check placement, DPI, closing and reopening presentation on both platforms.
+  This host exposes one monitor and Ubuntu WSL without Cargo or WebKitGTK.
 
 ## Desktop integration
 
@@ -32,10 +63,6 @@
   Check Recently Played, unchanged history and rankings, and navigation
   preferences after restart and rescan. Check a saved rule after restart
   and review multi-disc albums on Arch/KDE.
-- Frontend passed 123 tests, type checking, build, ESLint and Prettier.
-  Rust passed 103 library tests and one signature test with a short
-  Windows temp path. Clippy and rustfmt passed.
-  Five opt-in benchmarks/audio tests were skipped.
 
 ## V1.1 performance
 

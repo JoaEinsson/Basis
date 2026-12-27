@@ -1,4 +1,4 @@
-use crate::domain::lyrics::LyricsLine;
+use crate::domain::lyrics::{LyricsLine, TimedWord};
 
 const MAX_LYRICS_BYTES: usize = 1024 * 1024;
 
@@ -7,6 +7,8 @@ pub fn parse_lrc(input: &str) -> Result<Vec<LyricsLine>, String> {
         return Err("Lyrics exceed the 1 MiB safety limit".to_owned());
     }
 
+    let input = input.trim_start_matches('\u{feff}');
+    let mut expanded = 0usize;
     let offset_ms = input
         .lines()
         .find_map(|line| {
@@ -35,19 +37,72 @@ pub fn parse_lrc(input: &str) -> Result<Vec<LyricsLine>, String> {
             timestamps.push(timestamp);
             rest = &value[end + 1..];
         }
+        let Some(&first) = timestamps.first() else {
+            continue;
+        };
         for timestamp_ms in timestamps {
+            expanded = expanded.saturating_add(rest.len());
+            if lines.len() >= 20_000 || expanded > MAX_LYRICS_BYTES {
+                return Err("Too many lyric lines or repeated timestamps".into());
+            }
             let adjusted = (timestamp_ms + offset_ms).max(0.0).round();
             if adjusted > f64::from(u32::MAX) {
                 continue;
             }
+            let (text, words) = enhanced(
+                rest.trim(),
+                timestamp_ms - first + offset_ms,
+                adjusted as u32,
+            );
             lines.push(LyricsLine {
+                words,
                 timestamp_ms: adjusted as u32,
-                text: rest.trim().to_owned(),
+                text,
             });
         }
     }
     lines.sort_by_key(|line| line.timestamp_ms);
     Ok(lines)
+}
+
+fn enhanced(input: &str, shift: f64, start: u32) -> (String, Vec<TimedWord>) {
+    let mut words = Vec::new();
+    let mut text = String::new();
+    let mut prev = start;
+    let mut timed = false;
+    for (i, part) in input.split('<').enumerate() {
+        if i > 0 {
+            if let Some((time, tail)) = part
+                .split_once('>')
+                .and_then(|(tag, tail)| parse_timestamp(tag).map(|t| (t, tail)))
+            {
+                let ms = (time + shift).round().max(0.);
+                if ms < f64::from(prev) || ms > f64::from(u32::MAX) || words.len() >= 1024 {
+                    return (input.to_owned(), vec![]);
+                }
+                timed = true;
+                if !text.is_empty() {
+                    words.push(TimedWord {
+                        timestamp_ms: prev,
+                        text: std::mem::take(&mut text),
+                    });
+                }
+                prev = ms as u32;
+                text.push_str(tail);
+                continue;
+            }
+            text.push('<');
+        }
+        text.push_str(part);
+    }
+    if !timed {
+        return (text, words);
+    }
+    words.push(TimedWord {
+        timestamp_ms: prev,
+        text,
+    });
+    (words.iter().map(|w| w.text.as_str()).collect(), words)
 }
 
 fn parse_timestamp(value: &str) -> Option<f64> {
@@ -78,6 +133,16 @@ mod tests {
         assert_eq!(parsed[0].timestamp_ms, 1_350);
         assert_eq!(parsed[0].text, "Line one");
         assert_eq!(parsed[2].timestamp_ms, 4_100);
+    }
+
+    #[test]
+    fn enhanced_words_keep_spacing_and_follow_repeated_lines() {
+        let rows =
+            parse_lrc("\u{feff}[offset:50]\n[00:01][00:11]<00:01>one <00:01.5>two<00:02>").unwrap();
+        assert_eq!(rows[0].text, "one two");
+        assert_eq!(rows[1].words[1].timestamp_ms, 11550);
+        assert_eq!(rows[0].words[2].timestamp_ms, 2050);
+        assert!(parse_lrc(&("[00:00]".repeat(300) + &"a".repeat(5000))).is_err());
     }
 
     #[test]

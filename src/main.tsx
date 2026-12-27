@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./app/App";
 import "./styles/tokens.css";
 import "./styles/global.css";
+import "./styles/listening.css";
 
 async function start() {
   if (import.meta.env.DEV) {
@@ -20,6 +21,13 @@ async function start() {
     throw new Error("Basis could not find its application root.");
   }
 
+  const mode = new URLSearchParams(location.search).get("display");
+  if (mode === "floating" || mode === "presentation") {
+    document.documentElement.dataset.display = mode;
+    const { Display } = await import("./components/listening/Display");
+    createRoot(root).render(<Display floating={mode === "floating"} />);
+    return;
+  }
   createRoot(root).render(
     <StrictMode>
       <App />

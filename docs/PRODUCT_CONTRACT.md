@@ -137,6 +137,19 @@ minimization and login startup are opt-in, per-user, and reversible. Close
 still quits. Login startup restores paused playback. Update notes contain
 user-facing changes only. Signing requirements remain enforced separately.
 
+## V1.8 playback and lyrics
+
+- Immersive mode, a separate presentation window and floating lyrics are
+  explicit actions. They share playback, never start another audio engine and
+  never change the user's library. Presentation preferences stay device-local.
+- D55 includes an explicitly opened lyrics display. D57–D59 retain automatic
+  sidecar behavior. Explicit edits, local translations and personal markers
+  live separately in versioned recording-bound files under `.musiclib/lyrics`.
+  They survive rebuilding the index. Imported files remain untouched. Only
+  explicit export writes a standalone LRC. Word timing uses supplied tags.
+- A–B is temporary and belongs to the current queue item. Waveform analysis
+  and live visualization are optional and must not block audio.
+
 ## Documentation maintenance
 
 Keep this contract and STATUS concise. ARCHITECTURE describes the implemented

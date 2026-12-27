@@ -90,6 +90,12 @@
   --mv-artwork-saturation: 1;
   --mv-artwork-brightness: 1;
   --mv-ambient-glow-strength: 0;
+  --mv-stage-tint: clamp(
+    0.16,
+    calc(0.19 + var(--mv-ambient-glow-strength) * 0.16),
+    0.33
+  );
+  --mv-stage-ghost: 0.13;
 
   --mv-motion-fast: 120ms;
   --mv-motion-normal: 190ms;

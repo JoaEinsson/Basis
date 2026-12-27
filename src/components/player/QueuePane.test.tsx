@@ -1,9 +1,18 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { defaults, useOptions, usePreview } from "../listening/model";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlayerSnapshot, TrackDto } from "../../lib/types";
 
 const mocks = vi.hoisted(() => ({
+  waveform: vi.fn(),
+  seekPlayback: vi.fn(),
   reorderPlaybackQueue: vi.fn(),
   clearUpcomingPlayback: vi.fn(),
   setPlaybackMuted: vi.fn(),
@@ -14,6 +23,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/tauri")>()),
+  listening: { waveform: mocks.waveform },
+  seekPlayback: mocks.seekPlayback,
   reorderPlaybackQueue: mocks.reorderPlaybackQueue,
   clearUpcomingPlayback: mocks.clearUpcomingPlayback,
   setPlaybackMuted: mocks.setPlaybackMuted,
@@ -28,6 +39,43 @@ import { QueuePane } from "./QueuePane";
 
 describe("QueuePane", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("previews the offset lyric without seeking and falls back to the ordinary timeline", async () => {
+    vi.useFakeTimers();
+    const initial = snapshot();
+    mocks.seekPlayback.mockResolvedValue(initial);
+    mocks.waveform.mockResolvedValue([48, 120, 10, 80]);
+    usePreview.setState({
+      trackId: "track-2",
+      offset: 500,
+      lines: [
+        { timestampMs: 1000, text: "Intro" },
+        { timestampMs: 2000, text: "Verse" },
+      ],
+    });
+    useOptions.setState({ waveform: true });
+    const view = renderQueue(initial);
+    try {
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      const bar = screen.getByLabelText("Playback position");
+      expect(mocks.waveform).toHaveBeenCalledOnce();
+      expect(bar.closest(".timeline-scrub")).toHaveAttribute("data-wave");
+      fireEvent.change(bar, { target: { value: "2250" } });
+      expect(screen.getByText("Intro")).toBeVisible();
+      expect(mocks.seekPlayback).not.toHaveBeenCalled();
+      fireEvent.pointerUp(bar);
+      expect(mocks.seekPlayback).toHaveBeenCalledWith(2250);
+      await act(async () => {
+        useOptions.setState({ waveform: false });
+      });
+      expect(bar.closest(".timeline-scrub")).not.toHaveAttribute("data-wave");
+    } finally {
+      view.unmount();
+      useOptions.setState(defaults);
+      usePreview.setState({ trackId: undefined, offset: 0, lines: [] });
+      vi.useRealTimers();
+    }
+  });
 
   it("mutes without replacing the chosen volume", async () => {
     const initial = snapshot();

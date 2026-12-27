@@ -51,6 +51,7 @@ pub struct AudioEngineState {
 }
 
 pub trait AudioEngine: Send + Sync {
+    fn levels(&self) -> Result<Vec<f32>, String>;
     fn load_and_play(&self, path: &Path) -> Result<(), String>;
     fn prime_next(&self, path: Option<&Path>) -> Result<(), String>;
     fn play(&self) -> Result<(), String>;
@@ -65,13 +66,15 @@ pub trait AudioEngine: Send + Sync {
 pub struct VoxioEngine {
     vox: Mutex<voxio::Vox>,
     events: voxio::VoxEvents,
+    tap: Mutex<Option<voxio::TapHandle>>,
 }
 
 impl VoxioEngine {
     pub fn open() -> Result<Self, String> {
-        let (vox, events) = voxio::Vox::new()
+        let (mut vox, events) = voxio::Vox::new()
             .map_err(|error| format!("Could not initialize the default audio device: {error}"))?;
         Ok(Self {
+            tap: Mutex::new(vox.take_tap()),
             vox: Mutex::new(vox),
             events,
         })
@@ -85,6 +88,16 @@ impl VoxioEngine {
 }
 
 impl AudioEngine for VoxioEngine {
+    fn levels(&self) -> Result<Vec<f32>, String> {
+        let mut tap = self.tap.lock().map_err(|_| "Visualizer unavailable")?;
+        let tap = tap.as_mut().ok_or("Visualizer unavailable")?;
+        let samples = tap.latest(2048);
+        // A small peak envelope sampled on demand, off the output callback.
+        Ok(samples
+            .chunks(32)
+            .map(|chunk| chunk.iter().fold(0.0_f32, |a, x| a.max(x.abs())).min(1.))
+            .collect())
+    }
     fn load_and_play(&self, path: &Path) -> Result<(), String> {
         let path = path
             .to_str()
@@ -209,6 +222,7 @@ mod tests {
     #[ignore = "requires a real system default audio output; run explicitly for the M4 smoke test"]
     fn real_default_device_starts_every_target_codec_fixture() {
         let engine = VoxioEngine::open().expect("the system default audio device must open");
+        engine.set_volume(0.04).unwrap();
         let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("the Tauri crate must have a repository parent")
@@ -238,6 +252,7 @@ mod tests {
     #[ignore = "requires a real system default audio output; run explicitly for the M4 smoke test"]
     fn real_transport_controls_and_gapless_advance_work() {
         let engine = VoxioEngine::open().expect("the system default audio device must open");
+        engine.set_volume(0.04).unwrap();
         let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("the Tauri crate must have a repository parent")
@@ -246,7 +261,21 @@ mod tests {
             .load_and_play(&fixture_root.join("Loose/one.mp3"))
             .unwrap();
         wait_until_started(&engine, "Loose/one.mp3");
-        engine.set_volume(0.25).unwrap();
+        let mut received_audio = false;
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(10));
+            let levels = engine.levels().unwrap();
+            assert!(levels.len() <= 64 && levels.iter().all(|x| (0.0..=1.0).contains(x)));
+            if levels.iter().any(|x| *x > 0.0) {
+                received_audio = true;
+                break;
+            }
+        }
+        assert!(
+            received_audio,
+            "the output tap must receive the fixture tone"
+        );
+        engine.set_volume(0.03).unwrap();
         engine.pause().unwrap();
         for _ in 0..10 {
             if engine.state().unwrap().paused {

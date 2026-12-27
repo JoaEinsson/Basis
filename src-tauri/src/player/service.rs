@@ -78,6 +78,7 @@ struct PlayerCore {
     listened_ms: f64,
     history_closed: bool,
     manual_play_required: bool,
+    loop_range: Option<[u32; 2]>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -208,6 +209,37 @@ impl PlayerService {
         Ok(self.core()?.snapshot())
     }
 
+    pub fn current_id(&self) -> Result<Option<Uuid>, String> {
+        Ok(self.core()?.current_item().map(|i| i.track.id))
+    }
+    pub fn levels(&self) -> Result<Vec<f32>, String> {
+        let engine = self.engine()?.clone();
+        match engine {
+            Some(e) => e.levels(),
+            None => Ok(vec![]),
+        }
+    }
+    pub fn set_loop(
+        &self,
+        app: &AppHandle,
+        queue_id: Uuid,
+        range: Option<[u32; 2]>,
+    ) -> Result<(), String> {
+        let seek = {
+            let mut core = self.core()?;
+            if core.current_item().map(|i| i.queue_id) != Some(queue_id) {
+                return Err("Track changed".into());
+            }
+            core.change_loop(range)?
+        };
+        self.reprime(app);
+        if let Some(ms) = seek {
+            self.seek(app, ms)?;
+        }
+        self.emit_state(app);
+        Ok(())
+    }
+
     pub fn configure_resume_position(&self, restore: bool) {
         self.restore_position.store(restore, Ordering::Relaxed);
     }
@@ -238,6 +270,7 @@ impl PlayerService {
         self.engine_generation.fetch_add(1, Ordering::SeqCst);
         self.engine()?.take();
         let mut core = self.core()?;
+        core.loop_range = None;
         core.status = PlaybackStatus::Idle;
         core.position_ms = 0.0;
         core.primed_queue_id = None;
@@ -337,6 +370,19 @@ impl PlayerService {
             position_ms
                 .max(0.0)
                 .min(if duration > 0.0 { duration } else { f64::MAX });
+        let cleared = {
+            let mut core = self.core()?;
+            let outside = core
+                .loop_range
+                .is_some_and(|[a, b]| position_ms < a as f64 || position_ms >= b as f64);
+            if outside {
+                core.loop_range = None;
+            }
+            outside
+        };
+        if cleared {
+            self.reprime(app);
+        }
         if let Some(engine) = engine {
             engine.seek(position_ms / 1000.0)?;
         }
@@ -364,7 +410,7 @@ impl PlayerService {
         let position = self.core()?.position_ms;
         if position > 5_000.0 {
             self.record_skipped(app);
-            self.core()?.reset_listening();
+            self.restart_listening(app)?;
             return self.seek(app, 0.0);
         }
         self.record_skipped(app);
@@ -380,7 +426,7 @@ impl PlayerService {
                 .and_then(|engine| engine.state().ok())
                 .is_some_and(|state| state.active);
             if engine_active {
-                self.core()?.reset_listening();
+                self.restart_listening(app)?;
                 self.seek(app, 0.0)?;
             } else {
                 self.start_current(app, 0.0, false)?;
@@ -498,6 +544,17 @@ impl PlayerService {
         Ok(())
     }
 
+    fn restart_listening(&self, app: &AppHandle) -> Result<(), String> {
+        let mut core = self.core()?;
+        let was_looping = core.loop_range.is_some();
+        core.reset_listening();
+        drop(core);
+        if was_looping {
+            self.reprime(app);
+        }
+        Ok(())
+    }
+
     fn reprime(&self, app: &AppHandle) {
         let engine = match self.engine().ok().and_then(|engine| engine.clone()) {
             Some(engine) => engine,
@@ -530,6 +587,7 @@ impl PlayerService {
             engine.stop()?;
         }
         let mut core = self.core()?;
+        core.loop_range = None;
         core.status = PlaybackStatus::Idle;
         core.position_ms = core.duration_ms;
         core.primed_queue_id = None;
@@ -611,6 +669,13 @@ impl PlayerService {
             }
             AudioEngineEvent::TrackEnded { reason } => match reason {
                 EngineEndReason::EndOfStream => {
+                    let restart = self.core().ok().and_then(|c| c.loop_range);
+                    if let Some([a, _]) = restart {
+                        if let Err(error) = self.start_current(app, a as f64, true) {
+                            self.fail(app, error, true);
+                        }
+                        return;
+                    }
                     self.record_played(app, true);
                     if self
                         .core()
@@ -699,6 +764,28 @@ impl PlayerService {
             }
         }
         let _ = self.persist();
+    }
+
+    fn check_loop(&self, engine: &dyn AudioEngine, app: &AppHandle) {
+        let Ok(state) = engine.state() else { return };
+        let Ok(mut core) = self.core() else { return };
+        if let Some([a, b]) = core.loop_range {
+            if state.active
+                && !state.paused
+                && state.position_ms >= b as f64
+                && core.status == PlaybackStatus::Playing
+            {
+                match engine.seek(a as f64 / 1000.) {
+                    Ok(()) => core.position_ms = a as f64,
+                    Err(e) => {
+                        core.loop_range = None;
+                        drop(core);
+                        self.reprime(app);
+                        self.fail(app, e, true);
+                    }
+                }
+            }
+        }
     }
 
     fn update_progress(&self) {
@@ -915,7 +1002,17 @@ impl PlayerCore {
         None
     }
 
+    fn change_loop(&mut self, range: Option<[u32; 2]>) -> Result<Option<f64>, String> {
+        if let Some([a, b]) = range {
+            if b.saturating_sub(a) < 500 || b as f64 > self.duration_ms {
+                return Err("Choose a section of at least half a second within this track".into());
+            }
+        }
+        self.loop_range = range;
+        Ok(range.map(|[a, _]| a as f64))
+    }
     fn reset_listening(&mut self) {
+        self.loop_range = None;
         self.listened_ms = 0.0;
         self.history_closed = false;
     }
@@ -1141,6 +1238,9 @@ impl PlayerCore {
     }
 
     fn automatic_next_item(&self) -> Option<&PlayerQueueItem> {
+        if self.loop_range.is_some() {
+            return None;
+        }
         let cursor = self.cursor?;
         let queue_id = if self.repeat == RepeatMode::Track {
             *self.play_order.get(cursor)?
@@ -1155,7 +1255,10 @@ impl PlayerCore {
     }
 
     fn lyrics_prefetch_track_id(&self) -> Option<Uuid> {
-        if self.status != PlaybackStatus::Playing || self.repeat == RepeatMode::Track {
+        if self.status != PlaybackStatus::Playing
+            || self.repeat == RepeatMode::Track
+            || self.loop_range.is_some()
+        {
             return None;
         }
         let cursor = self.cursor?;
@@ -1221,6 +1324,7 @@ impl PlayerCore {
             repeat: self.repeat,
             error: self.error.clone(),
             output_device: self.output_device.clone(),
+            loop_range: self.loop_range,
         }
     }
 
@@ -1239,6 +1343,7 @@ impl PlayerCore {
             repeat: self.repeat,
             error: self.error.clone(),
             output_device: self.output_device.clone(),
+            loop_range: self.loop_range,
         }
     }
 
@@ -1301,6 +1406,7 @@ impl Default for PlayerCore {
             listened_ms: 0.0,
             history_closed: false,
             manual_play_required: false,
+            loop_range: None,
         }
     }
 }
@@ -1373,6 +1479,7 @@ impl TryFrom<PersistedPlayerSession> for PlayerCore {
             listened_ms: session.listened_ms,
             history_closed: session.history_closed,
             manual_play_required: false,
+            loop_range: None,
         })
     }
 }
@@ -1428,6 +1535,7 @@ fn spawn_engine_events(
     std::thread::spawn(move || {
         let mut last_write = Instant::now();
         let mut last_account = Instant::now();
+        let mut last_publish = Instant::now();
         loop {
             let Some(service) = service.upgrade() else {
                 break;
@@ -1438,7 +1546,10 @@ fn spawn_engine_events(
             let playing = service
                 .core()
                 .is_ok_and(|c| c.status == PlaybackStatus::Playing);
-            let event = engine.receive_event(if playing {
+            let looping = playing && service.core().is_ok_and(|c| c.loop_range.is_some());
+            let event = engine.receive_event(if looping {
+                Duration::from_millis(25)
+            } else if playing {
                 PROGRESS_EVENT_INTERVAL
             } else {
                 Duration::from_secs(1)
@@ -1454,8 +1565,14 @@ fn spawn_engine_events(
             if let Some(event) = event {
                 service.handle_engine_event(&app, event);
             } else if playing {
-                service.update_progress();
-                service.emit_state(&app);
+                if looping {
+                    service.check_loop(engine.as_ref(), &app);
+                }
+                if !looping || last_publish.elapsed() >= PROGRESS_EVENT_INTERVAL {
+                    service.update_progress();
+                    service.emit_state(&app);
+                    last_publish = Instant::now();
+                }
             }
             if playing && last_write.elapsed() >= SESSION_WRITE_INTERVAL {
                 let _ = service.persist();
@@ -1688,6 +1805,29 @@ mod tests {
         assert!(PlayerCore::try_from(session).is_err());
     }
 
+    #[test]
+    fn loop_range_is_transient_and_inhibits_gapless_advance() {
+        let mut core = PlayerCore::default();
+        let t = track(1);
+        core.insert_tracks(vec![t.clone(), track(2)], t.id, QueueInsertMode::Replace)
+            .unwrap();
+        core.duration_ms = 12000.;
+        core.status = PlaybackStatus::Playing;
+        assert!(core.lyrics_prefetch_track_id().is_some());
+        assert!(core.change_loop(Some([3000, 3200])).is_err());
+        assert!(core.change_loop(Some([3000, 13000])).is_err());
+        assert_eq!(core.change_loop(Some([3000, 8100])).unwrap(), Some(3000.));
+        assert!(core.automatic_next_item().is_none());
+        assert_eq!(core.snapshot().loop_range, Some([3000, 8100]));
+        assert!(core.lyrics_prefetch_track_id().is_none());
+        assert!(PlayerCore::try_from(core.persisted())
+            .unwrap()
+            .loop_range
+            .is_none());
+        core.reset_listening();
+        assert!(core.automatic_next_item().is_some());
+        assert!(core.state_event().loop_range.is_none());
+    }
     #[test]
     fn five_seconds_marks_recent_once_without_closing_history() {
         use crate::domain::history::HistoryEventType;

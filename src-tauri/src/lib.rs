@@ -57,8 +57,23 @@ pub fn run() {
             }
         }))
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(service) = window
+                    .app_handle()
+                    .try_state::<Arc<lyrics::LyricsService>>()
+                {
+                    service.close_display(window.label());
+                }
+            }
             if window.label() != "main" {
                 return;
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                for label in ["floating", "presentation"] {
+                    if let Some(display) = window.app_handle().get_webview_window(label) {
+                        let _ = display.destroy();
+                    }
+                }
             }
             if matches!(
                 event,
@@ -136,6 +151,13 @@ fn api_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             commands::app::app_health,
+            commands::listening::listening_notes,
+            commands::listening::listening_lrc,
+            commands::listening::listening_parse,
+            commands::listening::listening_loop,
+            commands::listening::listening_levels,
+            commands::listening::listening_waveform,
+            commands::listening::listening_display,
             commands::desktop::desktop_state,
             commands::desktop::desktop_minimize,
             commands::desktop::desktop_startup,

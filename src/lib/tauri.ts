@@ -2,6 +2,8 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { libraryCache, queryGroup } from "./libraryCache";
 import { commands, events } from "./bindings";
 import type {
+  ListeningNotes,
+  DisplayAction,
   DesktopState,
   DesktopPreferences,
   OpenFilesReview,
@@ -521,6 +523,22 @@ export function onPlayerError(
 ): Promise<UnlistenFn> {
   return events.playerError.listen((event) => handler(event.payload));
 }
+
+export const listening = {
+  notes: async (trackId: string, changes: ListeningNotes | null = null) =>
+    unwrapResult(await commands.listeningNotes(trackId, changes)),
+  lrc: async (contents: string | null = null) =>
+    unwrapResult(await commands.listeningLrc(contents)),
+  parse: async (text: string) =>
+    unwrapResult(await commands.listeningParse(text)),
+  loop: async (queueId: string, range: [number, number] | null) =>
+    unwrapResult(await commands.listeningLoop(queueId, range)),
+  waveform: async (trackId: string) =>
+    unwrapResult(await commands.listeningWaveform(trackId)),
+  levels: async () => unwrapResult(await commands.listeningLevels()),
+  display: async (floating: boolean, action: DisplayAction, top = true) =>
+    unwrapResult(await commands.listeningDisplay(floating, action, top)),
+};
 
 function unwrapResult<T>(
   result:

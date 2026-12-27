@@ -17,6 +17,7 @@ use crate::{
 #[tauri::command]
 #[specta]
 pub async fn lyrics_resolve(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     service: State<'_, Arc<LyricsService>>,
     track_id: Uuid,
@@ -27,7 +28,7 @@ pub async fn lyrics_resolve(
         .active_library()?
         .ok_or_else(|| "Choose a library before loading lyrics".to_owned())?;
     let service = Arc::clone(service.inner());
-    service.begin_visible(request_id);
+    let request = service.begin_visible(window.label(), request_id);
     tauri::async_runtime::spawn_blocking(move || {
         let track = library
             .database
@@ -35,7 +36,7 @@ pub async fn lyrics_resolve(
             .into_iter()
             .next()
             .ok_or_else(|| "Track is no longer in the local index".to_owned())?;
-        service.resolve_visible(&library.root, &track, allow_network, u64::from(request_id))
+        service.resolve_visible(&library.root, &track, allow_network, request)
     })
     .await
     .map_err(|error| format!("Lyrics worker failed: {error}"))?
@@ -43,8 +44,12 @@ pub async fn lyrics_resolve(
 
 #[tauri::command]
 #[specta]
-pub fn lyrics_cancel(service: State<'_, Arc<LyricsService>>, request_id: u32) {
-    service.cancel_visible(request_id);
+pub fn lyrics_cancel(
+    window: tauri::WebviewWindow,
+    service: State<'_, Arc<LyricsService>>,
+    request_id: u32,
+) {
+    service.cancel_visible(window.label(), request_id);
 }
 
 #[tauri::command]

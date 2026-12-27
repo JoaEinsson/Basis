@@ -175,6 +175,9 @@ impl DesktopService {
         let window = app
             .get_webview_window("main")
             .ok_or("Main window unavailable")?;
+        if window.is_fullscreen().unwrap_or(false) {
+            window.set_fullscreen(false).map_err(|e| e.to_string())?;
+        }
         self.capture(&window);
         let old = {
             let mut c = self.lock()?;
@@ -273,7 +276,8 @@ impl DesktopService {
         let Ok(mut c) = self.lock() else {
             return;
         };
-        if c.transitioning
+        if window.is_fullscreen().unwrap_or(false)
+            || c.transitioning
             || c.suppress_capture_until
                 .is_some_and(|until| Instant::now() < until)
             || window.is_minimized().unwrap_or(false)

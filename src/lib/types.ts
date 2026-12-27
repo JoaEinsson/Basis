@@ -1,4 +1,9 @@
 export type {
+  ListeningSheet,
+  ListeningNotes,
+  Bookmark,
+  DisplayAction,
+  TimedWord,
   NavigationCatalog,
   LibraryReport,
   ReportKind,

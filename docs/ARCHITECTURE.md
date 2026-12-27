@@ -430,14 +430,45 @@ Explicit Open With registration writes only Basis-owned per-user entries (HKCU
 on Windows; a NoDisplay XDG desktop entry on Linux), never UserChoice/default MIME
 handlers. Removal leaves other applications' registrations intact.
 
+## Playback displays and analysis (V1.8)
+
+The main WebView opens at most one floating lyrics window and one presentation
+window. Both read events from the existing PlayerService. They never drive
+prefetch or create another engine. Each window has an independent lyric request
+generation. Windows share provider lookups and cancel stale requests when they
+change tracks or close. The main window owns the lifetime of both displays.
+Full screen leaves normal and mini window bounds intact.
+
+The temporary A–B range belongs to one queue entry. It suspends gapless
+priming and lyric prefetch. The engine worker checks the end every 25 ms
+while looping and restarts at A on end of stream. Seeking outside the range,
+changing tracks or restoring a session clears the loop.
+
+Waveform extraction runs on a serialized blocking worker after a short dwell
+on the current track. The app cache holds 512 amplitude bytes per file stamp.
+Decode failure leaves the normal timeline usable. A live envelope uses the
+Voxio tap with one outstanding read at a time, capped at 15, 24 or 30 FPS.
+Artwork colors come from a small thumbnail sample with a 96-entry memory
+cache. Presentation settings use device-local WebView storage.
+
 ## Lyrics and network
 
-Resolution order: an explicit portable user selection -> `.lrc` sidecar ->
+Resolution order: an edited LRC -> explicit portable user selection -> `.lrc` sidecar ->
 convenient embedded lyrics -> portable LRC mirror -> bounded app-data provider
 cache -> LRCLIB. The request uses metadata and duration; the response is bounded,
 untrusted text and is never rendered as HTML. Automatically selected synchronized
 lyrics are written atomically beside the audio when writable; otherwise they
 mirror the relative path under `.musiclib/lyrics/`.
+
+Schema 1 files in `.musiclib/lyrics/listening/<hash>.json` hold local edits,
+a timed translation and up to 512 bookmarks or saved lines. The hash includes
+the relative audio path, title, artist, album and duration. Reads validate the
+recording identity independently of the SQLite track ID. Atomic writes require
+the previous revision and preserve malformed or newer files. Restore original
+removes only the edited LRC. Imported LRC files are bounded UTF-8 text.
+Enhanced word tags and repeated timestamps survive editing and export.
+Translations match the nearest original line within 1.5 seconds. The editor
+retains up to six interrupted drafts in memory until the WebView closes.
 
 V1.3 user choices use schema-v1 JSON at
 `.musiclib/lyrics/preferences/<relative-audio-path>.json`. Each document carries

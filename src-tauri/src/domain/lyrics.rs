@@ -12,7 +12,16 @@ pub enum LyricsSource {
 
 #[derive(Debug, Clone, Deserialize, Serialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct TimedWord {
+    pub timestamp_ms: u32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct LyricsLine {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<TimedWord>,
     pub timestamp_ms: u32,
     pub text: String,
 }

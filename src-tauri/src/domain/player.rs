@@ -54,6 +54,8 @@ pub struct PlayerSnapshot {
     pub repeat: RepeatMode,
     pub error: Option<String>,
     pub output_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_range: Option<[u32; 2]>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Type, Event)]
@@ -69,6 +71,8 @@ pub struct PlayerStateEvent {
     pub repeat: RepeatMode,
     pub error: Option<String>,
     pub output_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_range: Option<[u32; 2]>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Type, Event)]

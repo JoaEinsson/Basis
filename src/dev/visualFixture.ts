@@ -340,6 +340,19 @@ export function handleFixtureCommand(
         albums: albums.slice(0, 2),
         tracks: tracks.slice(0, 3),
       };
+    case "listening_notes":
+      return {
+        notes: {
+          revision: null,
+          edited: null,
+          translation: null,
+          bookmarks: [],
+        },
+        lines: [],
+        translations: [],
+      };
+    case "listening_display":
+      return false;
     case "artwork_thumbnail":
       return null;
     case "player_get_state":
@@ -730,7 +743,7 @@ function track(
     sampleRate: overrides.sampleRate ?? 48_000,
     bitDepth: overrides.bitDepth ?? 24,
     channels: overrides.channels ?? 2,
-    bitrate: overrides.bitrate ?? 1_240_000,
+    bitrate: overrides.bitrate ?? 1_240,
     artworkKey: overrides.artworkKey ?? null,
     addedAt: overrides.addedAt ?? 1_788_201_600,
     lastPlayed: overrides.lastPlayed ?? null,

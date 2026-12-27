@@ -7,6 +7,9 @@ describe("next lyric prefetch target", () => {
     const source = snapshot();
     expect(nextLyricsPrefetchTrackId(source)).toBe("track-2");
 
+    source.loopRange = [1000, 2000];
+    expect(nextLyricsPrefetchTrackId(source)).toBeNull();
+    source.loopRange = undefined;
     source.currentTrack = source.queue[2];
     source.currentIndex = 2;
     expect(nextLyricsPrefetchTrackId(source)).toBeNull();

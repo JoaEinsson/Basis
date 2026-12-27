@@ -128,6 +128,18 @@ Exit: format/device matrix, transitions, volume/clipping behavior, bypass,
 and continuous playback under load pass on Windows and the modest Linux target.
 No claims of exclusive or bit-perfect output without independent verification.
 
+### V1.8 — Playback and lyrics
+
+1. Now Playing layouts, cover palette, transitions and immersive full screen.
+2. Word timing, local translations, line search, typography and instrumental breaks.
+3. Floating lyrics, click-through and a separate presentation display.
+4. Local LRC import, synchronization editor, drift correction and export.
+5. Playback preview, waveform, A–B loop, bookmarks and track information.
+6. Optional live audio visualization, frame limits and reduced motion.
+
+Verify offline, invalid input, restart, playback continuity, window lifecycle,
+keyboard navigation and resource use on both supported platforms.
+
 ## Outside this program
 
 Streaming services, accounts/cloud sync, recommendation radio, automatic online

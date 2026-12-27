@@ -1,6 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useMemo,
+  type CSSProperties,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowLeft,
+  Fullscreen,
+  Minimize,
+  SlidersHorizontal,
+  TextSearch,
+  FilePenLine,
   Captions,
   X,
   EyeOff,
@@ -35,6 +47,23 @@ import type {
   LyricsSearchQuery,
 } from "../lib/types";
 
+import {
+  Ambient,
+  Interlude,
+  NextHint,
+  Visualizer,
+  Words,
+  useImmersion,
+} from "../components/listening/Stage";
+import { Tools, TrackInfo, type Panel } from "../components/listening/Tools";
+import {
+  lineIndex,
+  translationsFor,
+  useOptions,
+  usePreview,
+  useSheet,
+} from "../components/listening/model";
+
 export function NowPlaying() {
   const navigate = useNavigate();
   const player = usePlayer();
@@ -42,6 +71,29 @@ export function NowPlaying() {
   const visible = useWindowVisible() && !mini;
   const { snapshot } = player;
   const track = snapshot?.currentTrack?.track;
+  const options = useOptions();
+  const [previous, setPrevious] = useState(track);
+  const [leaving, setLeaving] = useState<typeof track>();
+  if (previous?.id !== track?.id) {
+    setPrevious(track);
+    setLeaving(
+      track &&
+        previous &&
+        document.documentElement.dataset.themeReducedMotion !== "true" &&
+        !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+        ? previous
+        : undefined,
+    );
+  }
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = window.setTimeout(() => setLeaving(undefined), 1500);
+    return () => clearTimeout(timer);
+  }, [leaving]);
+  const sheet = useSheet(track?.id);
+  const immersion = useImmersion(Boolean(track) && !mini);
+  const [zoom, setZoom] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
   const [resolution, setResolution] = useState<LyricsResolution | null>(null);
   const [lyricsError, setLyricsError] = useState<string | null>(null);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
@@ -96,6 +148,7 @@ export function NowPlaying() {
               path === ".musiclib/lyrics/" + lrc ||
               path ===
                 ".musiclib/lyrics/preferences/" + track.relPath + ".json" ||
+              path.startsWith(".musiclib/lyrics/listening/") ||
               path === ".musiclib/lyrics",
           )
         )
@@ -155,22 +208,96 @@ export function NowPlaying() {
     };
   }, [requestVersion, track?.id, visible, lyricsVisible]);
 
-  const activeLine = useProgress(visible && lyricsVisible, (ms) => {
-    const lines = resolution?.document?.lines ?? [];
-    const position = ms - (resolution?.offsetMs ?? 0);
-    let low = 0,
-      high = lines.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (lines[mid].timestampMs <= position) low = mid + 1;
-      else high = mid;
-    }
-    return low - 1;
-  });
-
+  const lines = resolution?.document?.lines;
+  const offset = resolution?.offsetMs ?? 0;
+  const translations = useMemo(
+    () => translationsFor(lines ?? [], sheet.data?.translations ?? []),
+    [lines, sheet.data?.translations],
+  );
+  const activeLine = useProgress(visible && lyricsVisible, (ms) =>
+    lineIndex(lines ?? [], ms - offset),
+  );
+  // Page very long transcripts. Keep the current line and its neighbours
+  // mounted even when automatic follow crosses a page boundary.
+  const page = 160;
+  const [manualPage, setManualPage] = useState(0);
+  const playingPage = Math.floor(Math.max(0, activeLine) / page);
+  const pageNumber = following ? playingPage : manualPage;
+  const start = Math.max(0, pageNumber * page - 20);
+  const stop = (pageNumber + 1) * page + 20;
+  const stopFollowing = () => {
+    if (following) setManualPage(playingPage);
+    setFollowing(false);
+  };
+  const browsePage = (index: number) => {
+    setManualPage(index);
+    setFollowing(false);
+    if (lyricsScrollRef.current) lyricsScrollRef.current.scrollTop = 0;
+  };
   const instrumental = resolution?.document?.instrumental === true;
   const showLyrics = lyricsVisible && !instrumental;
   const trackId = track?.id ?? null;
+  const centered = showLyrics && options.layout === "focus";
+  const alignment =
+    options.align === "auto" ? (centered ? "center" : "left") : options.align;
+  const seekLine = (i: number) => {
+    const line = lines?.[i];
+    if (!line) return;
+    setFollowing(true);
+    void player.seek(
+      Math.max(
+        0,
+        Math.min(
+          snapshot?.durationMs || track?.durationMs || Infinity,
+          line.timestampMs + offset,
+        ),
+      ),
+    );
+  };
+  useEffect(() => {
+    setPanel(null);
+    setZoom(false);
+  }, [trackId]);
+  useEffect(() => {
+    usePreview.setState({
+      trackId: trackId ?? undefined,
+      lines: showLyrics ? (lines ?? []) : [],
+      offset,
+    });
+  }, [trackId, showLyrics, lines, offset]);
+  useEffect(() => {
+    if (!visible || !showLyrics || !lines?.length) return;
+    const keys = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        !event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        document.querySelector('[role="dialog"],[role="menu"]') ||
+        (event.target instanceof HTMLElement &&
+          event.target.closest("input,textarea,select,[contenteditable]"))
+      )
+        return;
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        seekLine(
+          Math.min(
+            lines.length - 1,
+            Math.max(0, activeLine + (event.key === "ArrowUp" ? -1 : 1)),
+          ),
+        );
+      }
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  });
+  useEffect(() => {
+    const change = (e: StorageEvent) => {
+      if (e.key === "basis.listening.changed") setRequestVersion((v) => v + 1);
+    };
+    window.addEventListener("storage", change);
+    return () => window.removeEventListener("storage", change);
+  }, []);
   const requestTrack = useRef(trackId);
   useLayoutEffect(() => {
     requestTrack.current = trackId;
@@ -252,6 +379,9 @@ export function NowPlaying() {
     showLyrics,
     resolution?.document,
     resolution?.offsetMs,
+    options,
+    centered,
+    translations,
   ]);
 
   useLayoutEffect(() => {
@@ -265,9 +395,51 @@ export function NowPlaying() {
 
     if (artworkTrackIdRef.current !== trackId) {
       artworkTrackIdRef.current = trackId;
+      const origin = usePreview.getState().origin;
+      if (
+        origin?.id === trackId &&
+        performance.now() - origin.now < 1400 &&
+        nextPosition.width &&
+        artwork.animate &&
+        document.documentElement.dataset.themeReducedMotion !== "true" &&
+        !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      ) {
+        const root = getComputedStyle(document.documentElement);
+        artwork.animate(
+          [
+            {
+              transformOrigin: "0 0",
+              transform:
+                "translate(" +
+                (origin.box.left - nextPosition.left) +
+                "px," +
+                (origin.box.top - nextPosition.top) +
+                "px) scale(" +
+                origin.box.width / nextPosition.width +
+                ")",
+            },
+            { transformOrigin: "0 0", transform: "none" },
+          ],
+          {
+            duration: cssDurationMs(
+              root.getPropertyValue("--mv-motion-shared-artwork"),
+              320,
+            ),
+            easing:
+              root.getPropertyValue("--mv-motion-easing-spring-soft").trim() ||
+              "ease",
+          },
+        );
+        usePreview.setState({ origin: undefined });
+      }
       return;
     }
-    if (!previousPosition || typeof section.animate !== "function") return;
+    if (
+      !previousPosition?.width ||
+      !nextPosition.width ||
+      typeof section.animate !== "function"
+    )
+      return;
 
     const deltaX = previousPosition.left - nextPosition.left;
     const deltaY = previousPosition.top - nextPosition.top;
@@ -306,7 +478,7 @@ export function NowPlaying() {
       },
       { once: true },
     );
-  }, [showLyrics, trackId]);
+  }, [showLyrics, trackId, centered]);
 
   if (!snapshot || !track) {
     return (
@@ -385,15 +557,79 @@ export function NowPlaying() {
   };
 
   return (
-    <article className="page now-playing-view">
-      <div className="now-playing-toolbar">
-        <Button
-          className="back-context"
-          variant="text"
-          onClick={() => navigate(-1)}
+    <article
+      className="page now-playing-view"
+      data-centered={centered || undefined}
+      data-align={alignment}
+      data-soft={(options.blur && following) || undefined}
+      style={
+        {
+          "--lyric-scale": options.scale,
+          "--lyric-font": "var(--mv-font-" + options.font + ")",
+          "--lyric-spacing": options.spacing,
+          "--lyric-weight": "var(--mv-font-weight-" + options.weight + ")",
+        } as CSSProperties
+      }
+    >
+      <Ambient
+        art={track.artworkKey}
+        playing={visible && snapshot.status === "playing"}
+        backdrop={centered}
+      />
+      {zoom && (
+        <Dialog
+          className="stage-dialog cover-zoom"
+          ariaLabel="Album artwork"
+          origin="center"
+          onClose={() => setZoom(false)}
         >
-          <ArrowLeft aria-hidden="true" size={17} /> Back
-        </Button>
+          <button aria-label="Close artwork" onClick={() => setZoom(false)}>
+            <ArtworkPlaceholder
+              priority
+              title={title}
+              dimension={512}
+              artworkKey={track.artworkKey}
+            />
+          </button>
+        </Dialog>
+      )}
+      {panel && (
+        <Tools
+          key={track.id}
+          initial={panel}
+          close={() => {
+            if (requestTrack.current === track.id) setPanel(null);
+          }}
+          sheet={sheet}
+          resolution={resolution}
+          index={activeLine}
+          seek={seekLine}
+          show={(value) => {
+            if (requestTrack.current === track.id)
+              setManualLyricsVisibility(value);
+          }}
+          showLyrics={showLyrics}
+          refresh={() => {
+            if (requestTrack.current === track.id)
+              setRequestVersion((v) => v + 1);
+          }}
+        />
+      )}
+
+      <div className="now-playing-toolbar">
+        {!immersion.full && (
+          <Button
+            className="back-context"
+            variant="text"
+            onClick={() => navigate(-1)}
+          >
+            <ArrowLeft aria-hidden="true" size={17} /> Back
+          </Button>
+        )}
+        <NextHint />
+        {immersion.error && (
+          <InlineStatus tone="error">{immersion.error}</InlineStatus>
+        )}
         {(player.error || snapshot.error) && (
           <InlineStatus tone="error">
             {player.error ?? snapshot.error}
@@ -402,63 +638,107 @@ export function NowPlaying() {
         {!player.error && !snapshot.error && snapshot.status === "loading" && (
           <InlineStatus>Loading track…</InlineStatus>
         )}
-        {instrumental ? (
-          <Button
-            className="lyrics-visibility-toggle"
-            disabled
-            aria-label="Lyrics unavailable for instrumental track"
-          >
-            <Music2 aria-hidden="true" size={16} /> Instrumental
-          </Button>
-        ) : (
-          !showLyrics && (
-            <IconButton
+        <div className="stage-actions">
+          {instrumental ? (
+            <Button
               className="lyrics-visibility-toggle"
-              variant="text"
-              ref={visibilityControl}
-              title="Show lyrics"
-              aria-label="Show lyrics"
-              aria-expanded={false}
-              onClick={() => {
-                setFollowing(true);
-                setManualLyricsVisibility(true);
-              }}
+              disabled
+              aria-label="Lyrics unavailable for instrumental track"
             >
-              <Captions aria-hidden="true" size={22} />
-            </IconButton>
-          )
-        )}
+              <Music2 aria-hidden="true" size={16} /> Instrumental
+            </Button>
+          ) : (
+            !showLyrics && (
+              <IconButton
+                className="lyrics-visibility-toggle"
+                variant="text"
+                ref={visibilityControl}
+                title="Show lyrics"
+                aria-label="Show lyrics"
+                aria-expanded={false}
+                onClick={() => {
+                  setFollowing(true);
+                  setManualLyricsVisibility(true);
+                }}
+              >
+                <Captions aria-hidden="true" size={22} />
+              </IconButton>
+            )
+          )}
+          <TrackInfo track={track} device={snapshot.outputDevice} />
+          <IconButton
+            variant="text"
+            aria-label="Now Playing options"
+            title="Now Playing options"
+            onClick={() => setPanel("View")}
+          >
+            <SlidersHorizontal size={18} />
+          </IconButton>
+          <IconButton
+            variant="text"
+            aria-label={immersion.full ? "Exit full screen" : "Full screen"}
+            title={immersion.full ? "Exit full screen" : "Full screen"}
+            onClick={() => void immersion.toggle()}
+          >
+            {immersion.full ? <Minimize size={19} /> : <Fullscreen size={19} />}
+          </IconButton>
+        </div>
       </div>
       <div
         className="now-playing-layout"
         data-artwork-only={!showLyrics || undefined}
       >
-        <section
-          key={track.id}
-          ref={trackSectionRef}
-          className="now-playing-track"
-          aria-labelledby="now-playing-title"
-        >
-          <ArtworkPlaceholder
-            priority
-            className="now-playing-artwork"
-            dimension={512}
-            title={title}
-            artworkKey={track.artworkKey}
-            seed={track.relPath}
-          />
-          <div
-            className="now-playing-metadata"
-            title={snapshot.outputDevice ?? undefined}
-          >
-            <h1 id="now-playing-title" title={title}>
-              {title}
-            </h1>
-            <p>{track.artist ?? "Unknown artist"}</p>
-            <p>{track.album ?? "Unknown album"}</p>
-            {snapshot.outputDevice && <small>{snapshot.outputDevice}</small>}
-          </div>
-        </section>
+        {[leaving, track].map((item, i) => {
+          if (!item) return null;
+          const outgoing = i === 0;
+          const caption = displayTrackTitle(item.title, item.relPath);
+          return (
+            <section
+              key={item.id}
+              ref={outgoing ? undefined : trackSectionRef}
+              aria-hidden={outgoing || undefined}
+              inert={outgoing || undefined}
+              data-leaving={outgoing || undefined}
+              onAnimationEnd={(e) => {
+                if (outgoing && e.target === e.currentTarget)
+                  setLeaving(undefined);
+              }}
+              className="now-playing-track"
+              aria-labelledby={outgoing ? undefined : "now-playing-title"}
+            >
+              <button
+                className="stage-cover"
+                aria-label="Enlarge artwork"
+                onClick={() => setZoom(true)}
+                disabled={!item.artworkKey}
+              >
+                <ArtworkPlaceholder
+                  priority
+                  className="now-playing-artwork"
+                  dimension={512}
+                  title={caption}
+                  artworkKey={item.artworkKey}
+                  seed={item.relPath}
+                />
+              </button>
+              <div
+                className="now-playing-metadata"
+                title={snapshot.outputDevice ?? undefined}
+              >
+                <h1
+                  id={outgoing ? undefined : "now-playing-title"}
+                  title={caption}
+                >
+                  {caption}
+                </h1>
+                <p>{item.artist ?? "Unknown artist"}</p>
+                <p>{item.album ?? "Unknown album"}</p>
+                {!outgoing && visible && !centered && <Visualizer />}
+              </div>
+            </section>
+          );
+        })}
+        {visible && centered && <Visualizer />}
         {showLyrics && (
           <section
             id="now-playing-lyrics"
@@ -493,18 +773,37 @@ export function NowPlaying() {
               >
                 <EyeOff size={18} />
               </IconButton>
+              {resolution?.document && !instrumental && (
+                <IconButton
+                  aria-label="Search within lyrics"
+                  title="Search within lyrics"
+                  onClick={() => setPanel("Search")}
+                >
+                  <TextSearch size={18} />
+                </IconButton>
+              )}
               <IconButton
-                aria-label="Find lyrics"
-                title="Find lyrics"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  setSearchOpen(true);
-                  setManualResults(null);
-                  setLyricsActionError(null);
-                }}
+                aria-label="Sync lyrics"
+                title="Sync lyrics"
+                disabled={!sheet.data || loadingLyrics}
+                onClick={() => setPanel("Editor")}
               >
-                <Search size={18} />
+                <FilePenLine size={17} />
               </IconButton>
+              {!sheet.data?.notes.edited && (
+                <IconButton
+                  aria-label="Find lyrics"
+                  title="Find lyrics"
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setSearchOpen(true);
+                    setManualResults(null);
+                    setLyricsActionError(null);
+                  }}
+                >
+                  <Search size={18} />
+                </IconButton>
+              )}
               {!following && resolution?.document?.synced && (
                 <IconButton
                   aria-label="Resume follow"
@@ -514,7 +813,7 @@ export function NowPlaying() {
                   <LocateFixed size={18} />
                 </IconButton>
               )}
-              {resolution?.selection && (
+              {resolution?.selection && !sheet.data?.notes.edited && (
                 <IconButton
                   aria-label="Use automatic match"
                   title="Use automatic match"
@@ -532,7 +831,7 @@ export function NowPlaying() {
                 />
               )}
             </div>
-            {resolution?.selection && (
+            {resolution?.selection && !sheet.data?.notes.edited && (
               <span className="sr-only">
                 Selected LRCLIB match: {resolution.selection.trackName} ·{" "}
                 {resolution.selection.artistName}
@@ -619,11 +918,11 @@ export function NowPlaying() {
               className="lyrics-scroll"
               ref={lyricsScrollRef}
               onWheel={(event) => {
-                if (event.deltaY) setFollowing(false);
+                if (event.deltaY) stopFollowing();
               }}
-              onTouchMove={() => setFollowing(false)}
+              onTouchMove={stopFollowing}
               onPointerDown={(event) => {
-                if (event.target === event.currentTarget) setFollowing(false);
+                if (event.target === event.currentTarget) stopFollowing();
               }}
               onKeyDown={(event) => {
                 if (
@@ -636,7 +935,7 @@ export function NowPlaying() {
                     "End",
                   ].includes(event.key)
                 )
-                  setFollowing(false);
+                  stopFollowing();
               }}
             >
               {loadingLyrics ? (
@@ -648,39 +947,72 @@ export function NowPlaying() {
                 />
               ) : resolution?.document?.synced ? (
                 <div className="synced-lyrics" aria-live="off">
-                  {resolution.document.lines.map((line, index) => (
-                    <button
-                      className="lyrics-line"
-                      data-state={
-                        index === activeLine
-                          ? "active"
-                          : index < activeLine
-                            ? "past"
-                            : "upcoming"
-                      }
-                      aria-current={index === activeLine ? "true" : undefined}
-                      key={`${line.timestampMs}-${index}`}
-                      ref={(element) => {
-                        if (element) lineRefs.current.set(index, element);
-                        else lineRefs.current.delete(index);
-                      }}
-                      type="button"
-                      onClick={() => {
-                        setFollowing(true);
-                        void player.seek(
-                          Math.max(
-                            0,
-                            Math.min(
-                              snapshot.durationMs ?? track.durationMs ?? 0,
-                              line.timestampMs + (resolution.offsetMs ?? 0),
-                            ),
-                          ),
-                        );
-                      }}
+                  {start > 0 && (
+                    <Button
+                      variant="text"
+                      onClick={() => browsePage(pageNumber - 1)}
                     >
-                      {line.text || "♪"}
-                    </button>
-                  ))}
+                      Earlier lines
+                    </Button>
+                  )}
+                  {resolution.document.lines
+                    .slice(start, stop)
+                    .map((line, local) => {
+                      const index = start + local;
+                      return (
+                        <button
+                          className="lyrics-line"
+                          data-distance={Math.min(
+                            4,
+                            Math.abs(index - activeLine),
+                          )}
+                          data-state={
+                            index === activeLine
+                              ? "active"
+                              : index < activeLine
+                                ? "past"
+                                : "upcoming"
+                          }
+                          aria-current={
+                            index === activeLine ? "true" : undefined
+                          }
+                          key={`${line.timestampMs}-${index}`}
+                          ref={(element) => {
+                            if (element) lineRefs.current.set(index, element);
+                            else lineRefs.current.delete(index);
+                          }}
+                          type="button"
+                          onClick={() => seekLine(index)}
+                        >
+                          {index === activeLine && line.words?.length ? (
+                            <Words line={line} offset={offset} />
+                          ) : (
+                            line.text || "♪"
+                          )}
+                          {visible &&
+                            following &&
+                            snapshot.status === "playing" &&
+                            index === Math.max(0, activeLine) && (
+                              <Interlude
+                                lines={lines!}
+                                index={activeLine}
+                                offset={offset}
+                              />
+                            )}
+                          {translations.has(index) && (
+                            <small>{translations.get(index)}</small>
+                          )}
+                        </button>
+                      );
+                    })}
+                  {stop < resolution.document.lines.length && (
+                    <Button
+                      variant="text"
+                      onClick={() => browsePage(pageNumber + 1)}
+                    >
+                      Later lines
+                    </Button>
+                  )}
                 </div>
               ) : resolution?.document?.plainText ? (
                 <div className="plain-lyrics-stack">

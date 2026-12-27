@@ -109,7 +109,7 @@ struct Embedded {
 #[derive(Default)]
 struct Lookup {
     gate: Mutex<()>,
-    foreground: AtomicU64,
+    foreground: [AtomicU64; 4],
 }
 
 pub struct LyricsService {
@@ -121,7 +121,8 @@ pub struct LyricsService {
     embedded: Mutex<VecDeque<Embedded>>,
     lookups: Mutex<HashMap<String, Weak<Lookup>>>,
     prefetch_generation: AtomicU64,
-    visible_request: AtomicU64,
+    visible_request: [AtomicU64; 3],
+    request_serial: AtomicU64,
 }
 
 impl LyricsService {
@@ -159,26 +160,49 @@ impl LyricsService {
             embedded: Default::default(),
             lookups: Default::default(),
             prefetch_generation: AtomicU64::new(0),
-            visible_request: AtomicU64::new(0),
+            visible_request: Default::default(),
+            request_serial: AtomicU64::new(0),
         })
     }
 
-    pub fn begin_visible(&self, id: u32) {
-        self.visible_request.store(u64::from(id), Ordering::SeqCst);
+    // Each WebView starts its own JS counter. Include a generation so a reopened
+    // display cannot accidentally reactivate an old request for a different song.
+    fn slot(label: &str) -> usize {
+        match label {
+            "floating" => 1,
+            "presentation" => 2,
+            _ => 0,
+        }
     }
-
-    pub fn cancel_visible(&self, id: u32) {
-        let _ = self.visible_request.compare_exchange(
-            u64::from(id),
-            0,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        );
+    pub fn begin_visible(&self, label: &str, id: u32) -> u64 {
+        let slot = Self::slot(label);
+        let generation = self.request_serial.fetch_add(1, Ordering::SeqCst) & 0x3fff_ffff;
+        let request = (generation << 34) | ((slot as u64) << 32) | u64::from(id);
+        self.visible_request[slot].store(request, Ordering::SeqCst);
+        request
     }
-
+    pub fn cancel_visible(&self, label: &str, id: u32) {
+        let slot = &self.visible_request[Self::slot(label)];
+        let _ = slot.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |active| {
+            (active as u32 == id).then_some(0)
+        });
+    }
+    pub fn close_display(&self, label: &str) {
+        self.visible_request[Self::slot(label)].store(0, Ordering::SeqCst);
+    }
     fn is_visible(&self, request: u64) -> bool {
         request == u64::MAX
-            || (request != 0 && self.visible_request.load(Ordering::SeqCst) == request)
+            || (request != 0
+                && self
+                    .visible_request
+                    .get(((request >> 32) & 3) as usize)
+                    .is_some_and(|active| active.load(Ordering::SeqCst) == request))
+    }
+    fn has_consumer(&self, lookup: &Lookup) -> bool {
+        lookup
+            .foreground
+            .iter()
+            .any(|request| self.is_visible(request.load(Ordering::SeqCst)))
     }
 
     // Explicit selection resets are independent of the current page request.
@@ -216,6 +240,21 @@ impl LyricsService {
                 )),
             ),
         };
+        if let Ok(sheet) = super::notes::notes_at(root, track, None) {
+            if !sheet.lines.is_empty() {
+                return Ok(decorate_resolution(
+                    LyricsResolution::found(LyricsDocument {
+                        source: LyricsSource::Portable,
+                        synced: true,
+                        instrumental: false,
+                        lines: sheet.lines,
+                        plain_text: None,
+                    }),
+                    preference.as_ref(),
+                    preference_warning.as_deref(),
+                ));
+            }
+        }
         if let Some(selected) = preference
             .as_ref()
             .and_then(|value| value.selected.as_ref())
@@ -265,7 +304,7 @@ impl LyricsService {
             ));
         }
         let lookup = self.lookup(&cache_key)?;
-        lookup.foreground.store(request, Ordering::SeqCst);
+        lookup.foreground[((request >> 32) & 3) as usize].store(request, Ordering::SeqCst);
         let _gate = lookup
             .gate
             .lock()
@@ -275,7 +314,7 @@ impl LyricsService {
             Some(entry) => entry,
             None => {
                 let entry = self.fetch_automatic(track, None, &lookup)?;
-                if self.is_visible(lookup.foreground.load(Ordering::SeqCst)) {
+                if self.has_consumer(&lookup) {
                     let _ = self.store_cache_entry(entry.clone());
                 }
                 entry
@@ -464,9 +503,10 @@ impl LyricsService {
     pub fn prefetch(&self, root: &Path, track: &TrackDto, generation: u64) -> Result<bool, String> {
         self.ensure_prefetch_current(Some(generation))?;
         let audio_path = resolve_inside_root(root, &track.rel_path)?;
-        if read_preference(root, track)?
-            .and_then(|value| value.selected)
-            .is_some()
+        if !super::notes::notes_at(root, track, None)?.lines.is_empty()
+            || read_preference(root, track)?
+                .and_then(|value| value.selected)
+                .is_some()
             || resolve_local(self, root, &audio_path, &track.rel_path)?.is_some()
         {
             return Ok(false);
@@ -482,9 +522,7 @@ impl LyricsService {
             return Ok(false);
         }
         let entry = self.fetch_automatic(track, Some(generation), &lookup)?;
-        if !self.prefetch_is_current(generation)
-            && !self.is_visible(lookup.foreground.load(Ordering::SeqCst))
-        {
+        if !self.prefetch_is_current(generation) && !self.has_consumer(&lookup) {
             return Ok(false);
         }
         self.store_cache_entry(entry)?;
@@ -498,7 +536,7 @@ impl LyricsService {
         lookup: &Lookup,
     ) -> Result<ProviderCacheEntry, String> {
         let current = || {
-            if self.is_visible(lookup.foreground.load(Ordering::SeqCst)) {
+            if self.has_consumer(lookup) {
                 Ok(())
             } else if generation.is_none() {
                 Err("Lyrics request was superseded".to_owned())
@@ -1351,6 +1389,77 @@ mod tests {
     }
 
     #[test]
+    fn edits_override_a_sidecar_without_changing_it_and_require_a_current_revision() {
+        use crate::lyrics::notes::{notes_at, Bookmark, ListeningNotes};
+        let root = tempfile::tempdir().unwrap();
+        let t = track();
+        let path = root.path().join(&t.rel_path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"fixture").unwrap();
+        fs::write(path.with_extension("lrc"), "[00:00]Original").unwrap();
+        let notes = ListeningNotes {
+            edited: Some("[00:01]Edited".into()),
+            translation: Some("[00:01]Local".into()),
+            bookmarks: vec![Bookmark {
+                label: "Intro".into(),
+                position_ms: 1,
+                lyric: false,
+            }],
+            ..Default::default()
+        };
+        let saved = notes_at(root.path(), &t, Some(notes.clone())).unwrap();
+        let mut rebuilt = t.clone();
+        rebuilt.id = Uuid::new_v4();
+        assert_eq!(
+            notes_at(root.path(), &rebuilt, None)
+                .unwrap()
+                .notes
+                .bookmarks[0]
+                .label,
+            "Intro"
+        );
+        rebuilt.duration_ms = Some(777777.);
+        assert!(notes_at(root.path(), &rebuilt, None)
+            .unwrap()
+            .lines
+            .is_empty());
+        assert!(notes_at(root.path(), &t, Some(notes)).is_err());
+        assert_eq!(
+            notes_at(root.path(), &t, None).unwrap().translations[0].text,
+            "Local"
+        );
+        let service = LyricsService::with_base_url("http://127.0.0.1:1").unwrap();
+        assert_eq!(
+            service
+                .resolve(root.path(), &t, false)
+                .unwrap()
+                .document
+                .unwrap()
+                .lines[0]
+                .text,
+            "Edited"
+        );
+        let mut reset = saved.notes;
+        reset.edited = None;
+        notes_at(root.path(), &t, Some(reset)).unwrap();
+        assert_eq!(
+            service
+                .resolve(root.path(), &t, false)
+                .unwrap()
+                .document
+                .unwrap()
+                .lines[0]
+                .text,
+            "Original"
+        );
+        let dir = root.path().join(".musiclib/lyrics/listening");
+        let file = fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
+        fs::write(&file, "future").unwrap();
+        assert!(notes_at(root.path(), &t, Some(ListeningNotes::default())).is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), "future");
+    }
+
+    #[test]
     fn synced_provider_result_is_preferred_over_plain_text() {
         let document = document_from_result(&result()).unwrap().unwrap();
         assert_eq!(document.source, LyricsSource::Lrclib);
@@ -1534,6 +1643,23 @@ mod tests {
     }
 
     #[test]
+    fn independent_display_requests_share_work_until_the_last_view_leaves() {
+        let service = LyricsService::with_base_url("http://127.0.0.1:1").unwrap();
+        let lookup = service.lookup("demo").unwrap();
+        for (slot, label) in ["main", "floating", "presentation"].iter().enumerate() {
+            let id = service.begin_visible(label, 1);
+            lookup.foreground[slot].store(id, std::sync::atomic::Ordering::SeqCst);
+        }
+        service.cancel_visible("main", 1);
+        service.close_display("floating");
+        assert!(service.has_consumer(&lookup));
+        service.close_display("presentation");
+        assert!(!service.has_consumer(&lookup));
+        service.begin_visible("presentation", 1);
+        assert!(!service.has_consumer(&lookup));
+    }
+
+    #[test]
     fn concurrent_prefetch_and_foreground_share_one_http_lookup() {
         use std::{
             io::{Read, Write},
@@ -1577,10 +1703,7 @@ mod tests {
             assert!(bytes[..n].starts_with(b"GET /api/get"));
             let foreground = scope.spawn(|| service.resolve(root, &track, true));
             let key = super::automatic_cache_key(&track).unwrap();
-            while service
-                .lookup(&key)
-                .unwrap()
-                .foreground
+            while service.lookup(&key).unwrap().foreground[3]
                 .load(std::sync::atomic::Ordering::SeqCst)
                 == 0
             {
@@ -1625,9 +1748,9 @@ mod tests {
             root.join("cache.json"),
         )
         .unwrap();
-        service.begin_visible(1);
+        let first = service.begin_visible("main", 1);
         std::thread::scope(|scope| {
-            let request = scope.spawn(|| service.resolve_visible(root, &track, true, 1));
+            let request = scope.spawn(|| service.resolve_visible(root, &track, true, first));
             let timeout = Instant::now() + Duration::from_secs(5);
             let mut stream = loop {
                 if let Ok((stream, _)) = server.accept() {
@@ -1641,9 +1764,9 @@ mod tests {
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
             assert!(stream.read(&mut [0; 2048]).unwrap() > 0);
-            service.begin_visible(2);
-            service.cancel_visible(1);
-            assert!(service.is_visible(2));
+            let second = service.begin_visible("main", 2);
+            service.cancel_visible("main", 1);
+            assert!(service.is_visible(second));
             write!(
                 stream,
                 "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

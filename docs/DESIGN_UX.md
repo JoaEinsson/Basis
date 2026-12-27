@@ -532,7 +532,27 @@ Now Playing replaces the main canvas; it is not a modal. At wide desktop sizes:
   artwork and track metadata are centered in the available main canvas with no
   empty lyric column;
 - a clear Back action restores the source page exactly;
-- the bottom transport remains visible.
+- the bottom transport remains visible in the standard layout.
+
+### Immersive playback and displays
+
+Now Playing options group layout and effects under View, typography and local
+files under Lyrics, loops and saved moments under Tools, and auxiliary windows
+under Displays. Cover and lyrics is the default layout. Cover only centers the
+record. Centered lyrics uses a subdued cover behind the text. Activating the
+cover opens the full artwork without leaving playback.
+
+Full screen hides the app header. After 3.2 seconds of inactivity the transport,
+pointer and tools fade out. Movement, focus and keyboard input reveal them.
+Escape dismisses the foreground dialog or exits full screen. Floating lyrics
+can show one or two lines, stay above other windows or ignore clicks. Restore
+clicks from Displays. The presentation window uses another monitor when one
+is available. It can also run as a regular window.
+
+Waveform, next-track hints, distant-line blur and live visualization start
+off. The timeline previews the time and any already loaded synchronized line.
+The visualizer pauses when playback stops, the window is hidden, mini-player
+is active or reduced motion is requested.
 
 ### Lyrics states
 
@@ -550,6 +570,14 @@ Synchronized lyrics:
 - wrap each line inside the available column and never introduce a horizontal
   lyric scrollbar; unusually long words use safe overflow wrapping;
 - allow a timestamped line to seek when supported;
+- use Alt+Up and Alt+Down for the preceding and following lines. Local search
+  seeks to matching timed lines. These actions apply the current offset;
+- emphasize individual words only when the LRC supplies their timestamps.
+  Imported translations sit below matching lines. Dots signal long gaps;
+- in Sync lyrics, Ctrl+Enter stamps the cursor line and advances the caret.
+  Shift adjusts the whole draft. End drift changes timing progressively from
+  the first line to the last. Save lyrics stores an override. Restore original
+  asks for confirmation before removing it;
 - suspend follow mode during manual scrolling;
 - resume follow mode after a documented interaction timeout or explicit
   follow control, without snapping violently.
