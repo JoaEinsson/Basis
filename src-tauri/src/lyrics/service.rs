@@ -183,9 +183,11 @@ impl LyricsService {
     }
     pub fn cancel_visible(&self, label: &str, id: u32) {
         let slot = &self.visible_request[Self::slot(label)];
-        let _ = slot.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |active| {
-            (active as u32 == id).then_some(0)
-        });
+        let active = slot.load(Ordering::SeqCst);
+        if active as u32 == id {
+            // Only clear the observed generation, even if a reopened view reuses the ID.
+            let _ = slot.compare_exchange(active, 0, Ordering::SeqCst, Ordering::SeqCst);
+        }
     }
     pub fn close_display(&self, label: &str) {
         self.visible_request[Self::slot(label)].store(0, Ordering::SeqCst);
@@ -1650,6 +1652,8 @@ mod tests {
             let id = service.begin_visible(label, 1);
             lookup.foreground[slot].store(id, std::sync::atomic::Ordering::SeqCst);
         }
+        service.cancel_visible("main", 2);
+        assert!(service.is_visible(lookup.foreground[0].load(std::sync::atomic::Ordering::SeqCst)));
         service.cancel_visible("main", 1);
         service.close_display("floating");
         assert!(service.has_consumer(&lookup));

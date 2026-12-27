@@ -1,7 +1,9 @@
 # Current status
 
-[0.8.0](releases/0.8.0.md) is prepared for V1.8. The latest local tag is
-[v0.7.2](releases/0.7.2.md).
+The first [v0.8.0](releases/0.8.0.md) build stopped at Clippy. The lyrics
+cancellation fix passed all-target Clippy with warnings denied, Rust tests
+and release validation locally on Windows with Rust 1.97.1. Retry the tag
+on the corrected commit.
 
 ## V1.8 playback and lyrics
 
