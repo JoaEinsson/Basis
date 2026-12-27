@@ -1184,6 +1184,11 @@ kbd {
   flex: none;
 }
 
+.primary-navigation > .toolbar-insights {
+  flex: none;
+  padding: 0;
+}
+
 .toolbar-playlists svg {
   display: none;
 }

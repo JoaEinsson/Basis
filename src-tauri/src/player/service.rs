@@ -10,13 +10,14 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use uuid::Uuid;
 
 use crate::{
+    app_state::AppState,
     domain::{
-        history::HistoryEvent,
+        history::{HistoryEvent, RECENT_SECONDS},
         player::{
             PlaybackStatus, PlayerErrorEvent, PlayerQueueChangedEvent, PlayerQueueItem,
             PlayerSnapshot, PlayerStateEvent, PlayerTrackChangedEvent, QueueInsertMode, RepeatMode,
@@ -24,6 +25,7 @@ use crate::{
         query::TrackDto,
     },
     index::db::IndexDatabase,
+    library::watcher::{LibraryChangeKind, LibraryChangedEvent},
     local_settings::device_id,
     portable::{
         events::{append_and_project, append_event},
@@ -714,12 +716,10 @@ impl PlayerService {
             if core.status != PlaybackStatus::Playing || core.history_closed {
                 return None;
             }
-            let elapsed_ms = elapsed.as_secs_f64().mul_add(1_000.0, 0.0).min(1_000.0);
-            core.listened_ms += elapsed_ms;
-            core.take_played_event(false)
+            core.account_elapsed(elapsed)
         });
-        if let Some((track, seconds)) = event {
-            if let Err(error) = self.write_history(HistoryEvent::played(&track, seconds)) {
+        if let Some(event) = event {
+            if let Err(error) = self.write_history(app, event) {
                 self.fail(app, error, true);
             }
         }
@@ -731,7 +731,7 @@ impl PlayerService {
             .ok()
             .and_then(|mut core| core.take_played_event(natural_completion));
         if let Some((track, seconds)) = event {
-            if let Err(error) = self.write_history(HistoryEvent::played(&track, seconds)) {
+            if let Err(error) = self.write_history(app, HistoryEvent::played(&track, seconds)) {
                 self.fail(app, error, true);
             }
         }
@@ -743,20 +743,40 @@ impl PlayerService {
             .ok()
             .and_then(|mut core| core.take_skipped_event());
         if let Some((track, seconds)) = event {
-            if let Err(error) = self.write_history(HistoryEvent::skipped(&track, seconds)) {
+            if let Err(error) = self.write_history(app, HistoryEvent::skipped(&track, seconds)) {
                 self.fail(app, error, true);
             }
         }
     }
 
-    fn write_history(&self, event: Result<HistoryEvent, String>) -> Result<(), String> {
+    fn write_history(
+        &self,
+        app: &AppHandle,
+        event: Result<HistoryEvent, String>,
+    ) -> Result<(), String> {
         let root = self
             .root()?
             .clone()
             .ok_or_else(|| "No library is attached to the player".to_owned())?;
         let database = self.database()?.clone();
         if let Some(database) = database {
-            append_and_project(&root, &database, self.device_id, event?)?;
+            let saved = append_and_project(&root, &database, self.device_id, event?)?;
+            // A scan can still be running before the filesystem watcher starts.
+            if saved.marks_recent() {
+                if let Some(active) = app
+                    .state::<AppState>()
+                    .active_library()?
+                    .filter(|l| l.root == root)
+                {
+                    let _ = LibraryChangedEvent {
+                        summary: active.summary,
+                        kinds: vec![LibraryChangeKind::Events],
+                        changed_paths: vec![],
+                        error: None,
+                    }
+                    .emit(app);
+                }
+            }
         } else {
             append_event(&root, self.device_id, event?)?;
         }
@@ -878,6 +898,23 @@ impl PlayerService {
 }
 
 impl PlayerCore {
+    fn account_elapsed(&mut self, elapsed: Duration) -> Option<Result<HistoryEvent, String>> {
+        let threshold = RECENT_SECONDS * 1000.0;
+        let before = self.listened_ms;
+        self.listened_ms += (elapsed.as_secs_f64() * 1000.0).min(1000.0);
+        if let Some((track, seconds)) = self.take_played_event(false) {
+            return Some(HistoryEvent::played(&track, seconds));
+        }
+        // A restored checkpoint already includes the time listened before restart.
+        if before < threshold && self.listened_ms >= threshold {
+            return Some(HistoryEvent::recent(
+                &self.current_item()?.track,
+                self.listened_ms / 1000.0,
+            ));
+        }
+        None
+    }
+
     fn reset_listening(&mut self) {
         self.listened_ms = 0.0;
         self.history_closed = false;
@@ -1652,6 +1689,44 @@ mod tests {
     }
 
     #[test]
+    fn five_seconds_marks_recent_once_without_closing_history() {
+        use crate::domain::history::HistoryEventType;
+        use std::time::Duration;
+        let source = track(1);
+        let mut core = PlayerCore::default();
+        core.insert_tracks(vec![source.clone()], source.id, QueueInsertMode::Replace)
+            .unwrap();
+        core.duration_ms = 180_000.;
+        core.position_ms = 155_000.;
+        core.listened_ms = 4998.;
+        assert!(core.account_elapsed(Duration::from_millis(1)).is_none());
+        let recent = core
+            .account_elapsed(Duration::from_millis(1))
+            .unwrap()
+            .unwrap();
+        assert_eq!(recent.event_type, HistoryEventType::Recent);
+        assert!(!core.history_closed);
+        assert!(core.account_elapsed(Duration::from_millis(250)).is_none());
+        assert!(core.take_skipped_event().is_some());
+        core.reset_listening();
+        core.listened_ms = 89_900.;
+        assert_eq!(
+            core.account_elapsed(Duration::from_millis(250))
+                .unwrap()
+                .unwrap()
+                .event_type,
+            HistoryEventType::Played
+        );
+        core.reset_listening();
+        core.duration_ms = 3000.;
+        core.listened_ms = 3000.;
+        let (track, seconds) = core.take_played_event(true).unwrap();
+        assert!(super::HistoryEvent::played(&track, seconds)
+            .unwrap()
+            .marks_recent());
+    }
+
+    #[test]
     fn listened_threshold_short_tracks_and_seeks_follow_history_rules() {
         let source = track(1);
         let mut core = PlayerCore::default();
@@ -1821,6 +1896,7 @@ mod tests {
             artwork_key: None,
             added_at: 0.0,
             last_played: None,
+            last_recent: None,
             play_count: 0,
             favorite: false,
         }

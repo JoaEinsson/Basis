@@ -31,7 +31,7 @@ const tracks: TrackDto[] = [
     year: 2026,
     favorite: true,
     playCount: 7,
-    lastPlayed: 1_788_201_600,
+    lastPlayed: 1_788_201_600_000,
     artworkKey: "artwork:glass-signals",
   }),
   track({
@@ -126,11 +126,16 @@ const views: ViewDefinition[] = [
     "track",
     "list",
     false,
-    "lastPlayed",
+    "lastRecent",
   ),
   view("builtin:favorites", "Favorites", "track", "table", false, "title"),
 ];
 
+let pinned = [
+  ...views.filter((view) => view.pin_to_sidebar).map((view) => view.id),
+  "builtin:playlists",
+  "builtin:insights",
+];
 const staticPlaylist: Playlist = {
   type: "static",
   schema_version: 1,
@@ -264,9 +269,16 @@ export function handleFixtureCommand(
     case "library_choose_root":
       return librarySummary();
     case "views_list":
-      return views;
+      return {
+        views: views.map((view) => ({
+          ...view,
+          pin_to_sidebar: pinned.includes(view.id),
+        })),
+        pinned,
+      };
     case "views_set_pinned":
-      return payload.ids ?? [];
+      pinned = payload.ids as string[];
+      return pinned;
     case "views_save":
       return payload.view;
     case "views_duplicate":
@@ -722,6 +734,7 @@ function track(
     artworkKey: overrides.artworkKey ?? null,
     addedAt: overrides.addedAt ?? 1_788_201_600,
     lastPlayed: overrides.lastPlayed ?? null,
+    lastRecent: overrides.lastRecent ?? overrides.lastPlayed ?? null,
     playCount: overrides.playCount ?? 0,
     favorite: overrides.favorite ?? false,
   };

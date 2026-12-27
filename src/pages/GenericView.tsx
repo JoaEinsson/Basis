@@ -86,6 +86,7 @@ const VISIBLE_TRACK_FIELDS: QueryField[] = [
 
 function fieldLabel(field: QueryField) {
   if (field === "addedAt") return "Date added";
+  if (field === "lastRecent") return "Last listened";
   const label = field.replace(/[A-Z]/g, (c) => " " + c.toLowerCase());
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
@@ -1269,7 +1270,13 @@ function PlayableTracks({
         visibleFields={
           entry.layout === "list"
             ? entry.visibleFields.filter((field) =>
-                ["title", "artist", "lastPlayed", "playCount"].includes(field),
+                [
+                  "title",
+                  "artist",
+                  "lastPlayed",
+                  "lastRecent",
+                  "playCount",
+                ].includes(field),
               )
             : entry.visibleFields
         }
@@ -1615,6 +1622,7 @@ function sortFieldsFor(entity: ViewDefinition["entity"]): QueryField[] {
         "duration",
         "addedAt",
         "lastPlayed",
+        "lastRecent",
         "playCount",
       ];
   }

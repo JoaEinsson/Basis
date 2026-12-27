@@ -207,11 +207,9 @@ pub fn append_and_project(
         );
         let relative = &event.track.path;
         let mut connection = database.connect()?;
+        let ms = (order.0 / 1_000_000) as i64;
         let updated = match event.payload {
             HistoryPayload::Seconds { .. } if event.event_type == HistoryEventType::Played => {
-                let ms = order.0 / 1_000_000;
-                let ms =
-                    i64::try_from(ms).unwrap_or(if ms.is_negative() { i64::MIN } else { i64::MAX });
                 let tx = connection.transaction().map_err(|e| e.to_string())?;
                 let added = tx
                     .execute(
@@ -221,7 +219,10 @@ pub fn append_and_project(
                     )
                     .map_err(|e| e.to_string())?;
                 let n = if added == 1 {
-                    tx.execute("UPDATE tracks SET play_count=MIN(play_count+1,4294967295),last_played=MAX(COALESCE(last_played,?1),?1) WHERE rel_path=?2",rusqlite::params![ms,relative]).map_err(|e|e.to_string())?
+                    tx.execute("UPDATE tracks SET play_count=MIN(play_count+1,4294967295),
+                        last_played=MAX(COALESCE(last_played,?1),?1),
+                        last_recent=MAX(COALESCE(last_recent,?1),?1) WHERE rel_path=?2",
+                        rusqlite::params![ms,relative]).map_err(|e|e.to_string())?
                 } else {
                     0
                 };
@@ -230,6 +231,10 @@ pub fn append_and_project(
                 }
                 n
             }
+            HistoryPayload::Seconds { .. } if event.marks_recent() => connection.execute(
+                "UPDATE tracks SET last_recent=MAX(COALESCE(last_recent,?1),?1) WHERE rel_path=?2",
+                rusqlite::params![ms,relative],
+            ).map_err(|e|e.to_string())?,
             HistoryPayload::Favorite { value }
                 if sync
                     .favorites
@@ -263,7 +268,7 @@ pub fn reconcile_history(
     root: &Path,
     database: &IndexDatabase,
     changes: &std::collections::BTreeSet<String>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mut sync = lock_history(database)?;
     if let Some((id, expected)) = sync.own_log {
         let file = format!(".musiclib/events/{id}.jsonl");
@@ -271,10 +276,11 @@ pub fn reconcile_history(
             && changes.contains(&file)
             && stamp(&root.join(file)) == Some(expected)
         {
-            return Ok(());
+            // Local writes already notify the UI after the transaction commits.
+            return Ok(false);
         }
     }
-    rebuild_locked(root, database, &mut sync).map(|_| ())
+    rebuild_locked(root, database, &mut sync).map(|_| true)
 }
 
 pub fn rebuild_projection(root: &Path, database: &IndexDatabase) -> Result<Vec<String>, String> {
@@ -316,15 +322,13 @@ fn rebuild_locked(
         let projection = by_path
             .entry(path.clone())
             .or_insert_with(|| HistoryProjection::new(path.clone()));
+        let millis = (timestamp.unix_timestamp_nanos() / 1_000_000) as i64;
+        if event.marks_recent() {
+            projection.last_recent = Some(projection.last_recent.unwrap_or(millis).max(millis));
+        }
         match (event.event_type, event.payload) {
             (HistoryEventType::Played, HistoryPayload::Seconds { .. }) => {
                 projection.play_count = projection.play_count.saturating_add(1);
-                let millis = timestamp.unix_timestamp_nanos() / 1_000_000;
-                let millis = i64::try_from(millis).unwrap_or(if millis.is_negative() {
-                    i64::MIN
-                } else {
-                    i64::MAX
-                });
                 plays.insert(event.id, (path, millis));
                 projection.last_played = Some(
                     projection
@@ -343,7 +347,10 @@ fn rebuild_locked(
                     projection.favorite = value;
                 }
             }
-            (HistoryEventType::Skipped, HistoryPayload::Seconds { .. }) => {}
+            (
+                HistoryEventType::Skipped | HistoryEventType::Recent,
+                HistoryPayload::Seconds { .. },
+            ) => {}
             _ => unreachable!("validated history event payload"),
         }
         Ok(())
@@ -578,6 +585,70 @@ mod tests {
     }
 
     #[test]
+    fn recents_include_partial_listens_without_changing_history_after_rebuild() {
+        use crate::domain::query::{built_in_views, QueryItems, QueryRequest};
+        use crate::index::query::ReportKind;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        ensure_layout(root).unwrap();
+        let db = IndexDatabase::open(root.join("index.sqlite3")).unwrap();
+        let library = Uuid::new_v4();
+        let device = Uuid::new_v4();
+        let session = db.scan_session(1).unwrap();
+        session.upsert_track(&track(library)).unwrap();
+        session.finish().unwrap();
+        rebuild_projection(root, &db).unwrap();
+        let add = |ts, kind, seconds| {
+            super::append_and_project(
+                root,
+                &db,
+                device,
+                event_at(ts, kind, HistoryPayload::Seconds { seconds }),
+            )
+            .unwrap();
+        };
+        let recent = || {
+            let view = built_in_views()
+                .into_iter()
+                .find(|v| v.id == "builtin:recently-played")
+                .unwrap();
+            let request = QueryRequest {
+                entity: view.entity,
+                query: view.query,
+                sort: view.sort,
+                page: 0,
+                page_size: 5,
+            };
+            let QueryItems::Tracks(rows) = db.execute_query(library, request).unwrap().items else {
+                panic!()
+            };
+            rows
+        };
+        let report = |kind| {
+            db.insights(library, kind, None, 4_000_000_000_000., 0, None)
+                .unwrap()
+        };
+        add("2026-08-30T21:00:00Z", HistoryEventType::Skipped, 4.999);
+        assert!(recent().is_empty());
+        add("2026-08-30T21:01:00Z", HistoryEventType::Recent, 5.);
+        let first = recent()[0].last_recent.unwrap();
+        add("2026-08-30T21:02:00Z", HistoryEventType::Skipped, 95.);
+        for _ in 0..2 {
+            let rows = recent();
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].last_recent.unwrap() > first);
+            assert_eq!((rows[0].play_count, rows[0].last_played), (0, None));
+            assert_eq!(report(ReportKind::History).total, 0);
+            assert!(report(ReportKind::Rankings).albums.is_empty());
+            rebuild_projection(root, &db).unwrap();
+        }
+        add("2026-08-30T21:03:00Z", HistoryEventType::Played, 3.);
+        assert_eq!(recent()[0].last_recent, recent()[0].last_played);
+        assert_eq!(report(ReportKind::History).total, 1);
+        assert_eq!(report(ReportKind::Rankings).albums.len(), 1);
+    }
+
+    #[test]
     fn local_appends_are_incremental_and_external_replacements_reconcile() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -620,7 +691,7 @@ mod tests {
         }
         let path = format!(".musiclib/events/{id}.jsonl");
         let paths = std::collections::BTreeSet::from([path.clone()]);
-        super::reconcile_history(root, &db, &paths).unwrap();
+        assert!(!super::reconcile_history(root, &db, &paths).unwrap());
         let actual = db.history_for_track(&item.rel_path).unwrap();
         let count = || {
             db.insights(
@@ -642,7 +713,7 @@ mod tests {
         assert_eq!(actual, db.history_for_track(&item.rel_path).unwrap());
         assert_eq!(count(), 2);
         fs::write(root.join(path), b"").unwrap();
-        super::reconcile_history(root, &db, &paths).unwrap();
+        assert!(super::reconcile_history(root, &db, &paths).unwrap());
         assert_eq!(count(), 0);
         assert_eq!(
             db.history_for_track(&item.rel_path).unwrap(),

@@ -220,6 +220,7 @@ function track(index: number): TrackDto {
     artworkKey: null,
     addedAt: 0,
     lastPlayed: null,
+    lastRecent: null,
     playCount: 0,
     favorite: false,
   };

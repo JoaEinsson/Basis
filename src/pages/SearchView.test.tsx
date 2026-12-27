@@ -105,7 +105,7 @@ function renderSearch(query: string) {
             choosingLibrary: false,
             chooseLibrary: vi.fn(),
             refreshViews: vi.fn(),
-            replaceViews: vi.fn(),
+            pinned: [],
           }}
         >
           <Routes>

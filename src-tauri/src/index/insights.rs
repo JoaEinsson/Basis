@@ -178,14 +178,14 @@ impl IndexDatabase {
                         report.has_more = true;
                         break;
                     }
-                    let at = row.get::<_, i64>(25).map_err(sql_error)? as f64;
+                    let at = row.get::<_, i64>("played_at").map_err(sql_error)? as f64;
                     report.cursor = Some(HistoryCursor {
                         at,
-                        id: row.get(26).map_err(sql_error)?,
+                        id: row.get("event_id").map_err(sql_error)?,
                     });
                     report.rows.push(ReportRow {
                         track: map_track(row).map_err(sql_error)?,
-                        album_key: row.get(24).map_err(sql_error)?,
+                        album_key: row.get("album_key").map_err(sql_error)?,
                         played_at: Some(at),
                         conflict: false,
                     });
@@ -219,12 +219,12 @@ impl IndexDatabase {
                 report.has_more = true;
                 break;
             }
-            report.total = row.get(27).map_err(sql_error)?;
+            report.total = row.get("total").map_err(sql_error)?;
             report.rows.push(ReportRow {
                 track: map_track(row).map_err(sql_error)?,
-                album_key: row.get(24).map_err(sql_error)?,
-                played_at: row.get(25).map_err(sql_error)?,
-                conflict: row.get(26).map_err(sql_error)?,
+                album_key: row.get("album_key").map_err(sql_error)?,
+                played_at: row.get("at_ms").map_err(sql_error)?,
+                conflict: row.get("conflict").map_err(sql_error)?,
             });
         }
         Ok(report)

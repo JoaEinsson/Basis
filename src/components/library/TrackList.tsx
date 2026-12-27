@@ -150,6 +150,9 @@ export function TrackList({
             visibleFields.includes("lastPlayed") &&
               track.lastPlayed != null &&
               new Date(track.lastPlayed).toLocaleString(),
+            visibleFields.includes("lastRecent") &&
+              track.lastRecent != null &&
+              new Date(track.lastRecent).toLocaleString(),
             visibleFields.includes("playCount") &&
               `${track.playCount} ${track.playCount === 1 ? "play" : "plays"}`,
           ]

@@ -54,7 +54,7 @@ export const commands = {
 	queryParse: (input: string) => typedError<Expr, string>(__TAURI_INVOKE("query_parse", { input })),
 	queryExecute: (request: QueryRequest) => typedError<QueryPage, string>(__TAURI_INVOKE("query_execute", { request })),
 	searchGlobal: (request: SearchRequest, palette: boolean) => typedError<GlobalSearchResults, string>(__TAURI_INVOKE("search_global", { request, palette })),
-	viewsList: () => typedError<ViewDefinition[], string>(__TAURI_INVOKE("views_list")),
+	viewsList: () => typedError<NavigationCatalog, string>(__TAURI_INVOKE("views_list")),
 	viewsSave: (view: ViewDefinition) => typedError<ViewDefinition, string>(__TAURI_INVOKE("views_save", { view })),
 	viewsDuplicate: (sourceId: string, name: string) => typedError<ViewDefinition, string>(__TAURI_INVOKE("views_duplicate", { sourceId, name })),
 	viewsDelete: (id: string) => typedError<null, string>(__TAURI_INVOKE("views_delete", { id })),
@@ -224,7 +224,7 @@ export type HistoryEvent = {
 	payload: HistoryPayload,
 };
 
-export type HistoryEventType = "played" | "skipped" | "favorite_set";
+export type HistoryEventType = "recent" | "played" | "skipped" | "favorite_set";
 
 export type HistoryPayload = ({ seconds: number | null }) & { value?: never } | ({ value: boolean }) & { seconds?: never };
 
@@ -345,6 +345,11 @@ export type NamedSearchResult = {
 	kind: string,
 };
 
+export type NavigationCatalog = {
+	views: ViewDefinition[],
+	pinned: string[],
+};
+
 export type OpenFilesReview = {
 	tracks: TrackDto[],
 	unavailable: string[],
@@ -409,7 +414,7 @@ export type PlaylistCatalog = {
 
 export type PlaylistDraft = { type: "static"; name: string; items: StaticPlaylistItem[] } | { type: "smart"; name: string; query: Expr; sort: QuerySort[] };
 
-export type QueryField = "title" | "artist" | "albumArtist" | "album" | "genre" | "composer" | "year" | "track" | "disc" | "duration" | "codec" | "sampleRate" | "bitDepth" | "channels" | "bitrate" | "path" | "addedAt" | "lastPlayed" | "playCount" | "favorite";
+export type QueryField = "title" | "artist" | "albumArtist" | "album" | "genre" | "composer" | "year" | "track" | "disc" | "duration" | "codec" | "sampleRate" | "bitDepth" | "channels" | "bitrate" | "path" | "addedAt" | "lastPlayed" | "lastRecent" | "playCount" | "favorite";
 
 export type QueryItems = { kind: "tracks"; items: TrackDto[] } | { kind: "albums"; items: AlbumDto[] } | { kind: "artists"; items: ArtistDto[] } | { kind: "folders"; items: FolderDto[] } | { kind: "genres"; items: GenreDto[] };
 
@@ -572,6 +577,7 @@ export type TrackDto = {
 	artworkKey: string | null,
 	addedAt: number | null,
 	lastPlayed: number | null,
+	lastRecent: number | null,
 	playCount: number,
 	favorite: boolean,
 };

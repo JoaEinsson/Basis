@@ -38,7 +38,7 @@ import {
 import type {
   LibraryScanEvent,
   LibrarySummary,
-  ViewDefinition,
+  NavigationCatalog,
 } from "../../lib/types";
 import { useNavigationStore } from "../../stores/navigation";
 import { ThemeProvider } from "../../theme/ThemeProvider";
@@ -60,7 +60,12 @@ import {
   SearchInput,
   Tooltip,
 } from "../ui";
-import { LibraryContext } from "./LibraryContext";
+import {
+  LibraryContext,
+  destinations,
+  navigationItems,
+  type NavigationItem,
+} from "./LibraryContext";
 import { WindowChrome } from "./WindowChrome";
 
 export function AppShell() {
@@ -70,7 +75,10 @@ export function AppShell() {
   const [library, setLibrary] = useState<LibrarySummary | null>(null);
   const [scan, setScan] = useState<LibraryScanEvent | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
-  const [views, setViews] = useState<ViewDefinition[]>([]);
+  const [{ views, pinned }, setCatalog] = useState<NavigationCatalog>({
+    views: [],
+    pinned: [],
+  });
   const [choosingLibrary, setChoosingLibrary] = useState(false);
   const canvasRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -83,7 +91,7 @@ export function AppShell() {
 
   const refreshViews = useCallback(async () => {
     const next = await listViews();
-    setViews(Array.isArray(next) ? next : []);
+    setCatalog(next);
   }, []);
 
   useEffect(() => {
@@ -155,11 +163,8 @@ export function AppShell() {
         } else {
           setLibraryError("Could not restore the music folder.");
         }
-        if (
-          viewResult.status === "fulfilled" &&
-          Array.isArray(viewResult.value)
-        ) {
-          setViews(viewResult.value);
+        if (viewResult.status === "fulfilled") {
+          setCatalog(viewResult.value);
         } else if (viewResult.status === "rejected") {
           setLibraryError("Could not load library navigation.");
         }
@@ -266,7 +271,7 @@ export function AppShell() {
       choosingLibrary,
       chooseLibrary,
       refreshViews,
-      replaceViews: setViews,
+      pinned,
     }),
     [
       chooseLibrary,
@@ -274,13 +279,22 @@ export function AppShell() {
       library,
       libraryError,
       refreshViews,
+      pinned,
       scan,
       views,
     ],
   );
-  const pinnedViews = views.filter((view) => view.pin_to_sidebar);
-  const visibleViews = pinnedViews.slice(0, visibleViewCount);
-  const overflowViews = pinnedViews.slice(visibleViewCount);
+  const pinnedViews = navigationItems(views, pinned, !!library).filter(
+    (view) => view.pin_to_sidebar,
+  );
+  const endInsights = pinnedViews.at(-1)?.id === "builtin:insights";
+  if (endInsights) pinnedViews.pop();
+  const visibleViews = pinnedViews.filter(
+    (view, index) => "path" in view || index < visibleViewCount,
+  );
+  const overflowViews = pinnedViews.filter(
+    (view, index) => !("path" in view) && index >= visibleViewCount,
+  );
   const activeViewId = viewIdForLocation(location.pathname);
   return (
     <LibraryContext.Provider value={context}>
@@ -321,7 +335,6 @@ export function AppShell() {
                   </div>
                   <PinnedNavigation
                     activeViewId={activeViewId}
-                    showPlaylists={!!library}
                     overflowViews={overflowViews}
                     visibleViews={visibleViews}
                     onNavigate={(path) => navigate(path)}
@@ -334,7 +347,7 @@ export function AppShell() {
                           {scan.progress.discovered}
                         </InlineStatus>
                       )}
-                      {library && (
+                      {endInsights && (
                         <Tooltip label="Insights">
                           <NavLink
                             className="toolbar-insights"
@@ -418,6 +431,20 @@ export function AppShell() {
                               <Settings2 aria-hidden="true" size={16} />{" "}
                               Settings
                             </MenuItem>
+                            {library &&
+                              destinations
+                                .filter((item) => !pinned.includes(item.id))
+                                .map((item) => (
+                                  <MenuItem
+                                    key={item.id}
+                                    onClick={() => {
+                                      close();
+                                      navigate(item.path);
+                                    }}
+                                  >
+                                    {item.name}
+                                  </MenuItem>
+                                ))}
                             <DesktopMenuItems close={close} />
                           </>
                         )}
@@ -463,26 +490,21 @@ export function AppShell() {
 
 function PinnedNavigation({
   activeViewId,
-  showPlaylists,
   onNavigate,
   overflowViews,
   visibleViews,
 }: {
   activeViewId: string | null;
-  showPlaylists: boolean;
   onNavigate: (path: string) => void;
-  overflowViews: ViewDefinition[];
-  visibleViews: ViewDefinition[];
+  overflowViews: NavigationItem[];
+  visibleViews: NavigationItem[];
 }) {
   const navigationRef = useRef<HTMLElement>(null);
   const linkRefs = useRef<Array<HTMLAnchorElement | null>>([]);
   const [indicator, setIndicator] = useState({ left: 0, width: 0 });
-  const { pathname } = useLocation();
-  const activeIndex =
-    showPlaylists &&
-    (pathname === "/playlists" || pathname.startsWith("/playlists/"))
-      ? visibleViews.length
-      : visibleViews.findIndex((view) => view.id === activeViewId);
+  const activeIndex = visibleViews.findIndex(
+    (view) => view.id === activeViewId,
+  );
   const overflowActive = overflowViews.some((view) => view.id === activeViewId);
 
   useLayoutEffect(() => {
@@ -523,26 +545,29 @@ function PinnedNavigation({
             linkRefs.current[index] = element;
           }}
           key={view.id}
-          to={viewPath(view.id)}
+          to={"path" in view ? view.path : viewPath(view.id)}
+          className={
+            view.id === "builtin:playlists"
+              ? "toolbar-playlists"
+              : view.id === "builtin:insights"
+                ? "toolbar-insights"
+                : undefined
+          }
+          aria-label={view.name}
           title={view.name}
         >
-          {view.name}
+          {view.id === "builtin:insights" ? (
+            <ChartNoAxesColumn aria-hidden="true" size={19} />
+          ) : view.id === "builtin:playlists" ? (
+            <>
+              <ListMusic aria-hidden="true" size={18} />
+              <span>{view.name}</span>
+            </>
+          ) : (
+            view.name
+          )}
         </NavLink>
       ))}
-      {showPlaylists && (
-        <NavLink
-          className="toolbar-playlists"
-          ref={(element) => {
-            linkRefs.current[visibleViews.length] = element;
-          }}
-          to="/playlists"
-          aria-label="Playlists"
-          title="Playlists"
-        >
-          <ListMusic aria-hidden="true" size={18} />
-          <span>Playlists</span>
-        </NavLink>
-      )}
       {overflowViews.length > 0 && (
         <ToolbarMenu active={overflowActive} ariaLabel="More library Views">
           {(close) => (
@@ -653,6 +678,10 @@ function viewPath(id: string) {
 }
 
 function viewIdForLocation(pathname: string) {
+  const link = destinations.find(
+    (item) => pathname === item.path || pathname.startsWith(item.path + "/"),
+  );
+  if (link) return link.id;
   if (pathname === "/home") return "builtin:home";
   if (!pathname.startsWith("/views/")) return null;
   try {

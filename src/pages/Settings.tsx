@@ -6,7 +6,11 @@ import { LinuxDesktopIntegration } from "../components/settings/LinuxDesktopInte
 import { LyricsSettings } from "../components/settings/LyricsSettings";
 import { DesktopSettings } from "../components/settings/DesktopSettings";
 import { UpdatePanel } from "../components/settings/UpdatePanel";
-import { useLibraryContext } from "../components/shell/LibraryContext";
+import {
+  navigationItems,
+  useLibraryContext,
+  type NavigationItem,
+} from "../components/shell/LibraryContext";
 import { Button, Dialog, DialogActions, Toggle } from "../components/ui";
 import { deleteView, saveView, setPinnedViews } from "../lib/tauri";
 import type { ViewDefinition } from "../lib/types";
@@ -36,6 +40,7 @@ export function Settings() {
     scan,
     libraryError,
     views,
+    pinned: pinnedIds,
     refreshViews,
     chooseLibrary,
     choosingLibrary,
@@ -44,7 +49,8 @@ export function Settings() {
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<ViewDefinition | null>(null);
   const [deleting, setDeleting] = useState<ViewDefinition | null>(null);
-  const pinned = views.filter((view) => view.pin_to_sidebar);
+  const navigation = navigationItems(views, pinnedIds, !!library);
+  const pinned = navigation.filter((view) => view.pin_to_sidebar);
 
   async function persistOrder(ids: string[]) {
     setBusy(true);
@@ -63,7 +69,7 @@ export function Settings() {
     }
   }
 
-  function togglePinned(view: ViewDefinition) {
+  function togglePinned(view: NavigationItem) {
     const ids = pinned.map((candidate) => candidate.id);
     void persistOrder(
       view.pin_to_sidebar
@@ -72,7 +78,7 @@ export function Settings() {
     );
   }
 
-  function movePinned(view: ViewDefinition, direction: -1 | 1) {
+  function movePinned(view: NavigationItem, direction: -1 | 1) {
     const ids = pinned.map((candidate) => candidate.id);
     const index = ids.indexOf(view.id);
     const nextIndex = index + direction;
@@ -215,11 +221,12 @@ export function Settings() {
             </p>
           )}
           <div className="view-settings-list">
-            {views.map((view) => {
+            {navigation.map((view) => {
               const pinnedIndex = pinned.findIndex(
                 (candidate) => candidate.id === view.id,
               );
-              const custom = !view.id.startsWith("builtin:");
+              const custom =
+                "entity" in view && !view.id.startsWith("builtin:");
               return (
                 <div className="view-setting-row" key={view.id}>
                   <span>

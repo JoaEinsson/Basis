@@ -98,7 +98,7 @@ function setup() {
           choosingLibrary: false,
           chooseLibrary: mocks.chooseLibrary,
           refreshViews: vi.fn(),
-          replaceViews: vi.fn(),
+          pinned: [],
         }}
       >
         <PlayerProvider connect={false} initialSnapshot={snapshot}>

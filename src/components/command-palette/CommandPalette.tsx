@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { searchLibrary } from "../../lib/tauri";
 import type { GlobalSearchResults } from "../../lib/types";
 import { useNavigationStore } from "../../stores/navigation";
-import { useLibraryContext } from "../shell/LibraryContext";
+import { destinations, useLibraryContext } from "../shell/LibraryContext";
 import { Badge, Dialog, InlineStatus, SearchInput } from "../ui";
 
 type PaletteItem = {
@@ -89,12 +89,14 @@ export function CommandPalette() {
         ),
       });
     }
-    if (matches("Playlists")) {
+    for (const item of destinations) {
+      if (!matches(item.name) || (!library && item.path === "/insights"))
+        continue;
       result.push({
-        id: "action-playlists",
-        label: "Playlists",
+        id: "action-" + item.path.slice(1),
+        label: item.name,
         detail: "Action",
-        run: closeAnd(() => navigate("/playlists")),
+        run: closeAnd(() => navigate(item.path)),
       });
     }
     for (const view of views.filter((view) => matches(view.name))) {
@@ -148,7 +150,7 @@ export function CommandPalette() {
       });
     }
     return result.slice(0, 16);
-  }, [input, navigate, searchResults, setOpen, views]);
+  }, [input, library, navigate, searchResults, setOpen, views]);
 
   useEffect(() => {
     setActiveIndex((current) =>

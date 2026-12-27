@@ -17,7 +17,7 @@ describe("Basis library empty state", () => {
             choosingLibrary: false,
             chooseLibrary: vi.fn(),
             refreshViews: vi.fn(),
-            replaceViews: vi.fn(),
+            pinned: [],
           }}
         >
           <Onboarding />

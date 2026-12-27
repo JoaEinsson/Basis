@@ -236,7 +236,10 @@ The shell owns a compact top toolbar, optional View toolbar, main canvas,
 optional temporary context pane, and persistent bottom transport. There is no
 permanent left navigation sidebar. The schema v1 `workspace.sidebar` field is a
 compatibility name for the ordered pinned Views displayed in the top toolbar.
-Playlists and Insights are direct library links outside that saved list.
+The same list orders Playlists and Insights, which are direct links and
+do not create query Views. The navigation catalog appends both links for
+older workspaces until the first explicit navigation save sets
+`toolbar_destinations_configured`. Hidden links remain in the app menu.
 The menu and the history shortcut open `/history`. It shares the report
 component with `/insights` and keeps its own period and pagination state.
 
@@ -407,8 +410,14 @@ The deadline is cancelled by process exit. Background track notifications use
 the official Tauri plugin and are opt-in; they never focus or navigate. Media
 control availability is projected into DesktopState, including bridge failure.
 
-Recently Played remains a paginated Query/View Engine projection with last-played
-time and play count. Current-track destinations query the existing album identity
+Recently Played uses the paginated Query/View Engine with `lastRecent`.
+Schema 5 seeds it from `last_played`. The event projection takes the latest
+timestamp from a five-second `recent` event, a skip after at least five
+seconds, or a counted play (including a shorter natural completion).
+Only counted plays affect `lastPlayed`, play counts, history and rankings.
+Local playback changes notify the UI after commit. The watcher suppresses
+the matching local echo and still reconciles external log changes.
+Current-track destinations query the existing album identity
 and primary artist relation; folder navigation uses the existing folder facet.
 
 Native file selection/launch arguments are bounded to 200 audio paths and resolved

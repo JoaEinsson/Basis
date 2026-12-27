@@ -16,8 +16,20 @@ use super::{
 const MAX_VIEW_FILE_BYTES: u64 = 512 * 1024;
 const MAX_PINNED_VIEWS: usize = 128;
 const VIEW_ID_PREFIX: &str = "view:";
+const DESTINATIONS: [&str; 2] = ["builtin:playlists", "builtin:insights"];
+const NAVIGATION_CONFIGURED: &str = "toolbar_destinations_configured";
+
+#[derive(serde::Serialize, specta::Type)]
+pub struct NavigationCatalog {
+    pub views: Vec<ViewDefinition>,
+    pub pinned: Vec<String>,
+}
 
 pub fn load_views(root: &Path) -> Result<Vec<ViewDefinition>, String> {
+    Ok(load_navigation(root)?.views)
+}
+
+pub fn load_navigation(root: &Path) -> Result<NavigationCatalog, String> {
     let workspace = ensure_workspace(root)?;
     let pinned: HashSet<&str> = workspace.sidebar.iter().map(String::as_str).collect();
     let mut views = built_in_views();
@@ -38,7 +50,16 @@ pub fn load_views(root: &Path) -> Result<Vec<ViewDefinition>, String> {
             .map(|index| (0, index))
             .unwrap_or((1, usize::MAX))
     });
-    Ok(views)
+    let mut ids = workspace.sidebar.clone();
+    // Existing workspaces predate the two optional toolbar links.
+    if !workspace.extra.contains_key(NAVIGATION_CONFIGURED) {
+        for id in DESTINATIONS {
+            if !pinned.contains(id) {
+                ids.push(id.to_owned());
+            }
+        }
+    }
+    Ok(NavigationCatalog { views, pinned: ids })
 }
 
 pub fn save_view(root: &Path, view: ViewDefinition) -> Result<ViewDefinition, String> {
@@ -84,7 +105,8 @@ pub fn set_pinned_views(root: &Path, ids: Vec<String>) -> Result<Vec<String>, St
             "Primary navigation may contain at most {MAX_PINNED_VIEWS} Views"
         ));
     }
-    let known: HashSet<String> = load_views(root)?.into_iter().map(|view| view.id).collect();
+    let mut known: HashSet<String> = load_views(root)?.into_iter().map(|view| view.id).collect();
+    known.extend(DESTINATIONS.map(str::to_owned));
     let mut seen = HashSet::new();
     for id in &ids {
         if !known.contains(id) {
@@ -104,6 +126,9 @@ pub fn set_pinned_views(root: &Path, ids: Vec<String>) -> Result<Vec<String>, St
         .collect();
     workspace.sidebar = ids.clone();
     workspace.sidebar.extend(unknown_references);
+    workspace
+        .extra
+        .insert(NAVIGATION_CONFIGURED.into(), true.into());
     write_workspace(root, &workspace)?;
     Ok(ids)
 }
@@ -152,8 +177,9 @@ fn load_custom_views(root: &Path) -> Result<Vec<ViewDefinition>, String> {
 
 fn update_pin_for_view(root: &Path, id: &str, pinned: bool) -> Result<(), String> {
     let mut workspace = ensure_workspace(root)?;
-    workspace.sidebar.retain(|candidate| candidate != id);
-    if pinned {
+    if !pinned {
+        workspace.sidebar.retain(|candidate| candidate != id);
+    } else if !workspace.sidebar.iter().any(|candidate| candidate == id) {
         workspace.sidebar.push(id.to_owned());
     }
     write_workspace(root, &workspace)
@@ -192,6 +218,39 @@ mod tests {
     };
 
     use super::{delete_view, duplicate_view, load_views, save_view, set_pinned_views};
+
+    #[test]
+    fn toolbar_links_default_on_and_keep_explicit_order_and_hidden_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        ensure_layout(root).unwrap();
+        let mut workspace = ensure_workspace(root).unwrap();
+        workspace.sidebar = vec!["builtin:artists".into(), "future:custom".into()];
+        super::write_workspace(root, &workspace).unwrap();
+        assert_eq!(
+            super::load_navigation(root).unwrap().pinned,
+            [
+                "builtin:artists",
+                "future:custom",
+                "builtin:playlists",
+                "builtin:insights"
+            ]
+        );
+        set_pinned_views(
+            root,
+            vec!["builtin:insights".into(), "builtin:artists".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            super::load_navigation(root).unwrap().pinned,
+            ["builtin:insights", "builtin:artists", "future:custom"]
+        );
+        set_pinned_views(root, vec![]).unwrap();
+        assert_eq!(
+            super::load_navigation(root).unwrap().pinned,
+            ["future:custom"]
+        );
+    }
 
     #[test]
     fn custom_views_and_primary_navigation_roundtrip_without_mutating_builtins() {

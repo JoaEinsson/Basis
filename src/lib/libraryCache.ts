@@ -12,6 +12,7 @@ const budget = 8 * 1024 * 1024;
 const historyFields = new Set<QueryField>([
   "playCount",
   "lastPlayed",
+  "lastRecent",
   "favorite",
 ]);
 

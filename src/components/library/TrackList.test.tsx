@@ -122,6 +122,21 @@ describe("TrackList actions", () => {
     expect(screen.queryByText("Artist")).not.toBeInTheDocument();
   });
 
+  it("shows a recent listen before the first counted play", () => {
+    const lastRecent = Date.UTC(2026, 11, 26, 20, 0);
+    render(
+      <TrackList
+        tracks={[
+          { ...fixtureTrack(), lastRecent, lastPlayed: null, playCount: 0 },
+        ]}
+        visibleFields={["title", "lastRecent", "playCount"]}
+      />,
+    );
+    expect(
+      screen.getByText(new Date(lastRecent).toLocaleString() + " · 0 plays"),
+    ).toBeVisible();
+  });
+
   it("announces and styles the current playing track", () => {
     render(
       <TrackList
@@ -159,6 +174,7 @@ function fixtureTrack(id = "track-id", title = "Song"): TrackDto {
     artworkKey: null,
     addedAt: 0,
     lastPlayed: null,
+    lastRecent: null,
     playCount: 0,
     favorite: false,
   };

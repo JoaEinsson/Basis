@@ -245,7 +245,7 @@ export async function searchLibrary(
   );
 }
 
-export async function listViews(): Promise<ViewDefinition[]> {
+export async function listViews() {
   return unwrapResult(await commands.viewsList());
 }
 

@@ -10,7 +10,10 @@ use crate::{
         NamedSearchResult, QueryPage, QueryRequest, SearchRequest, ViewDefinition,
     },
     portable::playlists::load_playlists,
-    portable::views::{delete_view, duplicate_view, load_views, save_view, set_pinned_views},
+    portable::views::{
+        delete_view, duplicate_view, load_navigation, load_views, save_view, set_pinned_views,
+        NavigationCatalog,
+    },
 };
 
 #[tauri::command]
@@ -109,15 +112,23 @@ pub async fn search_global(
 
 #[tauri::command]
 #[specta]
-pub fn views_list(state: State<'_, AppState>) -> Result<Vec<ViewDefinition>, String> {
-    let views = match state.active_library()? {
-        Some(library) => load_views(&library.root)?,
-        None => built_in_views(),
+pub fn views_list(state: State<'_, AppState>) -> Result<NavigationCatalog, String> {
+    let catalog = match state.active_library()? {
+        Some(library) => load_navigation(&library.root)?,
+        None => {
+            let views = built_in_views();
+            let pinned = views
+                .iter()
+                .filter(|v| v.pin_to_sidebar)
+                .map(|v| v.id.clone())
+                .collect();
+            NavigationCatalog { views, pinned }
+        }
     };
-    for view in &views {
+    for view in &catalog.views {
         view.validate()?;
     }
-    Ok(views)
+    Ok(catalog)
 }
 
 #[tauri::command]

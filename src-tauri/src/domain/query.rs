@@ -56,6 +56,7 @@ pub enum QueryField {
     Path,
     AddedAt,
     LastPlayed,
+    LastRecent,
     PlayCount,
     Favorite,
 }
@@ -86,6 +87,7 @@ impl QueryField {
             "path" => Some(Self::Path),
             "addedat" => Some(Self::AddedAt),
             "lastplayed" => Some(Self::LastPlayed),
+            "lastrecent" => Some(Self::LastRecent),
             "playcount" => Some(Self::PlayCount),
             "favorite" => Some(Self::Favorite),
             _ => None,
@@ -113,6 +115,7 @@ impl QueryField {
             | Self::Bitrate
             | Self::AddedAt
             | Self::LastPlayed
+            | Self::LastRecent
             | Self::PlayCount => QueryValueKind::Number,
         }
     }
@@ -274,6 +277,7 @@ pub struct TrackDto {
     pub artwork_key: Option<String>,
     pub added_at: f64,
     pub last_played: Option<f64>,
+    pub last_recent: Option<f64>,
     pub play_count: u32,
     pub favorite: bool,
 }
@@ -486,13 +490,13 @@ pub fn built_in_views() -> Vec<ViewDefinition> {
             icon: Some("history".to_owned()),
             entity: EntityKind::Track,
             query: Expr::Predicate {
-                field: QueryField::LastPlayed,
+                field: QueryField::LastRecent,
                 op: QueryOperator::Gt,
                 value: QueryValue::Number(0.0),
             },
             group_by: Vec::new(),
             sort: vec![QuerySort {
-                field: QueryField::LastPlayed,
+                field: QueryField::LastRecent,
                 direction: SortDirection::Desc,
             }],
             layout: ViewLayout {
@@ -503,7 +507,7 @@ pub fn built_in_views() -> Vec<ViewDefinition> {
                     QueryField::Title,
                     QueryField::Artist,
                     QueryField::Album,
-                    QueryField::LastPlayed,
+                    QueryField::LastRecent,
                     QueryField::PlayCount,
                 ],
             },

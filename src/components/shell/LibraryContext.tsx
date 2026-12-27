@@ -13,8 +13,37 @@ export type LibraryContextValue = {
   choosingLibrary: boolean;
   chooseLibrary: () => Promise<void>;
   refreshViews: () => Promise<void>;
-  replaceViews: (views: ViewDefinition[]) => void;
+  pinned: string[];
 };
+
+export const destinations = [
+  { id: "builtin:playlists", name: "Playlists", path: "/playlists" },
+  { id: "builtin:insights", name: "Insights", path: "/insights" },
+] as const;
+
+export type NavigationItem =
+  | ViewDefinition
+  | ((typeof destinations)[number] & { pin_to_sidebar: boolean });
+
+export function navigationItems(
+  views: ViewDefinition[],
+  pinned: string[],
+  hasLibrary: boolean,
+) {
+  const items = new Map<string, NavigationItem>();
+  for (const view of views) items.set(view.id, view);
+  if (hasLibrary) {
+    for (const item of destinations)
+      items.set(item.id, { ...item, pin_to_sidebar: pinned.includes(item.id) });
+  }
+  const ordered: NavigationItem[] = [];
+  for (const id of pinned) {
+    const item = items.get(id);
+    if (item) ordered.push(item);
+    items.delete(id);
+  }
+  return [...ordered, ...items.values()];
+}
 
 export const LibraryContext = createContext<LibraryContextValue | null>(null);
 

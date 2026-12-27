@@ -50,9 +50,14 @@ here before implementation; listing it in the roadmap does not silently change i
   permanent left sidebar. Search is an entity-aware main-canvas state distinct
   from the command palette. Back/Forward restores navigation; automatic playback
   never steals canvas focus.
-- Playlists and the Insights icon are direct toolbar destinations alongside
-  pinned Views. Listening history has its own page (menu or Ctrl+H). Insights
+- Playlists and the Insights icon default to visible and can be hidden and
+  reordered in Navigation alongside pinned Views. Listening history has its own page (menu or Ctrl+H). Insights
   shows rankings and library reports without repeating the listening log.
+- Recently Played lists each track once after five seconds of actual listening
+  or natural completion, including past skips of at least five seconds.
+  Seeking adds no listening time. D32–D34 still govern Listening history,
+  rankings, lastPlayed and play counts. A portable recent event records the
+  five-second crossing independently of the final played or skipped event.
 - Layout owns structure and transitions. The Theme Engine owns all visual
   treatment through semantic tokens, including motion. Themes are sparse,
   non-executable JSON, with no CSS/JS/HTML or remote URLs.

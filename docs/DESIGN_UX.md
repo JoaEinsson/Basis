@@ -162,15 +162,19 @@ From left to right, the toolbar contains:
 - a compact Basis mark/name;
 - Back and Forward controls;
 - ordered user-pinned Views in the available center space;
-- Playlists, reduced to a labeled icon on narrow windows;
+- Playlists by default, reduced to a labeled icon on narrow windows;
 - a compact overflow for pinned Views that do not fit;
-- an Insights chart icon;
+- an Insights chart icon next to Search by default;
 - Search;
 - optional context controls when relevant;
 - the application overflow menu.
 
 Settings is available from the application overflow menu and an appropriate
 desktop shortcut. It does not occupy permanent primary-navigation space.
+
+Navigation settings can reorder or hide Playlists and Insights. A hidden
+destination remains in the application menu. Insights uses its chart icon
+within the reordered links when moved away from the end.
 
 The toolbar must not contain a permanent dashboard-style search rectangle.
 Inactive search is an icon/button. Activating it expands the toolbar control

@@ -346,6 +346,7 @@ function track(relPath: string): TrackDto {
     artworkKey: null,
     addedAt: null,
     lastPlayed: null,
+    lastRecent: null,
     playCount: 0,
     favorite: false,
   };

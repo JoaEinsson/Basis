@@ -23,6 +23,7 @@ pub struct IndexDatabase {
 pub struct HistoryProjection {
     pub rel_path: String,
     pub last_played: Option<i64>,
+    pub last_recent: Option<i64>,
     pub play_count: u32,
     pub favorite: bool,
 }
@@ -32,6 +33,7 @@ impl HistoryProjection {
         Self {
             rel_path,
             last_played: None,
+            last_recent: None,
             play_count: 0,
             favorite: false,
         }
@@ -179,8 +181,8 @@ impl IndexDatabase {
             }
             let mut previous = transaction
                 .prepare(
-                    "SELECT rel_path, last_played, play_count, favorite FROM tracks
-                     WHERE last_played IS NOT NULL OR play_count != 0 OR favorite != 0",
+                    "SELECT rel_path, last_played, play_count, favorite, last_recent FROM tracks
+                     WHERE last_played IS NOT NULL OR last_recent IS NOT NULL OR play_count != 0 OR favorite != 0",
                 )
                 .map_err(sql_error)?;
             let rows = previous
@@ -188,6 +190,7 @@ impl IndexDatabase {
                     Ok(HistoryProjection {
                         rel_path: row.get(0)?,
                         last_played: row.get(1)?,
+                        last_recent: row.get(4)?,
                         play_count: row.get(2)?,
                         favorite: row.get(3)?,
                     })
@@ -207,7 +210,7 @@ impl IndexDatabase {
             }
             let mut statement = transaction
                 .prepare(
-                    "UPDATE tracks SET last_played=?1, play_count=?2, favorite=?3 WHERE rel_path=?4",
+                    "UPDATE tracks SET last_played=?1, play_count=?2, favorite=?3, last_recent=?5 WHERE rel_path=?4",
                 )
                 .map_err(sql_error)?;
             for projection in projections.into_values() {
@@ -216,7 +219,8 @@ impl IndexDatabase {
                         projection.last_played,
                         projection.play_count,
                         projection.favorite,
-                        projection.rel_path
+                        projection.rel_path,
+                        projection.last_recent
                     ])
                     .map_err(sql_error)?;
             }
@@ -624,7 +628,7 @@ fn migrate(connection: &mut Connection) -> Result<(), String> {
     let version: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(sql_error)?;
-    if version > 4 {
+    if version > 5 {
         return Err(format!(
             "Local index schema version {version} is newer than Basis supports"
         ));
@@ -816,6 +820,17 @@ fn migrate(connection: &mut Connection) -> Result<(), String> {
             .map_err(sql_error)?;
         transaction.commit().map_err(sql_error)?;
     }
+    if version < 5 {
+        let transaction = connection.transaction().map_err(sql_error)?;
+        transaction
+            .execute_batch(
+                "ALTER TABLE tracks ADD COLUMN last_recent INTEGER;
+             UPDATE tracks SET last_recent=last_played WHERE last_played IS NOT NULL;
+             PRAGMA user_version = 5;",
+            )
+            .map_err(sql_error)?;
+        transaction.commit().map_err(sql_error)?;
+    }
     connection
         .execute_batch(
             r#"
@@ -835,6 +850,27 @@ fn migrate(connection: &mut Connection) -> Result<(), String> {
 
 fn sql_error(error: rusqlite::Error) -> String {
     format!("Local index error: {error}")
+}
+
+#[test]
+fn v4_upgrade_keeps_existing_plays_in_recents() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE tracks(last_played INTEGER, play_count INTEGER);
+        INSERT INTO tracks VALUES (123456789,2),(NULL,0);
+        PRAGMA user_version = 4;",
+    )
+    .unwrap();
+    migrate(&mut db).unwrap();
+    migrate(&mut db).unwrap();
+    let row: (i64, i64, i64) = db
+        .query_row(
+            "SELECT count(last_recent),max(last_recent),sum(play_count) FROM tracks",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, (1, 123456789, 2));
 }
 
 fn truncate(value: &str, max_bytes: usize) -> &str {

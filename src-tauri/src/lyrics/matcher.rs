@@ -554,6 +554,7 @@ mod tests {
             artwork_key: None,
             added_at: 0.0,
             last_played: None,
+            last_recent: None,
             play_count: 0,
             favorite: false,
         }

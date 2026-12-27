@@ -8,10 +8,12 @@ use crate::portable::paths::normalize_relative_path;
 use super::{playlist::TrackHint, query::TrackDto};
 
 const MAX_EVENT_TEXT_BYTES: usize = 16 * 1024;
+pub const RECENT_SECONDS: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryEventType {
+    Recent,
     Played,
     Skipped,
     FavoriteSet,
@@ -50,6 +52,25 @@ pub struct HistoryEvent {
 }
 
 impl HistoryEvent {
+    pub fn recent(track: &TrackDto, seconds: f64) -> Result<Self, String> {
+        Self::new(
+            HistoryEventType::Recent,
+            track,
+            HistoryPayload::Seconds { seconds },
+        )
+    }
+
+    pub fn marks_recent(&self) -> bool {
+        match (&self.event_type, &self.payload) {
+            (HistoryEventType::Played, _) => true,
+            (
+                HistoryEventType::Recent | HistoryEventType::Skipped,
+                HistoryPayload::Seconds { seconds },
+            ) => *seconds >= RECENT_SECONDS,
+            _ => false,
+        }
+    }
+
     pub fn favorite(track: &TrackDto, value: bool) -> Result<Self, String> {
         Self::new(
             HistoryEventType::FavoriteSet,
@@ -105,6 +126,8 @@ impl HistoryEvent {
         self.track.path = normalize_relative_path(&self.track.path)?;
         self.track.hint.validate()?;
         match (&self.event_type, &self.payload) {
+            (HistoryEventType::Recent, HistoryPayload::Seconds { seconds })
+                if seconds.is_finite() && *seconds >= RECENT_SECONDS => {}
             (
                 HistoryEventType::Played | HistoryEventType::Skipped,
                 HistoryPayload::Seconds { seconds },

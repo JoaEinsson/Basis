@@ -110,7 +110,10 @@ describe("Basis definitive shell", () => {
     });
     mocks.getLibraryStatus.mockResolvedValue(null);
     mocks.chooseLibraryRoot.mockResolvedValue(null);
-    mocks.listViews.mockResolvedValue([albumsView]);
+    mocks.listViews.mockResolvedValue({
+      views: [albumsView],
+      pinned: [albumsView.id, "builtin:playlists", "builtin:insights"],
+    });
     mocks.onLibraryScanProgress.mockResolvedValue(vi.fn());
     mocks.onLibraryChanged.mockResolvedValue(vi.fn());
     mocks.searchLibrary.mockResolvedValue({
@@ -217,6 +220,24 @@ describe("Basis definitive shell", () => {
       "/history",
     );
     expect(insights).not.toHaveAttribute("aria-current");
+  });
+
+  it("respects reordered links and offers hidden destinations in the menu", async () => {
+    mocks.getLibraryStatus.mockResolvedValueOnce({ rootInstanceHash: "root" });
+    mocks.listViews.mockResolvedValueOnce({
+      views: [albumsView],
+      pinned: ["builtin:insights", albumsView.id],
+    });
+    renderShell();
+    const nav = screen.getByRole("navigation", { name: "Library Views" });
+    const insights = await screen.findByRole("link", { name: "Insights" });
+    expect(nav.querySelector("a")).toBe(insights);
+    expect(screen.queryByRole("link", { name: "Playlists" })).toBeNull();
+    fireEvent.click(screen.getByLabelText("Application menu"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Playlists" }));
+    expect(screen.getByTestId("current-location")).toHaveTextContent(
+      "/playlists",
+    );
   });
 
   it("keeps the current playlist and Insights reachable when Views overflow", async () => {
@@ -487,6 +508,7 @@ function playingSnapshot(title: string, id: string): PlayerSnapshot {
       artworkKey: null,
       addedAt: 0,
       lastPlayed: null,
+      lastRecent: null,
       playCount: 0,
       favorite: false,
     },

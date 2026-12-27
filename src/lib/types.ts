@@ -1,4 +1,5 @@
 export type {
+  NavigationCatalog,
   LibraryReport,
   ReportKind,
   ReportRow,

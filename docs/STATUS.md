@@ -1,8 +1,7 @@
 # Current status
 
-[0.7.1](releases/0.7.1.md) passes local tag validation and all 10 release
-tests. The original v0.7.1 tag at `ed48850` predates the version bump.
-Use the commit containing the corrected metadata for the release.
+[0.7.2](releases/0.7.2.md) passed local validation with the expected
+`v0.7.2` tag and all 10 release tests. Tagging and publication are pending.
 
 ## Desktop integration
 
@@ -18,19 +17,24 @@ Use the commit containing the corrected metadata for the release.
 
 ## Insights and library navigation
 
-- Playlists and the Insights icon are on the toolbar. Listening history
-  opens separately via the menu or Ctrl+H. Rankings and history query
-  independently. Edge fixtures passed toolbar fit checks at eight widths
-  from 640 to 1440 px with Paper search open and Nocturne Insights.
-
+- Settings → Navigation can hide and reorder Playlists and Insights.
+  Both start visible for existing workspaces. Hidden entries stay in the
+  overflow menu. Listening history opens via the menu or Ctrl+H.
+- Recently Played lists each track once after five seconds of listening or
+  natural completion. History and rankings retain the counted-play rule.
+  Tests cover SQLite migration from v4, rebuilding from older skips and
+  keeping recent entries separate from counted plays.
 - Visual rules and combined filters share the existing query engine. Tests
   cover a 10,001-track query, editable later pages, saved filter removal,
   Unicode artist matching, passive review rows, one multi-disc viewport,
   both history entry points and a new play inserted between pages.
-- Next, compare the counts against a real library before and after a rescan.
-  Check a saved rule after restart and review multi-disc albums on Arch/KDE.
-- Frontend passed 120 tests, type checking, build, ESLint and Prettier.
-  Rust passed 99 library tests with a short Windows temp path and rustfmt.
+- Next, play a long track for six seconds in a packaged build, then skip.
+  Check Recently Played, unchanged history and rankings, and navigation
+  preferences after restart and rescan. Check a saved rule after restart
+  and review multi-disc albums on Arch/KDE.
+- Frontend passed 123 tests, type checking, build, ESLint and Prettier.
+  Rust passed 103 library tests and one signature test with a short
+  Windows temp path. Clippy and rustfmt passed.
   Five opt-in benchmarks/audio tests were skipped.
 
 ## V1.1 performance

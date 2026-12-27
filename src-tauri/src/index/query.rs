@@ -707,6 +707,7 @@ fn compile_predicate(
         | QueryField::Bitrate
         | QueryField::AddedAt
         | QueryField::LastPlayed
+        | QueryField::LastRecent
         | QueryField::PlayCount => compile_scalar_predicate(
             number_column(field),
             operator,
@@ -860,6 +861,7 @@ fn number_column(field: QueryField) -> &'static str {
         QueryField::Bitrate => "t.bitrate",
         QueryField::AddedAt => "t.added_at",
         QueryField::LastPlayed => "t.last_played",
+        QueryField::LastRecent => "t.last_recent",
         QueryField::PlayCount => "t.play_count",
         _ => unreachable!("number_column requires a numeric field"),
     }
@@ -940,6 +942,7 @@ fn track_order(sorts: &[QuerySort], use_fts_rank: bool) -> String {
                 QueryField::Path => "t.path_search",
                 QueryField::AddedAt => "t.added_at",
                 QueryField::LastPlayed => "t.last_played",
+                QueryField::LastRecent => "t.last_recent",
                 QueryField::PlayCount => "t.play_count",
                 QueryField::Favorite => "t.favorite",
             };
@@ -996,7 +999,7 @@ const TRACK_COLUMNS: &str = r#"
         t.id, t.rel_path, t.title, t.artist, t.artists_text, t.album_artist, t.album,
         t.year, t.track_no, t.disc_no, t.genres_json, t.composer, t.duration_ms,
         t.codec, t.container, t.sample_rate, t.bit_depth, t.channels, t.bitrate,
-        t.artwork_key, t.added_at, t.last_played, t.play_count, t.favorite
+        t.artwork_key, t.added_at, t.last_played, t.play_count, t.favorite, t.last_recent
     "#;
 fn track_select() -> String {
     format!("SELECT {TRACK_COLUMNS} FROM tracks t")
@@ -1042,6 +1045,7 @@ fn map_track(row: &Row<'_>) -> rusqlite::Result<TrackDto> {
         artwork_key: row.get(19)?,
         added_at: row.get::<_, i64>(20)? as f64,
         last_played: optional_f64(row.get(21)?),
+        last_recent: optional_f64(row.get(24)?),
         play_count: ui_count(row.get(22)?),
         favorite: row.get::<_, i64>(23)? != 0,
     })

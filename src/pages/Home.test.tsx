@@ -45,7 +45,7 @@ describe("Home", () => {
               choosingLibrary: false,
               chooseLibrary: vi.fn(),
               refreshViews: vi.fn(),
-              replaceViews: vi.fn(),
+              pinned: [],
             }}
           >
             <Home />

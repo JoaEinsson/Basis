@@ -302,12 +302,16 @@ fn process_paths(
     }
     if projection_changed {
         let result = if kinds.contains(&LibraryChangeKind::Audio) {
-            rebuild_projection(&active.root, &active.database).map(|_| ())
+            rebuild_projection(&active.root, &active.database).map(|_| true)
         } else {
             reconcile_history(&active.root, &active.database, &changed_paths)
         };
-        if let Err(error) = result {
-            first_error.get_or_insert(error);
+        match result {
+            Ok(false) if kinds.len() == 1 && first_error.is_none() => return Ok(()),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+            _ => {}
         }
     }
     let Some(summary) = state.refresh_summary(generation)? else {
