@@ -19,6 +19,42 @@ development scope. Publishing and tagging are separate operations.
 | 0.16.0 | English and Brazilian Portuguese, accessibility and resource checks, Linux packaging, Flatpak evaluation and documentation |
 | 0.16.1 | Playlist and selection improvements, MusicBrainz field replacement, streamlined Insights and Windows Open With registration |
 
+## Planned work toward 1.0
+
+### 0.17.0 — Library integrity and format compatibility
+
+Include custom fields in the backup, restore and relinking plan before
+exposing them in the editor. The 0.16.1 reader rejects unknown keys in the
+track override catalog. Keep that catalog readable and store field definitions
+and values separately in versioned, atomically written files under `.musiclib/`.
+Use stable field IDs so renaming a label preserves values and saved rules.
+SQLite remains a rebuildable index.
+
+Test a shared library with 0.16.1 and the new reader in both write orders.
+Editing standard tags in the older app must preserve custom data. Protect
+saved views and smart playlists that reference new fields, too. An unsupported
+rule must never silently broaden results or be dropped on save. Verify recovery
+after an interrupted write, backup restoration, relinking and a clean reindex.
+
+### 0.18.0 — User-defined metadata
+
+Make custom fields a core part of the metadata editor before 1.0.
+
+- Define fields per library and edit values on one track or a selection.
+  Support text, numbers, dates, lists and yes/no. Distinguish an unset value
+  from zero or no. Examples include mood, occasion and where a song was first heard.
+- Surface fields automatically in filters, table columns, sorting, grouping,
+  saved views and smart playlists through the shared Query/View Engine.
+  Validate operators by type and bind field IDs and values as SQL parameters.
+- Preview batch changes, support undo, and show affected views and playlists
+  before deleting a field or changing its type. Keep personal values local
+  to the library and outside MusicBrainz lookups and replacements.
+
+Acceptance check: create a list field named “Humor”, assign “Calmo” to
+several tracks, group by it and save a matching smart playlist. Rename the
+field, reopen the library on another device and rebuild the index. The same
+tracks must still match and the original audio files must remain unchanged.
+
 ## Earlier cycle references
 
 ### V1.1 — Startup performance and reliability
