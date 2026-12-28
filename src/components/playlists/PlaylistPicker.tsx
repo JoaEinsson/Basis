@@ -155,7 +155,11 @@ export function PlaylistPicker({
             placeholder={tr("Playlist name")}
           />
         </label>
-        <button type="submit" disabled={saving || !name.trim()}>
+        <button
+          className="primary-action"
+          type="submit"
+          disabled={saving || !name.trim()}
+        >
           {createOnly ? tr("Save playlist") : tr("Create and add")}
         </button>
       </form>

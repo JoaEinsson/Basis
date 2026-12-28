@@ -1214,7 +1214,11 @@ function LyricsSearchForm({
           onChange={(event) => setDuration(event.target.value)}
         />
       </label>
-      <button type="submit" disabled={busy || !title.trim() || !artist.trim()}>
+      <button
+        className="primary-action"
+        type="submit"
+        disabled={busy || !title.trim() || !artist.trim()}
+      >
         <Search aria-hidden="true" size={16} />
         {busy ? tr("Searching…") : tr("Search LRCLIB")}
       </button>
@@ -1238,36 +1242,51 @@ function LyricsCandidates({
       {message && <p>{message}</p>}
       <strong>LRCLIB</strong>
       {candidates.map((candidate) => (
-        <div key={candidate.id}>
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => onChoose(candidate.id)}
-          >
-            <span className="lyrics-candidate-heading">
-              <strong>{candidate.trackName}</strong>
-              <span data-confidence={candidate.confidence}>
-                {candidate.confidence === "high"
-                  ? tr("High confidence")
-                  : tr("Review match")}
-              </span>
+        <div
+          className="lyric-match"
+          key={candidate.id}
+          role="group"
+          aria-label={[
+            candidate.trackName,
+            candidate.artistName,
+            candidate.albumName,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        >
+          <span className="lyrics-candidate-heading">
+            <strong>{candidate.trackName}</strong>
+            <span data-confidence={candidate.confidence}>
+              {candidate.confidence === "high"
+                ? tr("High confidence")
+                : tr("Review match")}
             </span>
-            <span>
-              {candidate.artistName} · {candidate.albumName}
-              {candidate.instrumental
-                ? " · Instrumental"
-                : candidate.hasSyncedLyrics
-                  ? " · Synced"
-                  : " · Plain"}
-              {Number.isFinite(candidate.durationSeconds) && (
-                <> · {formatDuration(candidate.durationSeconds ?? 0)}</>
-              )}
-            </span>
-            <span className="lyrics-candidate-reasons">
-              {candidate.reasons.join(" · ")}
-            </span>
-          </button>
-          <LyricPreview id={candidate.id} />
+          </span>
+          <span>
+            {candidate.artistName} · {candidate.albumName}
+            {candidate.instrumental
+              ? " · Instrumental"
+              : candidate.hasSyncedLyrics
+                ? " · " + tr("Synced")
+                : " · " + tr("Plain")}
+            {Number.isFinite(candidate.durationSeconds) && (
+              <> · {formatDuration(candidate.durationSeconds ?? 0)}</>
+            )}
+          </span>
+          <span className="lyrics-candidate-reasons">
+            {candidate.reasons.join(" · ")}
+          </span>
+          <div className="lyric-match-actions">
+            <button
+              className="primary-action"
+              type="button"
+              disabled={disabled}
+              onClick={() => onChoose(candidate.id)}
+            >
+              {tr("Use these lyrics")}
+            </button>
+            <LyricPreview id={candidate.id} />
+          </div>
         </div>
       ))}
     </div>

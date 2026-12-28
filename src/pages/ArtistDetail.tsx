@@ -1,4 +1,4 @@
-import { tr } from "../lib/i18n";
+import { tr, message } from "../lib/i18n";
 import { ArrowLeft, Play, Shuffle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -89,8 +89,15 @@ export function ArtistDetail() {
       <header className="artist-header">
         <h1>{detail.artist.name}</h1>
         <p className="detail-metadata">
-          {detail.artist.albumCount} {tr("albums ·")} {detail.artist.trackCount}{" "}
-          {tr("tracks")}
+          {message(
+            detail.artist.albumCount === 1 ? "{0} album" : "{0} albums",
+            detail.artist.albumCount,
+          )}{" "}
+          ·{" "}
+          {message(
+            detail.artist.trackCount === 1 ? "{0} track" : "{0} tracks",
+            detail.artist.trackCount,
+          )}
         </p>
         <div className="detail-actions">
           <button

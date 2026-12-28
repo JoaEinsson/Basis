@@ -1,7 +1,8 @@
+import { SelectionActions } from "../components/library/SelectionActions";
 import { message } from "../lib/i18n";
 import { tr } from "../lib/i18n";
 import { openEditor } from "../lib/metadata";
-import { ArrowLeft, Play, Shuffle } from "lucide-react";
+import { ArrowLeft, Pencil, Play, Shuffle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArtworkPlaceholder } from "../components/library/ArtworkPlaceholder";
@@ -21,8 +22,14 @@ export function AlbumDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [playlistTracks, setPlaylistTracks] = useState<TrackDto[] | null>(null);
+  const [selection, setSelection] = useState<string[]>([]);
+  const [actionError, setActionError] = useState("");
   const [libraryRevision, setLibraryRevision] = useState(0);
 
+  useEffect(() => {
+    setActionError("");
+    setSelection([]);
+  }, [albumKey]);
   useEffect(() => {
     const reload = () => setLibraryRevision((revision) => revision + 1);
     window.addEventListener("basis:library-projection-changed", reload);
@@ -36,7 +43,11 @@ export function AlbumDetail() {
     setError(null);
     void getAlbumDetail(albumKey)
       .then((next) => {
-        if (active) setDetail(next);
+        if (active) {
+          setDetail(next);
+          const available = new Set(next?.tracks.map((t) => t.id));
+          setSelection((prev) => prev.filter((id) => available.has(id)));
+        }
       })
       .catch((cause: unknown) => {
         if (active) {
@@ -80,6 +91,7 @@ export function AlbumDetail() {
     );
   }
 
+  const selected = new Set(selection);
   return (
     <article className="page detail-page">
       <button
@@ -103,7 +115,10 @@ export function AlbumDetail() {
           <p className="detail-metadata">
             {[
               detail.album.year,
-              message("{0} tracks", detail.album.trackCount),
+              message(
+                detail.album.trackCount === 1 ? "{0} track" : "{0} tracks",
+                detail.album.trackCount,
+              ),
               formatDuration(detail.album.durationMs),
             ]
               .filter(Boolean)
@@ -130,9 +145,14 @@ export function AlbumDetail() {
               disabled={!detail.tracks.length}
               onClick={() => openEditor(detail.tracks.map((t) => t.id))}
             >
-              {tr("Edit album")}
+              <Pencil aria-hidden="true" size={16} /> {tr("Edit album")}
             </button>
           </div>
+          {actionError && (
+            <p role="alert" className="inline-error">
+              {actionError}
+            </p>
+          )}
           {player.error && (
             <p className="inline-error" role="status">
               {player.error}
@@ -143,21 +163,40 @@ export function AlbumDetail() {
       <section className="detail-section" aria-labelledby="album-tracks">
         <h2 id="album-tracks">{tr("Tracks")}</h2>
         {detail.tracks.length > 0 ? (
-          <TrackList
-            showDiscs
-            albumArtist={detail.album.albumArtist}
-            tracks={detail.tracks}
-            playingTrackId={player.snapshot?.currentTrack?.track.id}
-            onPlayTrack={(track) => void startAlbum(track.id)}
-            onPlayNext={(track) =>
-              void player.playCollection([track.id], track.id, "next")
-            }
-            onAddToQueue={(track) =>
-              void player.playCollection([track.id], track.id, "append")
-            }
-            onAddToPlaylist={(track) => setPlaylistTracks([track])}
-            onFavorite={(track, value) => void setFavorite(track.id, value)}
-          />
+          <>
+            <SelectionActions
+              tracks={detail.tracks.filter((t) => selected.has(t.id))}
+              clear={() => setSelection([])}
+              addToPlaylist={setPlaylistTracks}
+              favorite={async (targets, value) => {
+                setActionError("");
+                try {
+                  for (const t of targets)
+                    if (t.favorite !== value) await setFavorite(t.id, value);
+                } catch (e) {
+                  setActionError(String(e));
+                }
+              }}
+            />
+            <TrackList
+              key={albumKey}
+              selectedIds={selection}
+              onSelectionChange={setSelection}
+              showDiscs
+              albumArtist={detail.album.albumArtist}
+              tracks={detail.tracks}
+              playingTrackId={player.snapshot?.currentTrack?.track.id}
+              onPlayTrack={(track) => void startAlbum(track.id)}
+              onPlayNext={(track) =>
+                void player.playCollection([track.id], track.id, "next")
+              }
+              onAddToQueue={(track) =>
+                void player.playCollection([track.id], track.id, "append")
+              }
+              onAddToPlaylist={(track) => setPlaylistTracks([track])}
+              onFavorite={(track, value) => void setFavorite(track.id, value)}
+            />
+          </>
         ) : (
           <EmptyState title={tr("No tracks")}>
             <p>{tr("This album has no indexed tracks.")}</p>

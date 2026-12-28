@@ -231,13 +231,22 @@ fn parse(v: &Value, q: &MetadataQuery) -> Result<Vec<Suggestion>, String> {
                 set("album", album);
                 set("albumArtist", &credit(rel));
                 set("date", text(&rel["date"]));
-                let medium = &rel["media"][0];
-                for (k, n) in [
-                    ("disc", &medium["position"]),
-                    ("track", &medium["track"][0]["position"]),
-                ] {
-                    if let Some(num) = n.as_u64().filter(|n| (1..=9999).contains(n)) {
-                        set(k, &num.to_string());
+                // A recording can occur more than once on the same release.
+                if let [medium] = array(&rel["media"]) {
+                    let position = |v: &Value| {
+                        v.as_u64()
+                            .or_else(|| v.as_str()?.parse().ok())
+                            .filter(|n| (1..=9999).contains(n))
+                    };
+                    if let Some(disc) = position(&medium["position"]) {
+                        set("disc", &disc.to_string());
+                    }
+                    if let [track] = array(&medium["track"]) {
+                        if let Some(n) =
+                            position(&track["position"]).or_else(|| position(&track["number"]))
+                        {
+                            set("track", &n.to_string());
+                        }
                     }
                 }
             }
@@ -342,6 +351,27 @@ mod tests {
             retry_wait(Duration::from_millis(1050)).unwrap(),
             Duration::from_millis(1050)
         );
+    }
+    #[test]
+    fn numbers_only_unambiguous_recording_positions() {
+        let q = MetadataQuery {
+            title: "Sample".into(),
+            artist: "Artist".into(),
+            album: "Collection".into(),
+            duration_ms: None,
+        };
+        let v = serde_json::json!({"recordings": [{
+            "id": Uuid::new_v4(), "title": q.title, "releases": [
+                {"id": Uuid::new_v4(), "media": [{"position": "2", "track": [{"number": "03"}]}]},
+                {"id": Uuid::new_v4(), "media": [{"position": 1, "track": [{"position": 1}, {"position": 3}]}]},
+                {"id": Uuid::new_v4(), "media": [{"position": 1}, {"position": 2}]}
+            ]
+        }]});
+        let items = parse(&v, &q).unwrap();
+        assert_eq!(items[0].fields["disc"], "2");
+        assert_eq!(items[0].fields["track"], "3");
+        assert!(!items[1].fields.contains_key("track"));
+        assert!(!items[2].fields.contains_key("disc"));
     }
     #[test]
     fn offline_edition_ranking_and_cache() {

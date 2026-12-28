@@ -450,9 +450,10 @@ root/indexes and refreshes the request. A Rust command resolves the indexed trac
 FileManager1, falling back to xdg-open on the parent directory. No arbitrary
 frontend path is accepted. The Linux single-instance adapter uses dbus 0.9
 while preserving the Tauri 2 callback. See the vendored adapter's README.
-Explicit Open With registration writes only Basis-owned per-user entries (HKCU
-on Windows; a NoDisplay XDG desktop entry on Linux), never UserChoice/default MIME
-handlers. Removal leaves other applications' registrations intact.
+Windows NSIS hooks manage the per-user Basis.Audio ProgID and OpenWithProgids
+values. The installer accepts an existing key only with the Basis ownership
+marker. Uninstall also checks the executable path. Linux keeps manual NoDisplay
+XDG registration. Neither platform changes UserChoice or default MIME handlers.
 
 ## Playback displays and analysis (V1.8)
 
@@ -569,7 +570,11 @@ The desktop worker limits the process to [one request per second](https://musicb
 and backs off on 429/503. Cached responses expire after seven days. Scores
 compare title, artist, edition name and local duration. Pause finishes the
 current track and cancel ignores late results. No suggestion is committed
-until the normal edit review. A selected release UUID enables a separate
+until the normal edit review. Single and batch selections default to blank
+fields. Each new search resets the option to replace existing values. Both
+paths preserve excluded fields and changes made since lookup. Automatic batch
+fill requires a unique best score of at least 85 and skips conflicting IDs
+and manually selected alternative editions. A selected release UUID enables a separate
 [cover request](https://musicbrainz.org/doc/Cover_Art_Archive/API).
 Revisit [Discogs](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use)
 if edition coverage warrants a second catalog with its own data-use terms.
@@ -639,7 +644,8 @@ The webview resolves the device preference at startup. System mode maps
 Portuguese locales to pt-BR and otherwise uses English. The app translates
 interface strings and built-in view and token labels. User names, lyric text,
 query keys and portable files retain their original values. Changing language
-reloads the webview. Save or discard pending theme edits before applying it.
+from the selector immediately saves the preference and reloads the webview.
+The selector is disabled during pending theme edits.
 The queue manages focus while open, including when entries are virtualized.
 
 The collection start request carries track ID, optional occurrence index and

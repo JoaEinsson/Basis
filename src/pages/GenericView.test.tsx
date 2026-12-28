@@ -1,9 +1,19 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { PlayerProvider } from "../components/player/PlayerContext";
 import type { AlbumDto, QueryItems, TrackDto } from "../lib/types";
 import type { ViewEntryState } from "../stores/navigation";
+
+const mocks = vi.hoisted(() => ({
+  setFavorite: vi.fn(),
+}));
+
+vi.mock("../lib/tauri", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/tauri")>()),
+  setFavorite: mocks.setFavorite,
+}));
+
 import {
   facetPredicate,
   NaturalItems,
@@ -98,10 +108,15 @@ describe("Generic View representations", () => {
     });
   });
 
-  it("suppresses the browser menu and opens Basis actions for grid tracks", () => {
-    renderNatural(
-      { kind: "tracks", items: [track()] },
-      entry({ layout: "grid" }),
+  it("suppresses the browser menu and opens Basis actions for grid tracks without selecting on right-click", () => {
+    const onSelectionChange = vi.fn();
+    render(
+      wrapper(
+        { kind: "tracks", items: [track()] },
+        entry({ layout: "grid" }),
+        vi.fn(),
+        onSelectionChange,
+      ),
     );
     expect(
       fireEvent.contextMenu(screen.getByRole("option"), {
@@ -109,12 +124,38 @@ describe("Generic View representations", () => {
         clientY: 80,
       }),
     ).toBe(false);
+    expect(onSelectionChange).not.toHaveBeenCalled();
     expect(
       screen.getByRole("menuitem", { name: "Add to playlist" }),
     ).toBeVisible();
     expect(
       screen.getByRole("menuitem", { name: "Add to Favorites" }),
     ).toBeVisible();
+  });
+
+  it("exposes Remove from Favorites in selection actions for favorited tracks", async () => {
+    mocks.setFavorite.mockReset();
+    mocks.setFavorite.mockResolvedValue({ id: "event-1" });
+    const onSelectionChange = vi.fn();
+    render(
+      wrapper(
+        { kind: "tracks", items: [{ ...track(), favorite: true }] },
+        entry({ layout: "grid", selectedIds: ["track-id"] }),
+        vi.fn(),
+        onSelectionChange,
+      ),
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "More selection actions" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Remove from Favorites" }),
+    );
+    await waitFor(() =>
+      expect(mocks.setFavorite).toHaveBeenCalledWith("track-id", false),
+    );
+    expect(onSelectionChange).toHaveBeenCalledWith([]);
   });
 });
 
@@ -126,6 +167,7 @@ function wrapper(
   items: QueryItems,
   state: ViewEntryState,
   onOpenFacet = vi.fn(),
+  onSelectionChange = vi.fn(),
 ) {
   return (
     <MemoryRouter>
@@ -133,7 +175,7 @@ function wrapper(
         <NaturalItems
           items={items}
           entry={state}
-          onSelectionChange={vi.fn()}
+          onSelectionChange={onSelectionChange}
           onOpenFacet={onOpenFacet}
         />
       </PlayerProvider>

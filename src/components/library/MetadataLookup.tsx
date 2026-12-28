@@ -1,4 +1,5 @@
-import { tr } from "../../lib/i18n";
+import { Search } from "lucide-react";
+import { message as formatMessage, tr } from "../../lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import type {
   Details,
@@ -7,11 +8,39 @@ import type {
   Suggestion,
   CoverPreview,
 } from "../../lib/bindings";
-import { fields, keys, patch, value, type Field } from "../../lib/metadata";
+import { fields, patch, value, type Field } from "../../lib/metadata";
 import { metadataApi } from "../../lib/tauri";
-import { Button, TextInput } from "../ui";
+import { Button, TextInput, Toggle } from "../ui";
 
 type LookupResult = { row: Details; response?: Suggestions; error?: string };
+type Selection = { edition: number; excluded: Field[] };
+const musicBrainzFields: Field[] = [
+  "title",
+  "artist",
+  "album",
+  "albumArtist",
+  "date",
+  "track",
+  "disc",
+  "recordingId",
+  "releaseId",
+  "artistId",
+];
+
+function differences(target: Details, suggestion: Suggestion) {
+  return musicBrainzFields.filter((key) => {
+    const next = suggestion.fields[key];
+    return next?.trim() && next !== value(target, key);
+  });
+}
+
+function applyFields(target: Details, source: Suggestion, selected: Field[]) {
+  return patch(
+    target,
+    Object.fromEntries(selected.map((k) => [k, source.fields[k]])),
+  );
+}
+
 function queryFor(row: Details): MetadataQuery {
   return {
     title: value(row, "title"),
@@ -31,12 +60,12 @@ export function MetadataLookup({
 }) {
   const [results, setResults] = useState<LookupResult[]>([]);
   const [current, setCurrent] = useState(0);
-  const [edition, setEdition] = useState(0);
+  const [selections, setSelections] = useState(new Map<string, Selection>());
   const [status, setStatus] = useState<"ready" | "running" | "paused" | "done">(
     "ready",
   );
   const [terms, setTerms] = useState(queryFor(rows[0]));
-  const [selected, setSelected] = useState<Field[]>([]);
+  const [replaceExisting, setReplaceExisting] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
   const [message, setMessage] = useState("");
   const generation = useRef(0);
@@ -48,10 +77,8 @@ export function MetadataLookup({
     },
     [],
   );
-  function select(i: number, n = 0) {
+  function select(i: number) {
     setCurrent(i);
-    setEdition(n);
-    setSelected([]);
     setMessage("");
   }
   async function start(reload = false) {
@@ -62,6 +89,8 @@ export function MetadataLookup({
     const previous = status === "paused" ? results : [];
     if (!previous.length) {
       setResults([]);
+      setSelections(new Map());
+      setReplaceExisting(false);
       select(0);
     }
     setStatus("running");
@@ -87,34 +116,70 @@ export function MetadataLookup({
   const item = results[current];
   const row = rows.find((r) => r.id === item?.row.id);
   const picks = item?.response?.items ?? [];
+  const { edition, excluded } = selections.get(item?.row.id) ?? {
+    edition: 0,
+    excluded: [],
+  };
+  function setSelection(next: Selection) {
+    setSelections((previous) => new Map(previous).set(item.row.id, next));
+    setMessage("");
+  }
   const choice = picks[edition];
   const release = choice?.fields.releaseId;
-  const changes =
-    row && choice
-      ? keys.filter(
-          (k) => choice.fields[k] && choice.fields[k] !== value(row, k),
-        )
-      : [];
-  function addMissing() {
+  const changes = row && choice ? differences(row, choice) : [];
+  function canFill(target: Details, original: Details, k: Field) {
+    const currentValue = value(target, k);
+    return (
+      currentValue === value(original, k) && (replaceExisting || !currentValue)
+    );
+  }
+  const eligible = row ? changes.filter((k) => canFill(row, item.row, k)) : [];
+  const selected = eligible.filter((k) => !excluded.includes(k));
+  const allSelected =
+    eligible.length > 0 && selected.length === eligible.length;
+  function useFields() {
+    if (!row || !choice || !selected.length) return;
+    onChange([applyFields(row, choice, selected)]);
+    setMessage(tr("Added to draft"));
+  }
+  function fillMatches() {
     const populated: Details[] = [];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    let skipped = 0;
     for (const r of results) {
       const match = uniqueMatch(r.response?.items ?? []);
-      const target = rows.find((t) => t.id === r.row.id);
-      if (match && target) {
-        const missing = keys.filter(
-          (k) => match.fields[k] && !value(target, k),
-        );
-        if (missing.length)
-          populated.push(
-            patch(
-              target,
-              Object.fromEntries(missing.map((k) => [k, match.fields[k]])),
-            ),
-          );
+      const target = byId.get(r.row.id);
+      const selection = selections.get(r.row.id);
+      if (
+        !match ||
+        !target ||
+        selection?.edition ||
+        (["recordingId", "releaseId"] as const).some(
+          (key) =>
+            value(target, key) && value(target, key) !== match.fields[key],
+        ) ||
+        (["title", "artist", "album"] as const).some(
+          (key) => value(target, key) !== value(r.row, key),
+        )
+      ) {
+        skipped++;
+        continue;
       }
+      const updates = differences(target, match).filter(
+        (k) => canFill(target, r.row, k) && !selection?.excluded.includes(k),
+      );
+      if (updates.length) populated.push(applyFields(target, match, updates));
     }
-    onChange(populated);
-    setMessage(populated.length + tr(" tracks updated in draft"));
+    if (populated.length) onChange(populated);
+    setMessage(
+      !populated.length && !skipped
+        ? tr("No changes")
+        : formatMessage(
+            "Updated: {0} · Skipped: {1}",
+            populated.length,
+            skipped,
+          ),
+    );
   }
   async function chooseCover() {
     if (!release || !row) return;
@@ -135,7 +200,10 @@ export function MetadataLookup({
   }
   return (
     <details className="metadata-lookup">
-      <summary>MusicBrainz</summary>
+      <summary>
+        <Search size={16} aria-hidden />
+        MusicBrainz
+      </summary>
       {rows.length === 1 && (
         <div className="metadata-fields">
           {(["title", "artist", "album"] as const).map((k) => (
@@ -159,7 +227,11 @@ export function MetadataLookup({
             {tr("Pause")}
           </Button>
         ) : (
-          <Button disabled={coverBusy} onClick={() => void start()}>
+          <Button
+            variant="primary"
+            disabled={coverBusy}
+            onClick={() => void start()}
+          >
             {status === "paused"
               ? tr("Resume")
               : rows.length === 1
@@ -190,12 +262,26 @@ export function MetadataLookup({
             {results.length} / {rows.length}
           </span>
         )}
-        {results.length > 1 && (
-          <Button onClick={addMissing}>
-            {tr("Fill blanks from unique matches")}
-          </Button>
-        )}
       </div>
+      {results.some((r) => r.response?.items.length) && (
+        <div className="metadata-tools">
+          <Toggle
+            checked={replaceExisting}
+            onChange={(event) => {
+              setReplaceExisting(event.target.checked);
+              setMessage("");
+            }}
+          >
+            {tr("Replace existing values")}
+          </Toggle>
+          {rows.length > 1 && status === "done" && (
+            <Button onClick={fillMatches}>
+              {tr("Autofill matched tracks")}
+            </Button>
+          )}
+          {rows.length > 1 && message && <span role="status">{message}</span>}
+        </div>
+      )}
       {results.length > 1 && (
         <select
           className="ui-input"
@@ -220,7 +306,9 @@ export function MetadataLookup({
             className="ui-input"
             aria-label={tr("Recording and edition")}
             value={edition}
-            onChange={(e) => select(current, Number(e.target.value))}
+            onChange={(e) =>
+              setSelection({ edition: Number(e.target.value), excluded: [] })
+            }
           >
             {picks.map((r, i) => (
               <option key={i} value={i}>
@@ -233,17 +321,23 @@ export function MetadataLookup({
           {changes.map((k) => (
             <label key={k} className="metadata-diff">
               <span>{fields[k]}</span>
-              <del>{value(row, k) || "—"}</del>
+              {selected.includes(k) ? (
+                <del>{value(row, k) || "—"}</del>
+              ) : (
+                <span>{value(row, k) || "—"}</span>
+              )}
               <strong>{choice.fields[k]}</strong>
               <input
                 type="checkbox"
+                disabled={!eligible.includes(k)}
                 checked={selected.includes(k)}
                 onChange={(e) =>
-                  setSelected(
-                    e.target.checked
-                      ? [...selected, k]
-                      : selected.filter((f) => k !== f),
-                  )
+                  setSelection({
+                    edition,
+                    excluded: e.target.checked
+                      ? excluded.filter((f) => k !== f)
+                      : [...excluded, k],
+                  })
                 }
               />
             </label>
@@ -251,30 +345,24 @@ export function MetadataLookup({
           <div className="metadata-tools">
             {changes.length ? (
               <>
-                <Button onClick={() => setSelected(changes)}>
-                  {tr("Select all")}
-                </Button>
                 <Button
+                  variant="text"
+                  disabled={!eligible.length}
                   onClick={() =>
-                    setSelected(changes.filter((k) => !value(row, k)))
+                    setSelection({
+                      edition,
+                      excluded: allSelected
+                        ? changes
+                        : excluded.filter((k) => !eligible.includes(k)),
+                    })
                   }
                 >
-                  {tr("Select blanks")}
+                  {allSelected ? tr("Clear selection") : tr("Select all")}
                 </Button>
                 <Button
+                  variant="primary"
                   disabled={!selected.length}
-                  onClick={() => {
-                    onChange([
-                      patch(
-                        row,
-                        Object.fromEntries(
-                          selected.map((k) => [k, choice.fields[k]]),
-                        ),
-                      ),
-                    ]);
-                    setSelected([]);
-                    setMessage(tr("Added to draft"));
-                  }}
+                  onClick={useFields}
                 >
                   {tr("Use selection")}
                 </Button>
@@ -292,7 +380,7 @@ export function MetadataLookup({
           </div>
         </>
       )}
-      {message && <p role="status">{message}</p>}
+      {rows.length === 1 && message && <p role="status">{message}</p>}
     </details>
   );
 }

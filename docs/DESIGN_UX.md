@@ -624,7 +624,7 @@ window. Automatic playback/notifications never enter mini mode or restore/focus
 the full window.
 
 Desktop settings include paused resume-position
-choice, notifications, Open With registration, and keyboard assignments. Shell
+choice, notifications, Linux Open With registration, and keyboard assignments. Shell
 search/palette shortcuts and OS-reserved keys cannot be reassigned. Open requests
 are presented for review with explicit Play/Add to queue; unavailable files do
 not silently replace the active library.

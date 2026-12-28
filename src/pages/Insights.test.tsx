@@ -62,6 +62,22 @@ it("links ranked artists, changes periods and ignores stale responses", async ()
   );
 });
 
+it("opens rankings for old collections links without requesting the retired tab", async () => {
+  report
+    .mockReset()
+    .mockResolvedValue(
+      handleFixtureCommand("library_insights", { kind: "rankings" }),
+    );
+  render(
+    <MemoryRouter initialEntries={["/insights?tab=collections"]}>
+      <Insights />
+    </MemoryRouter>,
+  );
+  await screen.findByRole("link", { name: /^1 Northbound/ });
+  expect(report.mock.calls.map(([kind]) => kind)).toEqual(["rankings"]);
+  expect(screen.queryByRole("button", { name: /compilations/i })).toBeNull();
+});
+
 it("keeps review rows passive and ignores playback-only updates", async () => {
   const sample = handleFixtureCommand("library_insights", {
     kind: "history",

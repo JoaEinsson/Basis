@@ -100,8 +100,9 @@ CPUs. Optional per-user desktop integration is available in Settings; launching
 the AppImage does not install a menu entry automatically. Integration uses
 `~/.local/bin/Basis.AppImage` so updates keep the same launcher target.
 
-Settings also offers optional Open With registration without changing the
-system's default player. Opened audio files are reviewed against the active
+The Windows installer adds Basis to **Open with** and removes the entry on
+uninstall. On Linux, registration is optional in Settings. Your default
+player stays unchanged. Opened audio files are reviewed against the active
 indexed library before playback; files elsewhere do not switch the library.
 
 ## First run
@@ -263,8 +264,8 @@ The main engineering references are:
 
 ## Project status and scope
 
-The current source targets 0.16.0. See the [roadmap](docs/ROADMAP.md),
-[verification status](docs/STATUS.md) and [release notes](docs/releases/0.16.0.md).
+The current source targets 0.16.1. See the [roadmap](docs/ROADMAP.md),
+[verification status](docs/STATUS.md) and [release notes](docs/releases/0.16.1.md).
 The [latest published build](https://github.com/JoaEinsson/Basis/releases/latest)
 may differ from the source tree.
 

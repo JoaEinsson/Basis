@@ -1,4 +1,5 @@
-import { tr } from "../../lib/i18n";
+import { RefreshCw, Trash2, Plug, RotateCw } from "lucide-react";
+import { tr, message } from "../../lib/i18n";
 import { useEffect, useState } from "react";
 import type {
   IntegrationAction,
@@ -7,7 +8,15 @@ import type {
   Sharing,
 } from "../../lib/bindings";
 import { integrationAction } from "../../lib/tauri";
-import { Button, TextInput, Toggle, TextArea } from "../ui";
+import {
+  ActionMenu,
+  Dialog,
+  DialogActions,
+  Button,
+  TextInput,
+  Toggle,
+  TextArea,
+} from "../ui";
 const names: Record<Service, string> = {
   lastFm: "Last.fm",
   listenBrainz: "ListenBrainz",
@@ -16,6 +25,7 @@ const names: Record<Service, string> = {
 export function Connections() {
   const [status, set] = useState<IntegrationStatus>();
   const [error, setError] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const [service, choose] = useState<Service>();
   useEffect(() => {
@@ -110,6 +120,7 @@ export function Connections() {
                       disabled={busy}
                       onClick={() => choose(service === s ? undefined : s)}
                     >
+                      {service !== s && <Plug size={16} aria-hidden />}
                       {service === s ? tr("Cancel") : tr("Connect")}
                     </Button>
                   )}
@@ -246,7 +257,7 @@ export function Connections() {
               </Button>
             </form>
           </details>
-          <div className="metadata-tools">
+          <div className="metadata-tools pending-controls">
             <span>
               {status.pending} {tr("pending")}
             </span>
@@ -255,6 +266,7 @@ export function Connections() {
               disabled={busy}
               onClick={() => void act({ action: "status" })}
             >
+              <RefreshCw size={15} aria-hidden />
               {tr("Refresh")}
             </Button>
             {status.pending > 0 && (
@@ -263,14 +275,58 @@ export function Connections() {
                   disabled={busy || status.sharing.private}
                   onClick={() => void act({ action: "retry" })}
                 >
+                  <RotateCw size={15} aria-hidden />
                   {tr("Retry")}
                 </Button>
-                <Button
-                  disabled={busy}
-                  onClick={() => void act({ action: "clear" })}
-                >
-                  {tr("Clear pending listens")}
-                </Button>
+                <ActionMenu
+                  label={tr("Pending actions")}
+                  items={[
+                    {
+                      label: tr("Clear pending listens"),
+                      disabled: busy,
+                      icon: Trash2,
+                      danger: true,
+                      run: () => setConfirmClear(true),
+                    },
+                  ]}
+                />
+                {confirmClear && (
+                  <Dialog
+                    className="small-dialog"
+                    ariaLabel={tr("Clear pending listens")}
+                    onClose={() => setConfirmClear(false)}
+                  >
+                    <h2>
+                      {message(
+                        "Discard pending listens ({0})?",
+                        status.pending,
+                      )}
+                    </h2>
+                    <p>
+                      {tr(
+                        "These listens won’t be sent. Your local history stays intact.",
+                      )}
+                    </p>
+                    <DialogActions>
+                      <Button
+                        variant="text"
+                        onClick={() => setConfirmClear(false)}
+                      >
+                        {tr("Cancel")}
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmClear(false);
+                          void act({ action: "clear" });
+                        }}
+                      >
+                        {tr("Clear pending listens")}
+                      </Button>
+                    </DialogActions>
+                  </Dialog>
+                )}
               </>
             )}
           </div>

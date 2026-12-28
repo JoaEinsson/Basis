@@ -461,9 +461,7 @@ describe("Now Playing lyrics", () => {
     expect(
       screen.getByText(/automatic duration tolerance was exceeded/i),
     ).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: /track.*review match/i }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Use these lyrics" }));
 
     await waitFor(() =>
       expect(mocks.chooseLyricsCandidate).toHaveBeenCalledWith(
@@ -748,7 +746,7 @@ describe("Now Playing lyrics", () => {
     );
     fireEvent.click(
       await screen.findByRole("button", {
-        name: /track \(live\).*review match/i,
+        name: "Use these lyrics",
       }),
     );
     expect(await screen.findByText("Manual choice")).toBeInTheDocument();

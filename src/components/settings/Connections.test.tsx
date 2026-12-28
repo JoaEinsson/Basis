@@ -28,3 +28,43 @@ it("only reads local status on open and disables retry while private", async () 
     [{ action: "configure", sharing: { ...sharing, private: true } }],
   ]);
 });
+
+it("requires confirmation to discard pending listens", async () => {
+  const status = {
+    pending: 3,
+    sharing: {
+      private: false,
+      nowPlaying: false,
+      mirrorFavorites: false,
+      excludedFolders: [],
+      excludedArtists: [],
+    },
+  };
+  action
+    .mockClear()
+    .mockResolvedValueOnce(status)
+    .mockResolvedValue({ ...status, pending: 0 });
+  render(<Connections />);
+  async function open() {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Pending actions" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Clear pending listens" }),
+    );
+  }
+  await open();
+  expect(screen.getByText("Discard pending listens (3)?")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(action).toHaveBeenCalledTimes(1);
+  await open();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Clear pending listens" }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Pending actions" }),
+    ).not.toBeInTheDocument(),
+  );
+  expect(action).toHaveBeenLastCalledWith({ action: "clear" });
+});

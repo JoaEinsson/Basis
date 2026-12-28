@@ -1,4 +1,5 @@
-import { tr } from "../lib/i18n";
+import { FolderOpen, Pencil, Play } from "lucide-react";
+import { tr, locale } from "../lib/i18n";
 import { openEditor } from "../lib/metadata";
 import { revealTrack } from "../lib/tauri";
 import { useEffect, useState } from "react";
@@ -15,7 +16,13 @@ import {
 } from "../components/library/format";
 import { useLibraryContext } from "../components/shell/LibraryContext";
 import { usePlayer } from "../components/player/PlayerContext";
-import { Button, LocalErrorState, Skeleton } from "../components/ui";
+import {
+  ActionMenu,
+  IconButton,
+  Button,
+  LocalErrorState,
+  Skeleton,
+} from "../components/ui";
 import { getLibraryReport } from "../lib/tauri";
 import type {
   LibraryReport,
@@ -24,17 +31,15 @@ import type {
   ReportRow,
 } from "../lib/types";
 
-type InsightTab = Exclude<ReportKind, "history">;
+type InsightTab = Exclude<ReportKind, "history" | "collections">;
 const tabs: Record<InsightTab, string> = {
   rankings: tr("Rankings"),
-  collections: tr("Compilations & multi-disc"),
   duplicates: tr("Possible duplicates"),
   metadata: tr("Metadata"),
 };
-const empty: Record<ReportKind, string> = {
+const empty: Record<InsightTab | "history", string> = {
   rankings: tr("No rankings in this period."),
   history: tr("No plays in this period."),
-  collections: tr("No compilations or multi-disc albums."),
   duplicates: tr("No possible duplicates."),
   metadata: tr("No missing fields or numbering conflicts."),
 };
@@ -166,7 +171,7 @@ export function Insights() {
       current = false;
     };
   }, [libraryKey, kind, page, until, days, key, cursor, retry]);
-  function change(next: ReportKind, range = days, offset = 0) {
+  function change(next: InsightTab | "history", range = days, offset = 0) {
     document.querySelector(".main-canvas")?.scrollTo?.(0, 0);
     const nextCursors =
       next === "history" && offset > page && report?.cursor
@@ -291,10 +296,7 @@ export function Insights() {
           )}
           {report.rows.map((row, index) => {
             const t = row.track;
-            const album = kind === "collections";
-            const title = album
-              ? t.album
-              : displayTrackTitle(t.title, t.relPath);
+            const title = displayTrackTitle(t.title, t.relPath);
             const content = (
               <>
                 <ArtworkPlaceholder
@@ -305,60 +307,63 @@ export function Insights() {
                 <span>
                   <strong>{title}</strong>
                   <small>
-                    {album
-                      ? (t.albumArtist ?? t.artist)
-                      : kind === "history"
-                        ? [t.artist, t.album].filter(Boolean).join(" · ")
-                        : t.relPath}
+                    {kind === "history"
+                      ? [t.artist, t.album].filter(Boolean).join(" · ")
+                      : t.relPath}
                   </small>
                 </span>
                 <span>
                   {kind === "metadata"
                     ? missingFields(row)
-                    : album
-                      ? t.year
-                      : row.playedAt !== null
-                        ? new Date(row.playedAt).toLocaleString()
-                        : [
-                            t.codec?.toUpperCase(),
-                            t.bitrate && t.bitrate + " kbps",
-                            formatDuration(t.durationMs),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
+                    : row.playedAt !== null
+                      ? new Date(row.playedAt).toLocaleString()
+                      : [
+                          t.codec?.toUpperCase(),
+                          t.bitrate && t.bitrate + " kbps",
+                          formatDuration(t.durationMs),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                 </span>
               </>
             );
-            return album ? (
-              <Link
-                className="insight-row"
-                key={row.albumKey}
-                to={"/albums/" + row.albumKey}
+            return kind !== "history" ? (
+              <div
+                className="insight-result"
+                role="group"
+                aria-label={t.relPath}
+                key={t.id}
               >
-                {content}
-              </Link>
-            ) : kind !== "history" ? (
-              <div className="insight-result" key={t.id}>
                 <div className="insight-row">{content}</div>
                 {kind === "duplicates" && (
-                  <Button
-                    variant="text"
+                  <IconButton
+                    title={tr("Play")}
+                    aria-label={tr("Play")}
                     onClick={() => void player.playCollection([t.id], t.id)}
                   >
-                    {tr("Play")}
-                  </Button>
+                    <Play size={16} />
+                  </IconButton>
                 )}
-                <Button variant="text" onClick={() => openEditor([t.id])}>
-                  {tr("Edit details")}
-                </Button>
-                <Button
-                  variant="text"
-                  onClick={() =>
-                    void revealTrack(t.id).catch((e) => window.alert(String(e)))
-                  }
+                <IconButton
+                  title={tr("Edit details")}
+                  aria-label={tr("Edit details")}
+                  onClick={() => openEditor([t.id])}
                 >
-                  {tr("Show in folder")}
-                </Button>
+                  <Pencil size={16} />
+                </IconButton>
+                <ActionMenu
+                  label={tr("More actions")}
+                  items={[
+                    {
+                      icon: FolderOpen,
+                      label: tr("Show in folder"),
+                      run: () =>
+                        void revealTrack(t.id).catch((e) =>
+                          window.alert(String(e)),
+                        ),
+                    },
+                  ]}
+                />
               </div>
             ) : (
               <button
@@ -392,16 +397,48 @@ function ListeningTotals({
 }) {
   const duration = (s: number) =>
     Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min";
+  const months = new Intl.DateTimeFormat(locale, {
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const delta = d.previousSeconds
+    ? ((d.seconds ?? 0) - d.previousSeconds) / d.previousSeconds
+    : null;
   const groups: [string, [string, number][]][] = [
     [tr("Top genres"), d.genres],
-    [tr("Busiest hours"), d.hours.map(([h, n]) => [h + ":00", n])],
-    [tr("Monthly plays"), d.months],
+    [
+      tr("Busiest hours"),
+      d.hours.map(([h, n]) => [
+        /^\d{1,2}$/.test(h) ? h.padStart(2, "0") + ":00" : h,
+        n,
+      ]),
+    ],
+    [
+      tr("Monthly plays"),
+      d.months.map(([m, n]) => {
+        const date = new Date(m + "-01T00:00:00Z");
+        return [Number.isNaN(date.getTime()) ? m : months.format(date), n];
+      }),
+    ],
   ];
   return (
     <section className="listening-totals">
+      <div className="time-heading">
+        <span>{tr("Listening time")}</span>
+        <strong>{duration(d.seconds ?? 0)}</strong>
+        {delta !== null && (
+          <span className="time-change">
+            {new Intl.NumberFormat(locale, {
+              style: "percent",
+              maximumFractionDigits: 1,
+              signDisplay: "exceptZero",
+            }).format(delta)}
+          </span>
+        )}
+      </div>
       <dl>
         {[
-          [tr("Listening time"), duration(d.seconds ?? 0)],
           ...(d.previousSeconds != null
             ? [[tr("Previous period"), duration(d.previousSeconds)]]
             : []),
@@ -416,22 +453,32 @@ function ListeningTotals({
           </div>
         ))}
       </dl>
-      {groups.map(
-        ([label, rows]) =>
-          rows.length > 0 && (
-            <details key={label}>
-              <summary>{label}</summary>
-              <dl>
-                {rows.map(([name, n]) => (
-                  <div key={name}>
-                    <dt>{name}</dt>
-                    <dd>{n}</dd>
-                  </div>
-                ))}
-              </dl>
-            </details>
-          ),
-      )}
+      <div className="listening-groups">
+        {groups.map(([label, rows]) => {
+          const max = Math.max(1, ...rows.map((r) => r[1]));
+          return (
+            rows.length > 0 && (
+              <details key={label}>
+                <summary>{label}</summary>
+                <dl className="listening-bars">
+                  {rows.map(([name, n]) => (
+                    <div key={name}>
+                      <dt>{name}</dt>
+                      <dd>
+                        <span
+                          aria-hidden
+                          style={{ width: (100 * n) / max + "%" }}
+                        />
+                        {n}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            )
+          );
+        })}
+      </div>
     </section>
   );
 }

@@ -137,12 +137,14 @@ describe("QueuePane", () => {
     });
     renderQueue(initial);
     fireEvent.click(screen.getByRole("button", { name: "Open queue" }));
-    fireEvent.click(screen.getByRole("button", { name: "Clear upcoming" }));
+    fireEvent.click(screen.getByRole("button", { name: "Queue actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clear upcoming" }));
     await screen.findByText("Upcoming tracks cleared.");
     expect(screen.getByText("Track 1")).toBeInTheDocument();
     expect(screen.queryByText("Track 3")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Queue actions" }));
     expect(
-      screen.getByRole("button", { name: "Clear upcoming" }),
+      screen.getByRole("menuitem", { name: "Clear upcoming" }),
     ).toBeDisabled();
   });
 
@@ -153,7 +155,8 @@ describe("QueuePane", () => {
     mocks.createPlaylist.mockResolvedValue({});
     renderQueue(initial);
     fireEvent.click(screen.getByRole("button", { name: "Open queue" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save as playlist" }));
+    fireEvent.click(screen.getByRole("button", { name: "Queue actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save as playlist" }));
     fireEvent.change(
       screen.getByRole("textbox", { name: "New static playlist" }),
       { target: { value: "My queue" } },

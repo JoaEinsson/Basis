@@ -8,3 +8,4 @@ export * from "./Menu";
 export * from "./Popover";
 export * from "./SelectionControls";
 export * from "./Tooltip";
+export * from "./ActionMenu";

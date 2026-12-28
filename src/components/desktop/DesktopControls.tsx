@@ -156,6 +156,7 @@ function MiniPlayer() {
         >
           Basis
         </span>
+        {t && <CurrentTrackMenu />}
         <IconButton
           aria-label={tr("Keep mini-player on top")}
           aria-pressed={desktop.state.preferences.miniAlwaysOnTop}
@@ -245,7 +246,6 @@ function MiniPlayer() {
             >
               <Clock3 size={16} />
             </IconButton>
-            {t && <CurrentTrackMenu />}
           </div>
         </div>
       </div>

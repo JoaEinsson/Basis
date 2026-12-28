@@ -19,6 +19,11 @@ Initial version         0.1.0
 
 ## Contract
 
+- Windows NSIS uses `src-tauri/windows/open-with.nsh`. Check a clean install,
+  upgrade from a manual registration, and uninstall. Confirm that Explorer
+  offers Basis for supported audio, that uninstall removes only the matching
+  registration, and that the default player stays unchanged.
+
 - Use the official `tauri-plugin-updater` in Rust and its corresponding frontend
   API.
 - Sign Windows NSIS and Linux AppImage updater artifacts through the Tauri v2

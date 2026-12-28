@@ -128,88 +128,20 @@ pub fn review(
     Ok(result)
 }
 
-#[cfg(target_os = "windows")]
-const EXTENSIONS: &[&str] = &["mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav"];
-
-pub fn registration(_app: &AppHandle, change: Option<bool>) -> Result<FileRegistration, String> {
-    #[cfg(target_os = "windows")]
-    {
-        windows_registration(change)
-    }
+pub fn registration(app: &AppHandle, change: Option<bool>) -> Result<FileRegistration, String> {
     #[cfg(target_os = "linux")]
     {
-        linux_registration(_app, change)
+        linux_registration(app, change)
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(not(target_os = "linux"))]
     {
-        let _ = (_app, change);
+        // Windows registration belongs to the installed executable, never a dev build.
+        let _ = (app, change);
         Ok(FileRegistration {
             supported: false,
             registered: false,
         })
     }
-}
-
-#[cfg(target_os = "windows")]
-fn windows_registration(change: Option<bool>) -> Result<FileRegistration, String> {
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-    let root = RegKey::predef(HKEY_CURRENT_USER);
-    let base = "Software\\Classes\\Basis.Audio";
-    let owned = root
-        .open_subkey(base)
-        .ok()
-        .and_then(|k| k.get_value::<String, _>("BasisManaged").ok())
-        .is_some_and(|v| v == "io.github.joaeinsson.basis");
-    if let Some(enabled) = change {
-        if enabled {
-            if root.open_subkey(base).is_ok() && !owned {
-                return Err("An unrelated Basis.Audio registration already exists".into());
-            }
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let (key, _) = root.create_subkey(base).map_err(|e| e.to_string())?;
-            key.set_value("", &"Basis audio file")
-                .map_err(|e| e.to_string())?;
-            key.set_value("BasisManaged", &"io.github.joaeinsson.basis")
-                .map_err(|e| e.to_string())?;
-            key.create_subkey("shell\\open\\command")
-                .map_err(|e| e.to_string())?
-                .0
-                .set_value("", &format!("\"{}\" --open \"%1\"", exe.display()))
-                .map_err(|e| e.to_string())?;
-            key.create_subkey("DefaultIcon")
-                .map_err(|e| e.to_string())?
-                .0
-                .set_value("", &format!("\"{}\",0", exe.display()))
-                .map_err(|e| e.to_string())?;
-            for ext in EXTENSIONS {
-                let (k, _) = root
-                    .create_subkey(format!("Software\\Classes\\.{ext}\\OpenWithProgids"))
-                    .map_err(|e| e.to_string())?;
-                k.set_raw_value(
-                    "Basis.Audio",
-                    &winreg::RegValue {
-                        bytes: vec![],
-                        vtype: winreg::enums::REG_NONE,
-                    },
-                )
-                .map_err(|e| e.to_string())?;
-            }
-        } else if owned {
-            for ext in EXTENSIONS {
-                if let Ok(k) = root.open_subkey_with_flags(
-                    format!("Software\\Classes\\.{ext}\\OpenWithProgids"),
-                    winreg::enums::KEY_WRITE,
-                ) {
-                    let _ = k.delete_value("Basis.Audio");
-                }
-            }
-            root.delete_subkey_all(base).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(FileRegistration {
-        supported: true,
-        registered: change.unwrap_or(owned),
-    })
 }
 
 #[cfg(target_os = "linux")]

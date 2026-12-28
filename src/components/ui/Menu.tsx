@@ -12,6 +12,7 @@ import { Button, type ButtonProps } from "./Button";
 import { cx } from "./utils";
 
 interface MenuSurfaceProps {
+  trigger?: HTMLButtonElement | null;
   align?: "end" | "start";
   ariaLabel: string;
   children: ReactNode;
@@ -21,6 +22,7 @@ interface MenuSurfaceProps {
 }
 
 export function MenuSurface({
+  trigger,
   align = "start",
   ariaLabel,
   children,
@@ -54,15 +56,21 @@ export function MenuSurface({
       menuItems(menuRef.current)[0]?.focus();
     });
     const closeFromOutside = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) onClose();
+      if (
+        !trigger?.contains(event.target as Node) &&
+        !menuRef.current?.contains(event.target as Node)
+      )
+        onClose();
     };
     window.addEventListener("pointerdown", closeFromOutside);
+    if (trigger) window.addEventListener("resize", onClose);
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("pointerdown", closeFromOutside);
-      previous?.focus();
+      if (trigger) window.removeEventListener("resize", onClose);
+      (trigger ?? previous)?.focus({ preventScroll: true });
     };
-  }, [onClose]);
+  }, [onClose, trigger]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const items = menuItems(menuRef.current);
@@ -74,6 +82,10 @@ export function MenuSurface({
     else if (event.key === "Home") next = 0;
     else if (event.key === "End") next = items.length - 1;
     else if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
       onClose();
       return;
     }

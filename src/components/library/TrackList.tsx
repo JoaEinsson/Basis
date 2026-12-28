@@ -46,6 +46,11 @@ export function TrackList({
   const { tokens } = useTheme();
   const scrollRef = useRef<HTMLDivElement>(null);
   const selectionAnchorRef = useRef<number | null>(null);
+  const prevSelectedCountRef = useRef(selectedIds.length);
+  if (prevSelectedCountRef.current > 0 && selectedIds.length === 0) {
+    selectionAnchorRef.current = null;
+  }
+  prevSelectedCountRef.current = selectedIds.length;
   const [contextMenu, setContextMenu] = useState<{
     trackId: string;
     x: number;
@@ -88,6 +93,9 @@ export function TrackList({
     }
     if (range) {
       const anchor = selectionAnchorRef.current ?? index;
+      if (selectionAnchorRef.current === null) {
+        selectionAnchorRef.current = index;
+      }
       const first = Math.min(anchor, index);
       const last = Math.max(anchor, index);
       const next = additive ? new Set(selected) : new Set<string>();
@@ -181,9 +189,6 @@ export function TrackList({
                   return;
                 }
                 event.preventDefault();
-                if (onSelectionChange && !selected.has(track.id)) {
-                  onSelectionChange([track.id]);
-                }
                 setContextMenu({
                   trackId: track.id,
                   x: event.clientX,
@@ -211,7 +216,10 @@ export function TrackList({
                   event.dataTransfer.setData("text/plain", track.relPath);
                 }}
                 onClick={(event) => {
-                  if (onSelectionChange) {
+                  if (
+                    onSelectionChange &&
+                    (event.ctrlKey || event.metaKey || event.shiftKey)
+                  ) {
                     toggleSelection(
                       index,
                       track.id,
@@ -221,9 +229,6 @@ export function TrackList({
                   } else {
                     onPlayTrack?.(track);
                   }
-                }}
-                onDoubleClick={() => {
-                  if (onSelectionChange) onPlayTrack?.(track);
                 }}
               >
                 <span className="track-index">
@@ -304,7 +309,11 @@ export function TrackList({
           onAddToQueue={onAddToQueue}
           onAddToPlaylist={onAddToPlaylist}
           onFavorite={onFavorite}
+          selectedIds={selectedIds}
           onSelectionChange={onSelectionChange}
+          onAnchorChange={(anchor) => {
+            selectionAnchorRef.current = anchor;
+          }}
         />
       )}
     </div>
@@ -320,7 +329,9 @@ function ResolvedTrackActionMenu({
   onAddToQueue,
   onAddToPlaylist,
   onFavorite,
+  selectedIds,
   onSelectionChange,
+  onAnchorChange,
 }: Pick<
   TrackListProps,
   | "tracks"
@@ -329,15 +340,18 @@ function ResolvedTrackActionMenu({
   | "onAddToQueue"
   | "onAddToPlaylist"
   | "onFavorite"
+  | "selectedIds"
   | "onSelectionChange"
 > & {
   contextMenu: { trackId: string; x: number; y: number };
   onClose: () => void;
+  onAnchorChange: (anchor: number | null) => void;
 }) {
-  const track = tracks.find(
+  const trackIndex = tracks.findIndex(
     (candidate) => candidate.id === contextMenu.trackId,
   );
-  if (!track) return null;
+  if (trackIndex < 0) return null;
+  const track = tracks[trackIndex];
   return (
     <TrackActionMenu
       track={track}
@@ -350,11 +364,19 @@ function ResolvedTrackActionMenu({
       onFavorite={onFavorite}
       onSelectOnly={
         onSelectionChange
-          ? (selectedTrack) => onSelectionChange([selectedTrack.id])
+          ? (selectedTrack) => {
+              onAnchorChange(trackIndex);
+              onSelectionChange([selectedTrack.id]);
+            }
           : undefined
       }
       onClearSelection={
-        onSelectionChange ? () => onSelectionChange([]) : undefined
+        onSelectionChange && selectedIds && selectedIds.length > 0
+          ? () => {
+              onAnchorChange(null);
+              onSelectionChange([]);
+            }
+          : undefined
       }
     />
   );

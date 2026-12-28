@@ -67,7 +67,49 @@ describe("TrackList actions", () => {
     ).toBeInTheDocument();
   });
 
-  it("selects a contiguous keyboard-style range with Shift", () => {
+  it("selects with Ctrl+Click and Shift+Click without selecting on plain click or right-click", () => {
+    const onSelectionChange = vi.fn();
+    const onPlayTrack = vi.fn();
+    const tracks = [
+      fixtureTrack("track-1", "One"),
+      fixtureTrack("track-2", "Two"),
+      fixtureTrack("track-3", "Three"),
+    ];
+    render(
+      <TrackList
+        tracks={tracks}
+        selectedIds={[]}
+        onSelectionChange={onSelectionChange}
+        onPlayTrack={onPlayTrack}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("One"));
+    expect(onPlayTrack).toHaveBeenCalledWith(tracks[0]);
+    expect(onSelectionChange).not.toHaveBeenCalled();
+
+    fireEvent.contextMenu(screen.getAllByRole("option")[0], {
+      clientX: 100,
+      clientY: 60,
+    });
+    expect(onSelectionChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("One"), {
+      ctrlKey: true,
+    });
+    expect(onSelectionChange).toHaveBeenLastCalledWith(["track-1"]);
+
+    fireEvent.click(screen.getByText("Three"), {
+      shiftKey: true,
+    });
+    expect(onSelectionChange).toHaveBeenLastCalledWith([
+      "track-1",
+      "track-2",
+      "track-3",
+    ]);
+  });
+
+  it("starts a range selection directly with Shift+Click", () => {
     const onSelectionChange = vi.fn();
     render(
       <TrackList
@@ -81,11 +123,14 @@ describe("TrackList actions", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /One/ }));
+    fireEvent.click(screen.getByRole("button", { name: /One/ }), {
+      shiftKey: true,
+    });
+    expect(onSelectionChange).toHaveBeenLastCalledWith(["track-1"]);
+
     fireEvent.click(screen.getByRole("button", { name: /Three/ }), {
       shiftKey: true,
     });
-
     expect(onSelectionChange).toHaveBeenLastCalledWith([
       "track-1",
       "track-2",

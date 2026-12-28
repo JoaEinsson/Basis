@@ -1,3 +1,4 @@
+import { message } from "../../lib/i18n";
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import type { ArtistDto, ViewDensity } from "../../lib/types";
@@ -33,9 +34,15 @@ export function ArtistGrid({
           <span>
             <span className="entity-title">{artist.name}</span>
             <span className="entity-subtitle">
-              {artist.albumCount} {artist.albumCount === 1 ? "album" : "albums"}{" "}
-              · {artist.trackCount}{" "}
-              {artist.trackCount === 1 ? "track" : "tracks"}
+              {message(
+                artist.albumCount === 1 ? "{0} album" : "{0} albums",
+                artist.albumCount,
+              )}{" "}
+              ·{" "}
+              {message(
+                artist.trackCount === 1 ? "{0} track" : "{0} tracks",
+                artist.trackCount,
+              )}
             </span>
           </span>
         </Link>

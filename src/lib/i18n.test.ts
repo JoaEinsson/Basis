@@ -8,6 +8,8 @@ it("supports device selection and an English fallback", () => {
   expect(resolveLanguage("en", "pt-BR")).toBe("en");
   expect(resolveLanguage("pt-BR", "en")).toBe("pt-BR");
   expect(tr("Play", "pt-BR")).toBe("Reproduzir");
+  expect(tr("Import Playlist", "pt-BR")).toBe("Importar playlist");
+  expect(tr("Export Playlist", "pt-BR")).toBe("Exportar playlist");
   expect(tr("Unmapped", "pt-BR")).toBe("Unmapped");
   expect(tr("constructor", "pt-BR")).toBe("constructor");
   expect(viewTitle({ name: "Home", id: "personal" })).toBe("Home");

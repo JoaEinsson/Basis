@@ -1,12 +1,27 @@
 # Current status
 
-The source covers [0.8.1 through 0.16.0](ROADMAP.md#release-sequence).
+The source covers [0.8.1 through 0.16.1](ROADMAP.md#release-sequence).
 Packaging, publishing and tagging are separate. See the
 [earlier implementation evidence](legacy/history/STATUS_through_0.15.md),
 [architecture](ARCHITECTURE.md) and [release runbook](RELEASE_AND_SIGNING.md).
 
-## Local evidence for 0.16.0
+## Local evidence for 0.16.1
 
+- Release validation for v0.16.1 and all ten release tests passed. Links to
+  the removed Insights collections tab open Rankings.
+- The web build, TypeScript, ESLint and 159 tests in 37 files passed, including
+  direct language selection, installer-managed Open With and MusicBrainz draft
+  filling. Edge at 640 × 560 in pt-BR exercised opt-in replacement, review,
+  per-field undo and discard with synthetic matches. The native temporary
+  library test verified rebuild, undo and unchanged WAV bytes.
+  Before the version bump, three offline Rust enrichment tests, rustfmt, Clippy and the
+  release configuration check passed. The Windows debug NSIS bundle compiled
+  without signing. Verify Explorer registration, upgrade and removal on an
+  installed build, plus live metadata searches.
+- Headless Edge exercised 24 UI states per run with synthetic
+  data in pt-BR (Nocturne 640 × 560 and 1280 × 800, Paper 820 × 560,
+  mini 340 × 190). Verified dialog footers, playlist action bounds and
+  Ctrl-click staying on the album. Check these flows in the installed builds.
 - After the CI test failure on ef0d0fb (`NowPlaying.test.tsx` `Alt+ArrowDown`
   seek racing against passive `useEffect` registration), `NowPlaying` now binds
   its lyric navigation `keydown` listener and updates its state ref in

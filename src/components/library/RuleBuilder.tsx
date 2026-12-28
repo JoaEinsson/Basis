@@ -49,6 +49,14 @@ function label(field: QueryField) {
 export function describeRule(rule: Expr): string {
   switch (rule.kind) {
     case "predicate":
+      if (
+        rule.field === "favorite" &&
+        typeof rule.value === "boolean" &&
+        (rule.op === "eq" || rule.op === "neq")
+      )
+        return (rule.op === "eq") === rule.value
+          ? tr("Favorites")
+          : tr("Not favorites");
       return [
         label(rule.field),
         tr(operators[rule.op]),

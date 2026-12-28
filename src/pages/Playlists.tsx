@@ -1,3 +1,4 @@
+import { AddTracksDialog } from "../components/playlists/AddTracksDialog";
 import { message } from "../lib/i18n";
 import { tr } from "../lib/i18n";
 import { playlistWindow, queueLimit } from "../lib/playlistPlayback";
@@ -9,6 +10,8 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
+  FileDown,
+  SlidersHorizontal,
   ArrowUp,
   CircleAlert,
   GripVertical,
@@ -135,7 +138,7 @@ function PlaylistIndex() {
                 .catch((e) => setError(String(e)));
             }}
           >
-            {tr("Import M3U / CUE")}
+            {tr("Import Playlist")}
           </Button>
           <Button variant="primary" onClick={() => setCreating(true)}>
             <Plus aria-hidden="true" size={16} /> {tr("New playlist")}
@@ -231,6 +234,7 @@ function CreatePlaylistDialog({
 }) {
   const [name, setName] = useState("");
   const [type, setType] = useState<"static" | "smart">("static");
+  const [advanced, setAdvanced] = useState(false);
   const [query, setQuery] = useState("");
   const [rules, setRules] = useState<Rules>(rulesFrom());
   const [saving, setSaving] = useState(false);
@@ -248,7 +252,7 @@ function CreatePlaylistDialog({
         await createPlaylist({
           type,
           name: trimmed,
-          query: rules.items.length ? rules : await parseLibraryQuery(query),
+          query: advanced ? await parseLibraryQuery(query) : rules,
           sort: [{ field: "title", direction: "asc" }],
         });
       }
@@ -266,7 +270,7 @@ function CreatePlaylistDialog({
 
   return (
     <Dialog
-      className="small-dialog"
+      className="small-dialog playlist-form"
       ariaLabelledBy="new-playlist-title"
       dismissible={!saving}
       onClose={onClose}
@@ -278,55 +282,62 @@ function CreatePlaylistDialog({
           void save();
         }}
       >
-        <h2 id="new-playlist-title">{tr("New playlist")}</h2>
-        <label>
-          {tr("Name")}
-          <input
-            autoFocus
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-        <label>
-          {tr("Type")}
-          <select
-            value={type}
-            onChange={(event) =>
-              setType(event.target.value as "static" | "smart")
-            }
-          >
-            <option value="static">{tr("Static")}</option>
-            <option value="smart">{tr("Smart")}</option>
-          </select>
-        </label>
-        {type === "smart" && !query.trim() && (
-          <PlaylistRules rules={rules} change={setRules} />
-        )}
-        {type === "smart" && !rules.items.length && (
+        <div className="dialog-fields">
+          <h2 id="new-playlist-title">{tr("New playlist")}</h2>
           <label>
-            {tr("Query")}
+            {tr("Name")}
             <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="genre:Country favorite:true"
+              autoFocus
+              value={name}
+              onChange={(event) => setName(event.target.value)}
             />
           </label>
-        )}
-        {error && (
-          <p className="inline-error" role="alert">
-            {error}
-          </p>
-        )}
+          <label>
+            {tr("Type")}
+            <select
+              value={type}
+              onChange={(event) =>
+                setType(event.target.value as "static" | "smart")
+              }
+            >
+              <option value="static">{tr("Static")}</option>
+              <option value="smart">{tr("Smart")}</option>
+            </select>
+          </label>
+          {type === "smart" && (
+            <RuleMode advanced={advanced} change={setAdvanced} />
+          )}
+          {type === "smart" && !advanced && (
+            <PlaylistRules rules={rules} change={setRules} />
+          )}
+          {type === "smart" && advanced && (
+            <label>
+              {tr("Query")}
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="genre:Country favorite:true"
+              />
+            </label>
+          )}
+          {error && (
+            <p className="inline-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
         <DialogActions>
           <button type="button" onClick={onClose} disabled={saving}>
             {tr("Cancel")}
           </button>
           <button
+            className="primary-action"
             type="submit"
             disabled={
               saving ||
               !name.trim() ||
-              (type === "smart" && !query.trim() && !rules.items.length)
+              (type === "smart" &&
+                (advanced ? !query.trim() : !rules.items.length))
             }
           >
             {saving ? tr("Creating…") : tr("Create")}
@@ -334,6 +345,34 @@ function CreatePlaylistDialog({
         </DialogActions>
       </form>
     </Dialog>
+  );
+}
+
+function RuleMode({
+  advanced,
+  change,
+}: {
+  advanced: boolean;
+  change: (advanced: boolean) => void;
+}) {
+  return (
+    <div
+      className="rule-mode"
+      role="group"
+      aria-label={tr("Playlist criteria")}
+    >
+      {[false, true].map((mode) => (
+        <Button
+          key={String(mode)}
+          size="compact"
+          variant="text"
+          aria-pressed={mode === advanced}
+          onClick={() => change(mode)}
+        >
+          {mode ? tr("Advanced query") : tr("Rules")}
+        </Button>
+      ))}
+    </div>
   );
 }
 
@@ -346,6 +385,7 @@ function PlaylistDetail({ id }: { id: string }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Rules | null>(null);
+  const [advanced, setAdvanced] = useState(false);
   const [queryText, setQueryText] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -515,7 +555,7 @@ function PlaylistDetail({ id }: { id: string }) {
     <section className="page playlist-detail" aria-labelledby="playlist-title">
       <div className="page-heading">
         <div>
-          <p className="page-kicker">
+          <p className="sr-only">
             {playlist.type === "static"
               ? tr("Static playlist")
               : tr("Smart playlist")}
@@ -530,7 +570,7 @@ function PlaylistDetail({ id }: { id: string }) {
                 void exchangePlaylist(id).catch((e) => setError(String(e)))
               }
             >
-              {tr("Export M3U")}
+              <FileDown aria-hidden size={16} /> {tr("Export Playlist")}
             </Button>
           )}
           <Button onClick={() => setRenaming(true)}>
@@ -565,88 +605,98 @@ function PlaylistDetail({ id }: { id: string }) {
         <StaticPlaylistEditor
           resolved={resolved}
           saving={saving}
-          onSave={async (next) => {
-            await savePlaylist(next);
-          }}
+          onSave={savePlaylist}
           onPlay={(row) => void playAll(undefined, row)}
         />
       ) : (
         <>
-          <form
-            className="smart-playlist-editor"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void (
-                queryText.trim()
-                  ? parseLibraryQuery(queryText)
-                  : Promise.resolve(draft ?? playlist.query)
-              )
-                .then(async (query) => {
-                  if (await savePlaylist({ ...playlist, query })) {
-                    setDraft(null);
-                    setQueryText("");
-                  }
-                })
-                .catch((cause: unknown) =>
-                  setError(
-                    cause instanceof Error
-                      ? cause.message
-                      : tr("Query is invalid."),
-                  ),
-                );
-            }}
-          >
-            {!queryText.trim() && (
-              <PlaylistRules
-                rules={draft ?? rulesFrom(playlist.query)}
-                change={setDraft}
-              />
-            )}
-            {draft && (
-              <button type="button" onClick={() => setDraft(null)}>
-                {tr("Cancel changes")}
-              </button>
-            )}
-            {!draft && (
-              <label>
-                {tr("Replace query")}
-                <input
-                  value={queryText}
-                  onChange={(event) => setQueryText(event.target.value)}
-                  placeholder="artist:Name year:>=2020"
-                />
-              </label>
-            )}
-            <label>
-              {tr("Sort")}
-              <select
-                value={playlist.sort[0]?.field ?? "title"}
-                onChange={(event) =>
-                  void savePlaylist({
-                    ...playlist,
-                    sort: [
-                      {
-                        field: event.target.value as QueryField,
-                        direction: playlist.sort[0]?.direction ?? "asc",
-                      },
-                    ],
+          <details className="rule-options">
+            <summary>
+              <SlidersHorizontal size={15} />
+              {tr("Rules and sorting")}
+            </summary>
+            <form
+              className="smart-playlist-editor"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void (
+                  advanced
+                    ? parseLibraryQuery(queryText)
+                    : Promise.resolve(draft ?? playlist.query)
+                )
+                  .then(async (query) => {
+                    if (await savePlaylist({ ...playlist, query })) {
+                      setDraft(null);
+                      setQueryText("");
+                      setAdvanced(false);
+                    }
                   })
+                  .catch((cause: unknown) =>
+                    setError(
+                      cause instanceof Error
+                        ? cause.message
+                        : tr("Query is invalid."),
+                    ),
+                  );
+              }}
+            >
+              <RuleMode advanced={advanced} change={setAdvanced} />
+              {!advanced && (
+                <PlaylistRules
+                  rules={draft ?? rulesFrom(playlist.query)}
+                  change={setDraft}
+                />
+              )}
+              {draft && !advanced && (
+                <button type="button" onClick={() => setDraft(null)}>
+                  {tr("Cancel changes")}
+                </button>
+              )}
+              {advanced && (
+                <label>
+                  {tr("Replace query")}
+                  <input
+                    value={queryText}
+                    onChange={(event) => setQueryText(event.target.value)}
+                    placeholder="artist:Name year:>=2020"
+                  />
+                </label>
+              )}
+              <label>
+                {tr("Sort")}
+                <select
+                  value={playlist.sort[0]?.field ?? "title"}
+                  onChange={(event) =>
+                    void savePlaylist({
+                      ...playlist,
+                      sort: [
+                        {
+                          field: event.target.value as QueryField,
+                          direction: playlist.sort[0]?.direction ?? "asc",
+                        },
+                      ],
+                    })
+                  }
+                >
+                  <option value="title">{tr("title")}</option>
+                  <option value="artist">{tr("artist")}</option>
+                  <option value="album">{tr("album")}</option>
+                  <option value="lastPlayed">{tr("last played")}</option>
+                  <option value="playCount">{tr("play count")}</option>
+                </select>
+              </label>
+              <button
+                type="submit"
+                className="primary-action"
+                disabled={
+                  saving ||
+                  (advanced ? !queryText.trim() : !draft?.items.length)
                 }
               >
-                <option value="title">{tr("title")}</option>
-                <option value="artist">{tr("artist")}</option>
-                <option value="album">{tr("album")}</option>
-                <option value="lastPlayed">{tr("last played")}</option>
-                <option value="playCount">{tr("play count")}</option>
-              </select>
-            </label>
-            <button
-              type="submit"
-              disabled={saving || (!queryText.trim() && !draft?.items.length)}
-            >
-              {tr("Apply query")}
-            </button>
-          </form>
+                {tr("Apply query")}
+              </button>
+            </form>
+          </details>
           {(page > 0 || resolved.has_more) && (
             <div className="page-actions">
               <Button
@@ -803,7 +853,7 @@ export function StaticPlaylistEditor({
 }: {
   resolved: ResolvedPlaylist;
   saving: boolean;
-  onSave: (playlist: Playlist) => Promise<void>;
+  onSave: (playlist: Playlist) => Promise<boolean | void>;
   onPlay: (row: number) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -811,6 +861,8 @@ export function StaticPlaylistEditor({
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [linkIndex, setLinkIndex] = useState<number | null>(null);
   const [relinkError, setRelinkError] = useState("");
   const [removingIndex, setRemovingIndex] = useState<number | null>(null);
   const virtualizer = useVirtualizer({
@@ -855,11 +907,28 @@ export function StaticPlaylistEditor({
   return (
     <>
       {relinkError && <p role="alert">{relinkError}</p>}
-      <p className="playlist-drop-hint">
-        {tr(
-          "Use the drag handle to reorder. Add tracks from a track action menu.",
-        )}
-      </p>
+      <div className="playlist-add">
+        {!playlist.items.length && <h2>{tr("This playlist is empty")}</h2>}
+        <Button
+          variant={playlist.items.length ? "default" : "primary"}
+          onClick={() => setAdding(true)}
+          disabled={saving}
+        >
+          <Plus size={16} />
+          {tr("Add tracks")}
+        </Button>
+      </div>
+      {adding && (
+        <AddTracksDialog
+          onClose={() => setAdding(false)}
+          onAdd={(tracks) =>
+            onSave({
+              ...playlist,
+              items: [...playlist.items, ...tracks.map(itemFromTrack)],
+            })
+          }
+        />
+      )}
       <p className="sr-only" aria-live="polite">
         {announcement}
       </p>
@@ -952,83 +1021,107 @@ export function StaticPlaylistEditor({
                     {presentation.subtitle}
                   </span>
                 </button>
-                {!resolvedItem.track && (
-                  <button
-                    disabled={saving}
-                    onClick={() => {
-                      setRelinkError("");
-                      void choosePlaylistTrack()
-                        .then((next) => {
-                          if (!next) return;
-                          const items = [...playlist.items];
-                          items[row.index] = {
-                            ...next,
-                            cue_ms: items[row.index].cue_ms,
-                          };
-                          return onSave({ ...playlist, items });
-                        })
-                        .catch((e) => setRelinkError(String(e)));
-                    }}
-                  >
-                    {tr("Locate")}
-                  </button>
-                )}
-                {!resolvedItem.track && resolvedItem.suggested_path && (
+                <div className="playlist-row-actions">
+                  {!resolvedItem.track && (
+                    <button
+                      disabled={saving}
+                      onClick={() => {
+                        setRelinkError("");
+                        void choosePlaylistTrack()
+                          .then((next) => {
+                            if (!next) return;
+                            const items = [...playlist.items];
+                            items[row.index] = {
+                              ...next,
+                              cue_ms: items[row.index].cue_ms,
+                            };
+                            return onSave({ ...playlist, items });
+                          })
+                          .catch((e) => setRelinkError(String(e)));
+                      }}
+                    >
+                      {tr("Locate")}
+                    </button>
+                  )}
+                  {!resolvedItem.track && resolvedItem.suggested_path && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => setLinkIndex(row.index)}
+                    >
+                      {tr("Relink")}
+                    </button>
+                  )}
+                  {!resolvedItem.track && !resolvedItem.suggested_path && (
+                    <InlineStatus tone="error">
+                      <CircleAlert aria-hidden="true" size={14} />{" "}
+                      {tr("Missing")}
+                    </InlineStatus>
+                  )}
                   <button
                     type="button"
-                    disabled={saving}
-                    onClick={() => {
-                      const suggested = resolvedItem.suggested_path;
-                      if (!suggested) return;
-                      const items = [...playlist.items];
-                      items[row.index] = {
-                        ...items[row.index],
-                        path: suggested,
-                      };
-                      void onSave({ ...playlist, items });
-                    }}
+                    aria-label={tr("Move up")}
+                    disabled={row.index === 0 || saving}
+                    onClick={() => reorder(row.index, row.index - 1)}
                   >
-                    {tr("Relink")}
+                    <ArrowUp aria-hidden="true" size={15} />
                   </button>
-                )}
-                {!resolvedItem.track && !resolvedItem.suggested_path && (
-                  <InlineStatus tone="error">
-                    <CircleAlert aria-hidden="true" size={14} /> {tr("Missing")}
-                  </InlineStatus>
-                )}
-                <button
-                  type="button"
-                  aria-label={tr("Move up")}
-                  disabled={row.index === 0 || saving}
-                  onClick={() => reorder(row.index, row.index - 1)}
-                >
-                  <ArrowUp aria-hidden="true" size={15} />
-                </button>
-                <button
-                  type="button"
-                  aria-label={tr("Move down")}
-                  disabled={row.index + 1 === playlist.items.length || saving}
-                  onClick={() => reorder(row.index, row.index + 1)}
-                >
-                  <ArrowDown aria-hidden="true" size={15} />
-                </button>
-                <button
-                  type="button"
-                  aria-label={tr("Remove from playlist")}
-                  disabled={saving}
-                  onClick={() => setRemovingIndex(row.index)}
-                >
-                  <Trash2 aria-hidden="true" size={15} />
-                </button>
+                  <button
+                    type="button"
+                    aria-label={tr("Move down")}
+                    disabled={row.index + 1 === playlist.items.length || saving}
+                    onClick={() => reorder(row.index, row.index + 1)}
+                  >
+                    <ArrowDown aria-hidden="true" size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={tr("Remove from playlist")}
+                    disabled={saving}
+                    onClick={() => setRemovingIndex(row.index)}
+                  >
+                    <Trash2 aria-hidden="true" size={15} />
+                  </button>
+                </div>
               </EntityRow>
             );
           })}
         </div>
       </div>
-      {playlist.items.length === 0 && (
-        <EmptyState title={tr("This playlist is empty")}>
-          {tr("Add tracks from a track context menu or drag them here.")}
-        </EmptyState>
+      {linkIndex !== null && resolved.items[linkIndex]?.suggested_path && (
+        <Dialog
+          ariaLabel={tr("Relink")}
+          className="small-dialog"
+          onClose={() => setLinkIndex(null)}
+          dismissible={!saving}
+        >
+          <h2>{tr("Relink")}</h2>
+          <p>{playlist.items[linkIndex].path}</p>
+          <strong>{resolved.items[linkIndex].suggested_path}</strong>
+          <DialogActions>
+            <Button
+              variant="text"
+              disabled={saving}
+              onClick={() => setLinkIndex(null)}
+            >
+              {tr("Cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={saving}
+              onClick={async () => {
+                const path = resolved.items[linkIndex].suggested_path;
+                if (!path) return;
+                const items = [...playlist.items];
+                items[linkIndex] = { ...items[linkIndex], path };
+                setLinkIndex(null);
+                await onSave({ ...playlist, items });
+              }}
+            >
+              {tr("Relink")}
+            </Button>
+          </DialogActions>
+        </Dialog>
       )}
       {removingIndex !== null && playlist.items[removingIndex] && (
         <Dialog

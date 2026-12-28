@@ -24,6 +24,7 @@ vi.mock("@tanstack/react-virtual", () => ({
 }));
 
 const mocks = vi.hoisted(() => ({
+  executeLibraryQuery: vi.fn(),
   listPlaylists: vi.fn(),
   createPlaylist: vi.fn(),
   parseLibraryQuery: vi.fn(),
@@ -33,6 +34,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/tauri")>()),
+  executeLibraryQuery: mocks.executeLibraryQuery,
   listPlaylists: mocks.listPlaylists,
   createPlaylist: mocks.createPlaylist,
   parseLibraryQuery: mocks.parseLibraryQuery,
@@ -48,6 +50,58 @@ import {
 } from "./Playlists";
 
 describe("Playlists", () => {
+  it("adds tracks in selection order across pages without starting playback", async () => {
+    const save = vi.fn().mockResolvedValue(true),
+      play = vi.fn();
+    const tracks = [track("First/one.flac"), track("Second/two.flac")];
+    mocks.executeLibraryQuery.mockImplementation(async ({ page }) => ({
+      items: { kind: "tracks", items: [tracks[page]] },
+      hasMore: page === 0,
+    }));
+    render(
+      <StaticPlaylistEditor
+        resolved={staticPlaylist([])}
+        saving={false}
+        onSave={save}
+        onPlay={play}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add tracks" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /one/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /two/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add (2)" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(
+      save.mock.calls[0][0].items.map((i: StaticPlaylistItem) => i.path),
+    ).toEqual(tracks.map((t) => t.relPath));
+    expect(play).not.toHaveBeenCalled();
+  });
+  it("shows a proposed path and waits for confirmation before linking", () => {
+    const save = vi.fn(),
+      resolved = staticPlaylist([track("old.flac")]);
+    resolved.items[0] = {
+      ...resolved.items[0],
+      track: null,
+      suggested_path: "New/one.flac",
+    };
+    render(
+      <StaticPlaylistEditor
+        resolved={resolved}
+        saving={false}
+        onSave={save}
+        onPlay={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Relink" }));
+    expect(screen.getByText("New/one.flac")).toBeVisible();
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("combines visual rules and converts seconds to milliseconds", async () => {
     mocks.listPlaylists.mockResolvedValue({ playlists: [], warnings: [] });
     render(
@@ -55,6 +109,9 @@ describe("Playlists", () => {
         <Playlists />
       </MemoryRouter>,
     );
+    expect(
+      await screen.findByRole("button", { name: "Import Playlist" }),
+    ).toBeVisible();
     fireEvent.click(
       await screen.findByRole("button", { name: "New playlist" }),
     );
@@ -112,6 +169,9 @@ describe("Playlists", () => {
         <Playlists />
       </MemoryRouter>,
     );
+    expect(
+      await screen.findByRole("button", { name: "Import Playlist" }),
+    ).toBeVisible();
     fireEvent.click(
       await screen.findByRole("button", { name: "New playlist" }),
     );
@@ -121,6 +181,7 @@ describe("Playlists", () => {
     fireEvent.change(screen.getByLabelText("Type"), {
       target: { value: "smart" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Advanced query" }));
     fireEvent.change(screen.getByLabelText("Query"), {
       target: { value: "favorite:true" },
     });
@@ -269,6 +330,8 @@ describe("Playlists", () => {
     ).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByText("Page 2")).toBeVisible();
+    fireEvent.click(screen.getByText("Rules and sorting"));
+    fireEvent.click(screen.getByRole("button", { name: "Advanced query" }));
     expect(screen.getByLabelText("Replace query")).toBeEnabled();
     expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
     expect(mocks.resolvePlaylist).toHaveBeenLastCalledWith("playlist-id", 1);
@@ -292,6 +355,9 @@ describe("Playlists", () => {
 
     expect(
       await screen.findByRole("heading", { name: "Static" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Export Playlist" }),
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /rename/i }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {

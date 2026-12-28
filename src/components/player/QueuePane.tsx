@@ -2,10 +2,23 @@ import { focusableElements } from "../ui/Dialog";
 import { message } from "../../lib/i18n";
 import { tr } from "../../lib/i18n";
 import { useVirtualizer, defaultRangeExtractor } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, GripVertical, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ListPlus,
+  ListX,
+  PanelTopOpen,
+  Undo2,
+  GripVertical,
+  X,
+} from "lucide-react";
 import { useMemo, useEffect, useRef, useState } from "react";
 import { displayTrackTitle } from "../library/format";
 import {
+  ActionMenu,
+  Button,
+  Dialog,
+  DialogActions,
   DragHandle,
   EmptyState,
   IconButton,
@@ -19,6 +32,7 @@ import type { TrackDto } from "../../lib/types";
 
 export function QueuePane() {
   const player = usePlayer();
+  const [sessions, setSessions] = useState(false);
   const [slot, setSlot] = useState(1);
   const [saved, setSaved] = useState("");
   const snapshot = player.snapshot;
@@ -91,7 +105,10 @@ export function QueuePane() {
         : ordered.slice(0, 16).map((_, index) => ({ index, start: index * 68 }))
       ).map(({ index, start }) => ({ index, start }))
     : ordered.map((_, index) => ({ index, start: 0 }));
-  const close = () => player.setQueueOpen(false);
+  const close = () => {
+    setSessions(false);
+    player.setQueueOpen(false);
+  };
   const move = async (queueId: string, targetIndex: number, title: string) => {
     const moved = await player.reorderQueue(queueId, targetIndex);
     if (moved) {
@@ -113,7 +130,7 @@ export function QueuePane() {
         aria-modal="true"
         aria-labelledby="queue-title"
         onKeyDown={(event) => {
-          if (savingTracks || event.defaultPrevented) return;
+          if (sessions || savingTracks || event.defaultPrevented) return;
           if (event.key === "Tab") {
             const items = focusableElements(event.currentTarget);
             const first = items[0],
@@ -136,7 +153,10 @@ export function QueuePane() {
           <div>
             <h2 id="queue-title">{tr("Queue")}</h2>
             <p>
-              {ordered.length} {tr("tracks")}
+              {message(
+                ordered.length === 1 ? "{0} track" : "{0} tracks",
+                ordered.length,
+              )}
             </p>
           </div>
           <IconButton
@@ -148,12 +168,8 @@ export function QueuePane() {
           </IconButton>
         </header>
         <div className="queue-actions">
-          {snapshot.canUndo && (
-            <button onClick={() => void player.queueAction({ action: "undo" })}>
-              {tr("Undo removal")}
-            </button>
-          )}
           <button
+            className="stop-after"
             disabled={!currentId}
             aria-pressed={!!currentId && snapshot.stopAfter === currentId}
             onClick={() => void player.queueAction({ action: "stop_after" })}
@@ -162,61 +178,102 @@ export function QueuePane() {
               ? tr("Cancel stop")
               : tr("Stop after this track")}
           </button>
-          <details className="queue-sessions">
-            <summary>{tr("Sessions")}</summary>
-            <select
-              aria-label={tr("Session")}
-              value={slot}
-              onChange={(e) => {
-                setSlot(Number(e.target.value));
-                setSaved("");
-              }}
-            >
-              {[1, 2, 3].map((n) => (
-                <option key={n} value={n}>
-                  {tr("Session")} {n}
-                </option>
-              ))}
-            </select>
-            <button
-              disabled={!currentId}
-              onClick={() =>
-                void player
-                  .queueAction({ action: "save", slot })
-                  .then((ok) => setSaved(ok ? tr("Saved") : ""))
-              }
-            >
-              {tr("Save / replace")}
-            </button>
-            <button
-              onClick={() =>
-                void player
-                  .queueAction({ action: "restore", slot })
-                  .then((ok) => setSaved(ok ? tr("Restored") : ""))
-              }
-            >
-              {tr("Restore")}
-            </button>
-            <span role="status">{saved}</span>
-          </details>
-          <button
-            type="button"
-            disabled={ordered.length <= currentIndex + 1}
-            onClick={() =>
-              void player.clearUpcoming().then((cleared) => {
-                if (cleared) setAnnouncement(tr("Upcoming tracks cleared."));
-              })
-            }
+          <IconButton
+            aria-label={tr("Sessions")}
+            title={tr("Sessions")}
+            onClick={() => {
+              setSaved("");
+              setSessions(true);
+            }}
           >
-            {tr("Clear upcoming")}
-          </button>
-          <button
-            type="button"
-            disabled={ordered.length === 0}
-            onClick={() => setSavingTracks(ordered.map((item) => item.track))}
-          >
-            {tr("Save as playlist")}
-          </button>
+            <PanelTopOpen size={17} />
+          </IconButton>
+          <ActionMenu
+            label={tr("Queue actions")}
+            items={[
+              {
+                label: tr("Save as playlist"),
+                icon: ListPlus,
+                disabled: !ordered.length,
+                run: () => setSavingTracks(ordered.map((item) => item.track)),
+              },
+              {
+                label: tr("Clear upcoming"),
+                icon: ListX,
+                disabled: ordered.length <= currentIndex + 1,
+                run: () =>
+                  void player.clearUpcoming().then((cleared) => {
+                    if (cleared)
+                      setAnnouncement(tr("Upcoming tracks cleared."));
+                  }),
+              },
+            ]}
+          />
+          {snapshot.canUndo && (
+            <Button
+              size="compact"
+              onClick={() => void player.queueAction({ action: "undo" })}
+            >
+              <Undo2 size={15} />
+              {tr("Undo removal")}
+            </Button>
+          )}
+          {sessions && (
+            <Dialog
+              className="small-dialog queue-sessions"
+              ariaLabel={tr("Sessions")}
+              onClose={() => setSessions(false)}
+            >
+              <div className="section-heading">
+                <h2>{tr("Sessions")}</h2>
+                <IconButton
+                  aria-label={tr("Close")}
+                  onClick={() => setSessions(false)}
+                >
+                  <X size={16} />
+                </IconButton>
+              </div>
+              <select
+                aria-label={tr("Session")}
+                value={slot}
+                onChange={(e) => {
+                  setSlot(Number(e.target.value));
+                  setSaved("");
+                }}
+              >
+                {[1, 2, 3].map((n) => (
+                  <option key={n} value={n}>
+                    {tr("Session")} {n}
+                  </option>
+                ))}
+              </select>
+              <span role="status">
+                {player.error || snapshot.error || saved}
+              </span>
+              <DialogActions>
+                <Button
+                  disabled={!currentId}
+                  onClick={() =>
+                    void player
+                      .queueAction({ action: "save", slot })
+                      .then((ok) => setSaved(ok ? tr("Saved") : ""))
+                  }
+                >
+                  {tr("Save / replace")}
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() =>
+                    void player
+                      .queueAction({ action: "restore", slot })
+                      .then((ok) => setSaved(ok ? tr("Restored") : ""))
+                  }
+                >
+                  {tr("Restore")}
+                </Button>
+              </DialogActions>
+            </Dialog>
+          )}
           {savingTracks && (
             <PlaylistPicker
               createOnly

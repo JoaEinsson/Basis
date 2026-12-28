@@ -1,6 +1,6 @@
 # Basis roadmap
 
-The 0.8.1–0.16.0 sequence builds on v0.8.0. Source is at 0.16.0. See [STATUS.md](STATUS.md)
+The 0.8.1–0.16.1 sequence builds on v0.8.0. Source is at 0.16.1. See [STATUS.md](STATUS.md)
 for current implementation and verification. Release numbers here identify
 development scope. Publishing and tagging are separate operations.
 
@@ -17,6 +17,7 @@ development scope. Publishing and tagging are separate operations.
 | 0.14.0 | Device selection, ReplayGain, crossfade and gapless modes, fade, equalizer, speed and bypass |
 | 0.15.0 | M3U, CUE, ratings, labels, duplicates and relinking, playlist folders, queue actions, sessions, file actions and listening reports |
 | 0.16.0 | English and Brazilian Portuguese, accessibility and resource checks, Linux packaging, Flatpak evaluation and documentation |
+| 0.16.1 | Playlist and selection improvements, MusicBrainz field replacement, streamlined Insights and Windows Open With registration |
 
 ## Earlier cycle references
 

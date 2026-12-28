@@ -1,6 +1,6 @@
 import { message } from "../lib/i18n";
 import { tr, viewTitle } from "../lib/i18n";
-import { openEditor } from "../lib/metadata";
+import { SelectionActions } from "../components/library/SelectionActions";
 import {
   SlidersHorizontal,
   Grid2X2,
@@ -695,7 +695,13 @@ export function GenericView() {
               <button type="button" onClick={() => setSaveName(null)}>
                 {tr("Cancel")}
               </button>
-              <button type="submit">{tr("Save")}</button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!saveName.trim()}
+              >
+                {tr("Save")}
+              </Button>
             </DialogActions>
           </form>
         </Dialog>
@@ -1084,7 +1090,12 @@ function PlayableTracks({
   const navigate = useNavigate();
   const player = usePlayer();
   const [playlistTracks, setPlaylistTracks] = useState<TrackDto[] | null>(null);
-  const [selectionAnchor, setSelectionAnchor] = useState<number | null>(null);
+  const selectionAnchorRef = useRef<number | null>(null);
+  const prevSelectedCountRef = useRef(entry.selectedIds.length);
+  if (prevSelectedCountRef.current > 0 && entry.selectedIds.length === 0) {
+    selectionAnchorRef.current = null;
+  }
+  prevSelectedCountRef.current = entry.selectedIds.length;
   const [contextMenu, setContextMenu] = useState<{
     trackId: string;
     x: number;
@@ -1094,9 +1105,10 @@ function PlayableTracks({
     entry.layout === "grid" ? tracks.length : 0,
     entry.density + entry.coverSize,
   );
-  const selectedTracks = tracks.filter((track) =>
-    entry.selectedIds.includes(track.id),
-  );
+  const selectionIds = new Set(entry.selectedIds);
+  const selectedTracks = selectionIds.size
+    ? tracks.filter((t) => selectionIds.has(t.id))
+    : [];
 
   async function playNow(startTrackId: string) {
     const started = await player.playCollection(
@@ -1106,18 +1118,16 @@ function PlayableTracks({
     if (started) navigate("/now-playing");
   }
 
-  async function playSelection(ids: string[]) {
-    const started = await player.playCollection(ids, ids[0]);
-    if (started) navigate("/now-playing");
-  }
-
   function selectTrack(
     index: number,
     trackId: string,
     event: MouseEvent<HTMLButtonElement>,
   ) {
     if (event.shiftKey) {
-      const anchor = selectionAnchor ?? index;
+      const anchor = selectionAnchorRef.current ?? index;
+      if (selectionAnchorRef.current === null) {
+        selectionAnchorRef.current = index;
+      }
       const first = Math.min(anchor, index);
       const last = Math.max(anchor, index);
       const next =
@@ -1130,7 +1140,7 @@ function PlayableTracks({
       onSelectionChange([...next]);
       return;
     }
-    setSelectionAnchor(index);
+    selectionAnchorRef.current = index;
     const selected = entry.selectedIds.includes(trackId);
     if (event.ctrlKey || event.metaKey) {
       onSelectionChange(
@@ -1145,33 +1155,30 @@ function PlayableTracks({
     );
   }
 
+  async function toggleFavoriteTracks(targets: TrackDto[], value: boolean) {
+    const updatedIds: string[] = [];
+    for (const track of targets) {
+      if (track.favorite === value) continue;
+      await setFavorite(track.id, value);
+      updatedIds.push(track.id);
+    }
+    if (!value && updatedIds.length > 0) {
+      const removed = new Set(updatedIds);
+      const remaining = entry.selectedIds.filter((id) => !removed.has(id));
+      if (remaining.length !== entry.selectedIds.length) {
+        onSelectionChange(remaining);
+      }
+    }
+  }
+
   function renderSelectionActions() {
-    if (selectedTracks.length === 0) return null;
-    const ids = selectedTracks.map((track) => track.id);
     return (
-      <div className="selection-actions" aria-label={tr("Selection actions")}>
-        <span>
-          {selectedTracks.length} {tr("selected")}
-        </span>
-        <button type="button" onClick={() => openEditor(ids)}>
-          {tr("Edit details")}
-        </button>
-        <button type="button" onClick={() => void playSelection(ids)}>
-          {tr("Play selected")}
-        </button>
-        <button
-          type="button"
-          onClick={() => void player.playCollection(ids, ids[0], "append")}
-        >
-          {tr("Add to queue")}
-        </button>
-        <button type="button" onClick={() => setPlaylistTracks(selectedTracks)}>
-          {tr("Add to playlist")}
-        </button>
-        <button type="button" onClick={() => onSelectionChange([])}>
-          {tr("Clear")}
-        </button>
-      </div>
+      <SelectionActions
+        tracks={selectedTracks}
+        clear={() => onSelectionChange([])}
+        addToPlaylist={setPlaylistTracks}
+        favorite={toggleFavoriteTracks}
+      />
     );
   }
 
@@ -1214,7 +1221,6 @@ function PlayableTracks({
                 aria-current={playing ? "true" : undefined}
                 onContextMenu={(event) => {
                   event.preventDefault();
-                  if (!selected) onSelectionChange([track.id]);
                   setContextMenu({
                     trackId: track.id,
                     x: event.clientX,
@@ -1227,8 +1233,13 @@ function PlayableTracks({
                   type="button"
                   draggable
                   onDragStart={(event) => setTrackDragData(event, track)}
-                  onClick={(event) => selectTrack(index, track.id, event)}
-                  onDoubleClick={() => void playNow(track.id)}
+                  onClick={(event) => {
+                    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                      selectTrack(index, track.id, event);
+                    } else {
+                      void playNow(track.id);
+                    }
+                  }}
                 >
                   <ArtworkPlaceholder
                     title={displayTrackTitle(track.title, track.relPath)}
@@ -1285,9 +1296,25 @@ function PlayableTracks({
                 void player.playCollection([track.id], track.id, "append")
               }
               onAddToPlaylist={(track) => setPlaylistTracks([track])}
-              onFavorite={(track, value) => void setFavorite(track.id, value)}
-              onSelectOnly={(track) => onSelectionChange([track.id])}
-              onClearSelection={() => onSelectionChange([])}
+              onFavorite={(track, value) =>
+                void toggleFavoriteTracks([track], value)
+              }
+              onSelectOnly={(track) => {
+                const selectedIndex = tracks.findIndex(
+                  (candidate) => candidate.id === track.id,
+                );
+                selectionAnchorRef.current =
+                  selectedIndex >= 0 ? selectedIndex : null;
+                onSelectionChange([track.id]);
+              }}
+              onClearSelection={
+                entry.selectedIds.length > 0
+                  ? () => {
+                      selectionAnchorRef.current = null;
+                      onSelectionChange([]);
+                    }
+                  : undefined
+              }
             />
           )}
         {playlistTracks && (
@@ -1331,7 +1358,7 @@ function PlayableTracks({
           void player.playCollection([track.id], track.id, "append")
         }
         onAddToPlaylist={(track) => setPlaylistTracks([track])}
-        onFavorite={(track, value) => void setFavorite(track.id, value)}
+        onFavorite={(track, value) => void toggleFavoriteTracks([track], value)}
       />
       {playlistTracks && (
         <PlaylistPicker

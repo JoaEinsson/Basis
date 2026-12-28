@@ -152,7 +152,9 @@ Shortcuts are configurable in-app; native media keys remain owned by MPRIS/SMTC.
 
 Notifications are optional, off by default, and do not focus/navigate the app.
 File registration adds Basis to the per-user Open With choices without changing
-the default player. Registration/removal are explicit and reversible. OS/file
+the default player. On Windows, NSIS registers the installed executable and
+removes its own entry on uninstall. Development builds never register themselves.
+On Linux, registration and removal remain explicit in Settings. OS/file
 picker requests are reviewed before playback, resolve only inside the active
 indexed library, and never choose another root implicitly. Files outside that
 library get actionable feedback and leave the existing queue untouched.

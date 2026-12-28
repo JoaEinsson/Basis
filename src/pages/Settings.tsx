@@ -1,3 +1,4 @@
+import { RefreshCw } from "lucide-react";
 import { message } from "../lib/i18n";
 import { tr, viewTitle } from "../lib/i18n";
 import { AudioSettings } from "../components/settings/AudioSettings";
@@ -176,43 +177,45 @@ export function Settings() {
                   : tr("Choose the folder that contains your music.")}
               </p>
             </div>
-            <button
-              type="button"
-              disabled={choosingLibrary}
-              onClick={() => void chooseLibrary()}
-            >
-              <FolderOpen aria-hidden="true" size={16} />
-              {choosingLibrary
-                ? tr("Opening…")
-                : library
-                  ? tr("Change folder…")
-                  : tr("Add folder…")}
-            </button>
+            <div className="library-actions">
+              <Button
+                disabled={choosingLibrary}
+                onClick={() => void chooseLibrary()}
+              >
+                <FolderOpen aria-hidden="true" size={16} />
+                {choosingLibrary
+                  ? tr("Opening…")
+                  : library
+                    ? tr("Change folder…")
+                    : tr("Add folder…")}
+              </Button>
+              {library && (
+                <Button
+                  disabled={
+                    busy || library.status === "scanning" || choosingLibrary
+                  }
+                  onClick={async () => {
+                    setBusy(true);
+                    setError(null);
+                    try {
+                      await rebuildLibrary();
+                    } catch (e) {
+                      setError(
+                        e instanceof Error
+                          ? e.message
+                          : tr("Could not rebuild the index."),
+                      );
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <RefreshCw size={15} aria-hidden />
+                  {tr("Rebuild index")}
+                </Button>
+              )}
+            </div>
           </div>
-          {library && (
-            <Button
-              disabled={
-                busy || library.status === "scanning" || choosingLibrary
-              }
-              onClick={async () => {
-                setBusy(true);
-                setError(null);
-                try {
-                  await rebuildLibrary();
-                } catch (e) {
-                  setError(
-                    e instanceof Error
-                      ? e.message
-                      : tr("Could not rebuild the index."),
-                  );
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              {tr("Rebuild index")}
-            </Button>
-          )}
           {error && current === "Library" && (
             <p role="alert" className="inline-error">
               {error}

@@ -1,3 +1,4 @@
+import { message } from "../../lib/i18n";
 import { tr } from "../../lib/i18n";
 import type { LyricSources, LyricsSource } from "../../lib/bindings";
 import { ArrowUp, ArrowDown } from "lucide-react";
@@ -102,7 +103,7 @@ export function LyricsSettings() {
                   <>
                     <IconButton
                       variant="text"
-                      aria-label={tr("Move ") + labels[s] + " up"}
+                      aria-label={message("Move {0} up", labels[s])}
                       disabled={busy || i === 0}
                       onClick={() => move(i, -1)}
                     >
@@ -110,7 +111,7 @@ export function LyricsSettings() {
                     </IconButton>
                     <IconButton
                       variant="text"
-                      aria-label={tr("Move ") + labels[s] + " down"}
+                      aria-label={message("Move {0} down", labels[s])}
                       disabled={busy || i === sources.order.length - 1}
                       onClick={() => move(i, 1)}
                     >

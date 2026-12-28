@@ -215,6 +215,15 @@ it("uses labels without explanatory subtext or readiness messages", async () => 
     within(settings).getByRole("textbox", { name: "Next track shortcut" }),
   ).toBeInTheDocument();
 });
+it("omits Open With when managed by the installer", async () => {
+  mocks.fileRegistration.mockResolvedValue({
+    supported: false,
+    registered: false,
+  });
+  setup();
+  await screen.findByRole("switch", { name: "Start Basis at login" });
+  expect(screen.queryByText(/Open With/)).toBeNull();
+});
 it("keeps login registration separate from tray preferences", async () => {
   setup();
   const login = await screen.findByRole("switch", {

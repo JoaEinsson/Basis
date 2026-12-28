@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import * as i18n from "../../lib/i18n";
 
 const mocks = vi.hoisted(() => ({
   deleteTheme: vi.fn(),
@@ -91,6 +92,20 @@ beforeEach(() => {
   mocks.refresh.mockResolvedValue(undefined);
 });
 
+it("applies the language directly from the selector", () => {
+  const choose = vi.spyOn(i18n, "chooseLanguage").mockImplementation(() => {});
+  try {
+    render(<AppearanceEditor libraryReady={false} />);
+    fireEvent.change(screen.getByLabelText("Language"), {
+      target: { value: "pt-BR" },
+    });
+    expect(choose).toHaveBeenCalledWith("pt-BR");
+    expect(screen.queryByRole("button", { name: "Apply language" })).toBeNull();
+  } finally {
+    choose.mockRestore();
+  }
+});
+
 it("shows dirty feedback and confirms before discarding theme edits", async () => {
   render(<AppearanceEditor libraryReady />);
   const toggle = screen.getByRole("switch", {
@@ -108,10 +123,10 @@ it("shows dirty feedback and confirms before discarding theme edits", async () =
   expect(screen.getByText("Saved")).toBeInTheDocument();
   fireEvent.change(name, { target: { value: "Changed Theme" } });
   expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Language"), {
-    target: { value: "pt-BR" },
-  });
-  expect(screen.getByRole("button", { name: "Apply language" })).toBeDisabled();
+  expect(screen.getByLabelText("Language")).toBeDisabled();
+  expect(screen.getByLabelText("Language")).toHaveAccessibleDescription(
+    "Save or discard theme edits first.",
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(

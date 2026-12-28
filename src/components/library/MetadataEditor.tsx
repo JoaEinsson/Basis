@@ -1,4 +1,5 @@
-import { tr } from "../../lib/i18n";
+import { ImagePlus, WandSparkles } from "lucide-react";
+import { tr, message } from "../../lib/i18n";
 import { MetadataLookup } from "./MetadataLookup";
 import { useEffect, useState } from "react";
 import type { Sheet, Details, CoverPreview } from "../../lib/bindings";
@@ -153,7 +154,7 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
           : review
             ? tr("Review changes")
             : ids.length > 1
-              ? tr("Edit ") + ids.length + " tracks"
+              ? message("Edit {0} tracks", ids.length)
               : tr("Edit details")}
       </h2>
       {discard ? (
@@ -256,6 +257,18 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
                   ) : (
                     <p>{first.path}</p>
                   )}
+                  <MetadataLookup
+                    key={index}
+                    rows={group}
+                    onCover={(image) => {
+                      setPreview(image);
+                      change("cover", image.digest);
+                    }}
+                    onChange={(updates) => {
+                      const byId = new Map(updates.map((r) => [r.id, r]));
+                      transform((r) => byId.get(r.id) ?? r);
+                    }}
+                  />
                   <div className="metadata-tools">
                     {preview && cover === preview.digest ? (
                       <img
@@ -283,6 +296,7 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
                         })
                       }
                     >
+                      <ImagePlus size={16} aria-hidden />
                       {tr("Choose cover")}
                     </Button>
                     <Button variant="text" onClick={() => change("cover", "")}>
@@ -297,29 +311,38 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
                       </Button>
                     )}
                   </div>
-                  <div className="metadata-tools">
-                    <Button size="compact" onClick={() => transform(titleCase)}>
-                      {tr("Title case")}
-                    </Button>
-                    <Button
-                      size="compact"
-                      onClick={() => transform(splitGuests)}
-                    >
-                      {tr("Split featured artists")}
-                    </Button>
-                    {group.length > 1 && (
+                  <details className="batch-tools">
+                    <summary>
+                      <WandSparkles size={15} />
+                      {tr("Tools")}
+                    </summary>
+                    <div className="metadata-tools">
                       <Button
                         size="compact"
-                        onClick={() =>
-                          transform((r, i) =>
-                            patch(r, { track: String(i + 1) }),
-                          )
-                        }
+                        onClick={() => transform(titleCase)}
                       >
-                        {tr("Renumber tracks")}
+                        {tr("Title case")}
                       </Button>
-                    )}
-                  </div>
+                      <Button
+                        size="compact"
+                        onClick={() => transform(splitGuests)}
+                      >
+                        {tr("Split featured artists")}
+                      </Button>
+                      {group.length > 1 && (
+                        <Button
+                          size="compact"
+                          onClick={() =>
+                            transform((r, i) =>
+                              patch(r, { track: String(i + 1) }),
+                            )
+                          }
+                        >
+                          {tr("Renumber tracks")}
+                        </Button>
+                      )}
+                    </div>
+                  </details>
                   <div className="metadata-fields">
                     {keys
                       .filter(
@@ -333,18 +356,6 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
                       )
                       .map(input)}
                   </div>
-                  <MetadataLookup
-                    key={index}
-                    rows={group}
-                    onCover={(image) => {
-                      setPreview(image);
-                      change("cover", image.digest);
-                    }}
-                    onChange={(updates) => {
-                      const byId = new Map(updates.map((r) => [r.id, r]));
-                      transform((r) => byId.get(r.id) ?? r);
-                    }}
-                  />
                   <details>
                     <summary>{tr("MusicBrainz IDs")}</summary>
                     <div className="metadata-fields">
@@ -375,6 +386,7 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
               </Button>
             )}
             <Button
+              variant="text"
               disabled={busy}
               onClick={review ? () => setReview(false) : exit}
             >

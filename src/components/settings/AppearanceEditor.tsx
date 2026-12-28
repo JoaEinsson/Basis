@@ -778,7 +778,11 @@ function NameDialog({
           <button type="button" onClick={onCancel}>
             {tr("Cancel")}
           </button>
-          <button type="submit" disabled={busy || !name.trim()}>
+          <button
+            type="submit"
+            className="primary-action"
+            disabled={busy || !name.trim()}
+          >
             {tr("Create Theme")}
           </button>
         </DialogActions>
@@ -816,36 +820,40 @@ function JsonDialog({
       onClose={onCancel}
     >
       <h2>{title}</h2>
-      <label className="file-input-action">
-        <FileUp aria-hidden="true" size={16} /> {tr("Choose JSON file")}
-        <input
-          type="file"
-          accept="application/json,.json"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) void file.text().then(onChange);
-          }}
+      <div className="dialog-fields">
+        <label className="file-input-action">
+          <FileUp aria-hidden="true" size={16} /> {tr("Choose JSON file")}
+          <input
+            type="file"
+            accept="application/json,.json"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void file.text().then(onChange);
+            }}
+          />
+        </label>
+        <textarea
+          autoFocus
+          aria-label={title}
+          spellCheck={false}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
         />
-      </label>
-      <textarea
-        autoFocus
-        spellCheck={false}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      <Checkbox
-        className="import-replace-option"
-        checked={replace}
-        onChange={(event) => onReplace(event.target.checked)}
-      >
-        {tr("Replace a custom Theme with the same ID")}
-      </Checkbox>
+        <Checkbox
+          className="import-replace-option"
+          checked={replace}
+          onChange={(event) => onReplace(event.target.checked)}
+        >
+          {tr("Replace a custom Theme with the same ID")}
+        </Checkbox>
+      </div>
       <DialogActions>
         <button type="button" onClick={onCancel}>
           {tr("Cancel")}
         </button>
         <button
           type="button"
+          className="primary-action"
           disabled={busy || !value.trim()}
           onClick={onPrimary}
         >
@@ -882,7 +890,12 @@ function ExportDialog({
       <h2>
         {tr("Export")} {exported.name}
       </h2>
-      <textarea readOnly spellCheck={false} value={exported.source} />
+      <textarea
+        aria-label={tr("Export")}
+        readOnly
+        spellCheck={false}
+        value={exported.source}
+      />
       <DialogActions>
         <button
           type="button"
@@ -890,7 +903,7 @@ function ExportDialog({
         >
           <Copy aria-hidden="true" size={15} /> {tr("Copy")}
         </button>
-        <button type="button" onClick={download}>
+        <button type="button" className="primary-action" onClick={download}>
           <Download aria-hidden="true" size={15} /> {tr("Download JSON")}
         </button>
         <button type="button" onClick={onClose}>
@@ -1108,14 +1121,22 @@ function messageFor(cause: unknown) {
 }
 
 function LanguagePicker({ dirty, busy }: { dirty: boolean; busy: boolean }) {
-  const [choice, setChoice] = useState<Language>(preferredLanguage);
+  const [failed, setFailed] = useState(false);
   return (
     <div className="settings-section-heading language-picker">
       <label htmlFor="basis-language">{tr("Language")}</label>
       <select
         id="basis-language"
-        value={choice}
-        onChange={(e) => setChoice(e.target.value as Language)}
+        value={preferredLanguage()}
+        disabled={dirty || busy}
+        aria-describedby={dirty ? "language-theme-edits" : undefined}
+        onChange={(e) => {
+          try {
+            chooseLanguage(e.currentTarget.value as Language);
+          } catch {
+            setFailed(true);
+          }
+        }}
       >
         <option value="system">{tr("System")}</option>
         <option value="en" lang="en">
@@ -1125,14 +1146,12 @@ function LanguagePicker({ dirty, busy }: { dirty: boolean; busy: boolean }) {
           Português (Brasil)
         </option>
       </select>
-      {choice !== preferredLanguage() && dirty && (
-        <span role="status">{tr("Save or discard theme edits first.")}</span>
+      {dirty && (
+        <span id="language-theme-edits">
+          {tr("Save or discard theme edits first.")}
+        </span>
       )}
-      {choice !== preferredLanguage() && (
-        <Button disabled={dirty || busy} onClick={() => chooseLanguage(choice)}>
-          {tr("Apply language")}
-        </Button>
-      )}
+      {failed && <span role="alert">{tr("Could not save language.")}</span>}
     </div>
   );
 }
