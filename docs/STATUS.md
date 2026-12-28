@@ -7,6 +7,11 @@ Packaging, publishing and tagging are separate. See the
 
 ## Local evidence for 0.16.0
 
+- After the CI test failure on ef0d0fb (`NowPlaying.test.tsx` `Alt+ArrowDown`
+  seek racing against passive `useEffect` registration), `NowPlaying` now binds
+  its lyric navigation `keydown` listener and updates its state ref in
+  `useLayoutEffect`. ESLint, `tsc -b`, all 148 frontend tests (37 files), and
+  Prettier passed locally. Recheck on the Linux CI runner.
 - After the CI lint failure on 3d7b027, the player and listening commands
   now end with their unchanged test modules. All 31 inline test modules in
   `src-tauri/src` passed the placement check. Windows Clippy 1.97 passed with

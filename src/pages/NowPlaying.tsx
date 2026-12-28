@@ -267,10 +267,25 @@ export function NowPlaying() {
       offset,
     });
   }, [trackId, showLyrics, lines, offset]);
-  useEffect(() => {
-    if (!visible || !showLyrics || !lines?.length) return;
+  const lyricKeysRef = useRef({
+    enabled: false,
+    activeLine: -1,
+    count: 0,
+    seekLine,
+  });
+  useLayoutEffect(() => {
+    lyricKeysRef.current = {
+      enabled: Boolean(visible && showLyrics && lines?.length),
+      activeLine,
+      count: lines?.length ?? 0,
+      seekLine,
+    };
+  });
+  useLayoutEffect(() => {
     const keys = (event: KeyboardEvent) => {
+      const current = lyricKeysRef.current;
       if (
+        !current.enabled ||
         event.defaultPrevented ||
         !event.altKey ||
         event.ctrlKey ||
@@ -282,17 +297,20 @@ export function NowPlaying() {
         return;
       if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         event.preventDefault();
-        seekLine(
+        current.seekLine(
           Math.min(
-            lines.length - 1,
-            Math.max(0, activeLine + (event.key === "ArrowUp" ? -1 : 1)),
+            current.count - 1,
+            Math.max(
+              0,
+              current.activeLine + (event.key === "ArrowUp" ? -1 : 1),
+            ),
           ),
         );
       }
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  });
+  }, []);
   useEffect(() => {
     const change = (e: StorageEvent) => {
       if (e.key === "basis.listening.changed") setRequestVersion((v) => v + 1);
