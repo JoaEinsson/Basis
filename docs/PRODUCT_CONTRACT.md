@@ -176,8 +176,9 @@ user-facing changes only. Signing requirements remain enforced separately.
   live separately in versioned recording-bound files under `.musiclib/lyrics`.
   They survive rebuilding the index. Imported files remain untouched. Only
   explicit export writes a standalone LRC. Word timing uses supplied tags.
-- A–B is temporary and belongs to the current queue item. Waveform analysis
-  and live visualization are optional and must not block audio.
+- A–B is temporary and belongs to the current queue item. The waveform timeline
+  and live visualizer default to on, with the visualizer capped at 24 FPS by
+  default. Both respect saved device preferences and must not block audio.
 
 ## Documentation maintenance
 

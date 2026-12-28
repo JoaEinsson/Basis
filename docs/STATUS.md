@@ -5,6 +5,14 @@ Packaging, publishing and tagging are separate. See the
 [earlier implementation evidence](legacy/history/STATUS_through_0.15.md),
 [architecture](ARCHITECTURE.md) and [release runbook](RELEASE_AND_SIGNING.md).
 
+## Working tree
+
+The waveform and 24 FPS visualizer default to on. Saved choices take priority.
+Edge with synthetic levels verified motion and stable artwork on pause/resume
+at 640 × 560, 1160 × 676 and 1440 × 900 in Nocturne and Paper. All 161 web
+tests, TypeScript, ESLint, web build and the Rust waveform cache test passed.
+Check live playback and first-track load on the Arch/KDE notebook next.
+
 ## Local evidence for 0.16.1
 
 - Release validation for v0.16.1 and all ten release tests passed. Links to

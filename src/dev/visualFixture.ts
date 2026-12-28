@@ -341,6 +341,22 @@ export function handleFixtureCommand(
         albums: albums.slice(0, 2),
         tracks: tracks.slice(0, 3),
       };
+    case "listening_waveform":
+      return Array.from({ length: 512 }, (_, i) => {
+        const section = [0.45, 0.8, 0.64, 1, 0.6, 0.9, 1, 0.5][i >> 6];
+        const peak = 150 + 48 * Math.sin(i * 0.28) + 55 * Math.cos(i * 1.77);
+        return Math.round(section * peak);
+      });
+    case "listening_levels": {
+      const time = performance.now() / 320;
+      return Array.from({ length: 64 }, (_, i) => {
+        const level =
+          0.44 +
+          0.26 * Math.sin(i * 0.36 + time) +
+          0.2 * Math.cos(i * 1.37 - time);
+        return level * level;
+      });
+    }
     case "listening_notes":
       return {
         notes: {

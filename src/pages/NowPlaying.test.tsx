@@ -64,7 +64,11 @@ vi.mock("../lib/tauri", () => ({
   reorderPlaybackQueue: vi.fn(),
 }));
 
-import { defaults, useOptions } from "../components/listening/model";
+import {
+  defaults,
+  preferenceKey,
+  useOptions,
+} from "../components/listening/model";
 import { NowPlaying } from "./NowPlaying";
 
 describe("Now Playing lyrics", () => {
@@ -72,6 +76,7 @@ describe("Now Playing lyrics", () => {
     vi.clearAllMocks();
     useOptions.setState(defaults);
     document.documentElement.dataset.visualFixture = "test";
+    mocks.listening.levels.mockResolvedValue([0.25, 0.5]);
     mocks.listening.notes.mockResolvedValue({
       notes: { revision: null, translation: null, edited: null, bookmarks: [] },
       lines: [],
@@ -229,8 +234,41 @@ describe("Now Playing lyrics", () => {
     );
   });
 
+  it("shows the live visualizer below the album by default and respects saved opt-outs", async () => {
+    const view = renderNowPlaying();
+    await screen.findByText("First line");
+    expect(
+      view.container.querySelector(".now-playing-metadata .live-envelope path"),
+    ).toHaveAttribute("d");
+    fireEvent.click(screen.getByLabelText("Now Playing options"));
+    const waveform = screen.getByRole("switch", { name: "Waveform timeline" });
+    const visualizer = screen.getByRole("combobox", {
+      name: "Audio visualizer",
+    });
+    expect(waveform).toBeChecked();
+    expect(visualizer).toHaveValue("24");
+    fireEvent.click(waveform);
+    fireEvent.change(visualizer, { target: { value: "0" } });
+    expect(view.container.querySelector(".live-envelope")).toBeNull();
+    view.unmount();
+    useOptions.setState(defaults);
+    window.dispatchEvent(new StorageEvent("storage", { key: preferenceKey }));
+    expect(useOptions.getState()).toMatchObject({ waveform: false, fps: 0 });
+  });
+
+  it("reserves the visualizer space without sampling when paused", async () => {
+    const view = renderNowPlaying({
+      initialSnapshot: { ...snapshot(), status: "paused" },
+    });
+    await screen.findByText("First line");
+    expect(
+      view.container.querySelector(".live-envelope"),
+    ).toBeEmptyDOMElement();
+    expect(mocks.listening.levels).not.toHaveBeenCalled();
+  });
+
   it("caps the visualizer rate and stops sampling in reduced motion and after unmount", async () => {
-    mocks.listening.levels.mockResolvedValue([0.25, 0.5]);
+    useOptions.setState({ fps: 0 });
     const view = renderNowPlaying();
     await screen.findByText("First line");
     expect(mocks.listening.levels).not.toHaveBeenCalled();
@@ -325,10 +363,6 @@ describe("Now Playing lyrics", () => {
     renderNowPlaying();
     await screen.findByText("First line");
     fireEvent.click(screen.getByLabelText("Now Playing options"));
-    const waveform = screen.getByRole("switch", { name: "Waveform timeline" });
-    expect(waveform).not.toBeChecked();
-    fireEvent.click(waveform);
-    expect(waveform).toBeChecked();
     fireEvent.click(screen.getByRole("tab", { name: "Lyrics" }));
     fireEvent.click(screen.getByText("Edit or import LRC"));
     expect(

@@ -320,8 +320,9 @@ export function Visualizer() {
       clearTimeout(timer);
     };
   }, [running, fps]);
-  if (!running) return null;
-  if (failed)
+  // Keep the meter's space on pause so the artwork and lyrics stay put.
+  if (!fps || reduced || !visible) return null;
+  if (running && failed)
     return <small role="status">{tr("Visualizer unavailable")}</small>;
   return (
     <svg
@@ -330,12 +331,14 @@ export function Visualizer() {
       viewBox="0 0 192 32"
       preserveAspectRatio="none"
     >
-      <path
-        ref={envelope}
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
+      {running && (
+        <path
+          ref={envelope}
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      )}
     </svg>
   );
 }

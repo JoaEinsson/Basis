@@ -549,8 +549,10 @@ can show one or two lines, stay above other windows or ignore clicks. Restore
 clicks from Displays. The presentation window uses another monitor when one
 is available. It can also run as a regular window.
 
-Waveform, next-track hints, distant-line blur and live visualization start
-off. The timeline previews the time and any already loaded synchronized line.
+The timeline shows the waveform when available. The live visualizer starts
+at 24 FPS below the album credits. Both can be turned off in View.
+Next-track hints and distant-line blur start off. The timeline previews
+the time and any already loaded synchronized line.
 The visualizer pauses when playback stops, the window is hidden, mini-player
 is active or reduced motion is requested.
 

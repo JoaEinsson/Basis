@@ -69,7 +69,6 @@ describe("QueuePane", () => {
         { timestampMs: 2000, text: "Verse" },
       ],
     });
-    useOptions.setState({ waveform: true });
     const view = renderQueue(initial);
     try {
       await act(async () => vi.advanceTimersByTimeAsync(500));
