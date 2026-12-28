@@ -46,11 +46,15 @@ if ! find "$appdir" -type f \( -iname "$icon_name.png" -o -iname "$icon_name.svg
 fi
 
 main_binary="$appdir/usr/bin/basis"
-if [[ ! -x "$main_binary" ]]; then
+if [[ ! -x "$appdir/AppRun" || ! -x "$main_binary" ]]; then
   echo "The extracted Basis executable is missing." >&2
   exit 1
 fi
-if ldd "$main_binary" | grep -q 'not found'; then
+if ! readelf -h "$main_binary" | grep -E "Machine:.*X86-64|Machine:.*x86-64" >/dev/null; then
+  echo "Expected the x86-64 Basis executable." >&2
+  exit 1
+fi
+if ldd "$main_binary" | grep "not found" >/dev/null; then
   echo "The AppImage executable has unresolved libraries on the build host." >&2
   ldd "$main_binary" >&2
   exit 1
@@ -61,7 +65,7 @@ fi
 # rolling Linux distributions such as Arch/KDE Wayland.
 mapfile -t graphics_libraries < <(find "$appdir" \( -type f -o -type l \) \( \
   -name 'libEGL.so*' -o \
-  -name 'libGLES.so*' -o \
+  -name 'libGLES*.so*' -o \
   -name 'libwayland-*.so*' \
 \) -print)
 if [[ ${#graphics_libraries[@]} -gt 0 ]]; then

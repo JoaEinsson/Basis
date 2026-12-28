@@ -80,7 +80,42 @@ pub struct LyricsPreferenceState {
 
 #[derive(Debug, Clone, Deserialize, Serialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct LyricSources {
+    pub order: Vec<LyricsSource>,
+    pub online: bool,
+}
+impl Default for LyricSources {
+    fn default() -> Self {
+        Self {
+            order: vec![
+                LyricsSource::Sidecar,
+                LyricsSource::Embedded,
+                LyricsSource::Portable,
+            ],
+            online: true,
+        }
+    }
+}
+impl LyricSources {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.order.len() > 3
+            || self
+                .order
+                .iter()
+                .enumerate()
+                .any(|(i, s)| *s == LyricsSource::Lrclib || self.order[..i].contains(s))
+        {
+            return Err("Invalid lyric source order".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Deserialize, Serialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct LyricsPrefetchPolicy {
+    #[serde(default)]
+    #[specta(optional)]
+    pub sources: Option<LyricSources>,
     pub enabled: bool,
     pub cache_entry_limit: u32,
     pub cache_bytes_limit: u32,

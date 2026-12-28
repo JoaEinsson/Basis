@@ -221,3 +221,90 @@ pub async fn lyrics_prefetch(
     .await
     .map_err(|error| format!("Lyrics worker failed: {error}"))?
 }
+
+use crate::domain::lyrics::{LyricSources, LyricsDocument};
+#[tauri::command]
+#[specta]
+pub fn lyrics_sources(
+    app: tauri::AppHandle,
+    service: State<'_, Arc<LyricsService>>,
+    sources: LyricSources,
+) -> Result<LyricsPrefetchPolicy, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let policy = local_settings::set_sources(&dir, sources.clone())?;
+    service.set_sources(sources)?;
+    Ok(policy)
+}
+#[tauri::command]
+#[specta]
+pub async fn lyrics_preview(
+    service: State<'_, Arc<LyricsService>>,
+    candidate_id: u32,
+) -> Result<LyricsDocument, String> {
+    let service = Arc::clone(service.inner());
+    tauri::async_runtime::spawn_blocking(move || service.preview(candidate_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[derive(serde::Serialize, specta::Type)]
+pub struct LyricHit {
+    id: Uuid,
+    title: String,
+    artist: String,
+    excerpt: String,
+}
+#[derive(serde::Serialize, specta::Type)]
+pub struct LyricPage {
+    items: Vec<LyricHit>,
+    cursor: Option<String>,
+}
+#[tauri::command]
+#[specta]
+pub async fn lyrics_find_local(
+    state: State<'_, AppState>,
+    service: State<'_, Arc<LyricsService>>,
+    query: String,
+    after: Option<String>,
+    embedded: bool,
+) -> Result<LyricPage, String> {
+    let library = state.active_library()?.ok_or("Select a library")?;
+    let service = Arc::clone(service.inner());
+    let term = crate::domain::metadata::comparison_key(&query);
+    if term.chars().count() < 2 || term.len() > 512 {
+        return Err("Enter at least two characters".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = &library.database;
+        let ids = {
+            let conn = db.connect()?;
+            let mut stmt = conn
+                .prepare("SELECT id FROM tracks WHERE id > ?1 ORDER BY id LIMIT 65")
+                .map_err(|e| e.to_string())?;
+            let ids = stmt
+                .query_map([after.unwrap_or_default()], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            ids.into_iter()
+                .map(|id| Uuid::parse_str(&id).map_err(|e| e.to_string()))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut items = vec![];
+        for track in db.tracks_by_ids(&ids[..ids.len().min(64)])? {
+            if let Some(excerpt) = service.find_local(&library.root, &track, &term, embedded) {
+                items.push(LyricHit {
+                    id: track.id,
+                    title: track.title.unwrap_or(track.rel_path),
+                    artist: track.artist.unwrap_or_default(),
+                    excerpt,
+                });
+            }
+        }
+        Ok(LyricPage {
+            items,
+            cursor: (ids.len() > 64).then(|| ids[63].to_string()),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

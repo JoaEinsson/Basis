@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useState, useEffect, useRef } from "react";
 import {
   MonitorPlay,
@@ -49,19 +50,19 @@ export function TrackInfo({
   ].filter(Boolean);
   return (
     <Popover
-      ariaLabel="Audio details"
+      ariaLabel={tr("Audio details")}
       className="audio-details"
       trigger={
         <IconButton
           variant="text"
-          aria-label="Track information"
-          title="Track information"
+          aria-label={tr("Track information")}
+          title={tr("Track information")}
         >
           <Info size={17} />
         </IconButton>
       }
     >
-      <strong>{fields.join(" · ") || "Format unavailable"}</strong>
+      <strong>{fields.join(" · ") || tr("Format unavailable")}</strong>
       {device && <span>{device}</span>}
       <span>{track.relPath}</span>
     </Popover>
@@ -69,7 +70,13 @@ export function TrackInfo({
 }
 
 export type Panel =
-  "View" | "Lyrics" | "Tools" | "Displays" | "Editor" | "Search";
+  | "View"
+  | "Lyrics"
+  | "Tools"
+  | "Displays"
+  | "Editor"
+  | "Translation"
+  | "Search";
 
 function Match({ text, query }: { text: string; query: string }) {
   const start = text.toLocaleLowerCase().indexOf(query);
@@ -217,9 +224,10 @@ export function Tools({
       </Toggle>
     );
   }
-  if (panel === "Editor" && notes)
+  if ((panel === "Editor" || panel === "Translation") && notes)
     return (
       <Editor
+        translation={panel === "Translation"}
         sheet={sheet}
         document={doc}
         offset={offset}
@@ -245,7 +253,7 @@ export function Tools({
       : [];
   return (
     <Dialog
-      ariaLabel={find ? "Search within lyrics" : "Now Playing options"}
+      ariaLabel={find ? tr("Search within lyrics") : tr("Now Playing options")}
       className="stage-dialog"
       origin="center"
       onClose={close}
@@ -253,10 +261,10 @@ export function Tools({
     >
       <div className="section-heading">
         {find ? (
-          <h2>Search within lyrics</h2>
+          <h2>{tr("Search within lyrics")}</h2>
         ) : (
           <Tabs
-            ariaLabel="Now Playing options"
+            ariaLabel={tr("Now Playing options")}
             value={panel}
             onChange={(v) => {
               setPanel(v);
@@ -264,11 +272,15 @@ export function Tools({
             }}
             options={["View", "Lyrics", "Tools", "Displays"].map((value) => ({
               value: value as Panel,
-              label: value,
+              label: tr(value),
             }))}
           />
         )}
-        <IconButton aria-label="Close options" variant="text" onClick={close}>
+        <IconButton
+          aria-label={tr("Close options")}
+          variant="text"
+          onClick={close}
+        >
           <X size={18} />
         </IconButton>
       </div>
@@ -276,14 +288,14 @@ export function Tools({
         <>
           <TextInput
             ref={field}
-            aria-label="Search within lyrics"
+            aria-label={tr("Search within lyrics")}
             value={term}
             onChange={(e) => {
               setTerm(e.target.value);
               setMatchPage(0);
             }}
           />
-          {term.trim() && !matches.length && <p>No matches</p>}
+          {term.trim() && !matches.length && <p>{tr("No matches")}</p>}
           <div className="stage-results" key={matchPage}>
             {matches.slice(matchPage * 100, (matchPage + 1) * 100).map((row) =>
               doc?.synced ? (
@@ -312,13 +324,13 @@ export function Tools({
                 disabled={!matchPage}
                 onClick={() => setMatchPage(matchPage - 1)}
               >
-                Previous results
+                {tr("Previous results")}
               </Button>
               <Button
                 disabled={(matchPage + 1) * 100 >= matches.length}
                 onClick={() => setMatchPage(matchPage + 1)}
               >
-                Next results
+                {tr("Next results")}
               </Button>
             </div>
           )}
@@ -327,7 +339,7 @@ export function Tools({
       {panel === "View" && (
         <>
           <label className="stage-option">
-            Layout
+            {tr("Layout")}
             <SelectInput
               value={!showLyrics ? "cover" : o.layout}
               onChange={(e) => {
@@ -336,23 +348,23 @@ export function Tools({
                 if (layout !== "cover") configure({ layout });
               }}
             >
-              <option value="split">Cover and lyrics</option>
-              <option value="cover">Cover only</option>
-              <option value="focus">Centered lyrics</option>
+              <option value="split">{tr("Cover and lyrics")}</option>
+              <option value="cover">{tr("Cover only")}</option>
+              <option value="focus">{tr("Centered lyrics")}</option>
             </SelectInput>
           </label>
-          {toggle("ambient", "Cover colors")}
-          {toggle("waveform", "Waveform timeline")}
-          {toggle("upNext", "Show next track")}
+          {toggle("ambient", tr("Cover colors"))}
+          {toggle("waveform", tr("Waveform timeline"))}
+          {toggle("upNext", tr("Show next track"))}
           <label className="stage-option">
-            Audio visualizer
+            {tr("Audio visualizer")}
             <SelectInput
               value={o.fps}
               onChange={(e) => configure({ fps: Number(e.target.value) })}
             >
               {[0, 15, 24, 30].map((fps) => (
                 <option value={fps} key={fps}>
-                  {fps ? fps + " FPS" : "Off"}
+                  {fps ? fps + " FPS" : tr("Off")}
                 </option>
               ))}
             </SelectInput>
@@ -367,7 +379,7 @@ export function Tools({
               onClick={() => setPanel("Editor")}
             >
               <FilePenLine size={16} />
-              Edit or import LRC
+              {tr("Edit or import LRC")}
             </Button>
             <Button
               disabled={busy || !notes}
@@ -379,7 +391,13 @@ export function Tools({
               }
             >
               <Languages size={16} />
-              Import translation
+              {tr("Import translation")}
+            </Button>
+            <Button
+              disabled={busy || !notes}
+              onClick={() => setPanel("Translation")}
+            >
+              {tr("Edit translation")}
             </Button>
             {notes?.translation && (
               <Button
@@ -390,23 +408,23 @@ export function Tools({
                   })
                 }
               >
-                Remove translation
+                {tr("Remove translation")}
               </Button>
             )}
           </div>
           <label className="stage-option">
-            Font
+            {tr("Font")}
             <SelectInput
               value={o.font}
               onChange={(e) => configure({ font: e.target.value })}
             >
-              <option value="display">Theme</option>
-              <option value="ui">Interface</option>
-              <option value="mono">Monospace</option>
+              <option value="display">{tr("Theme")}</option>
+              <option value="ui">{tr("Interface")}</option>
+              <option value="mono">{tr("Monospace")}</option>
             </SelectInput>
           </label>
           <label className="stage-option">
-            Size
+            {tr("Size")}
             <RangeInput
               min={0.8}
               max={1.8}
@@ -416,7 +434,7 @@ export function Tools({
             />
           </label>
           <label className="stage-option">
-            Line spacing
+            {tr("Line spacing")}
             <RangeInput
               min={0.6}
               max={2}
@@ -426,53 +444,53 @@ export function Tools({
             />
           </label>
           <label className="stage-option">
-            Weight
+            {tr("Weight")}
             <SelectInput
               value={o.weight}
               onChange={(e) => configure({ weight: e.target.value })}
             >
-              <option value="normal">Regular</option>
-              <option value="medium">Medium</option>
-              <option value="strong">Bold</option>
+              <option value="normal">{tr("Regular")}</option>
+              <option value="medium">{tr("Medium")}</option>
+              <option value="strong">{tr("Bold")}</option>
             </SelectInput>
           </label>
           <label className="stage-option">
-            Alignment
+            {tr("Alignment")}
             <SelectInput
               value={o.align}
               onChange={(e) => configure({ align: e.target.value })}
             >
-              <option value="auto">Automatic</option>
-              <option value="left">Left</option>
-              <option value="center">Center</option>
-              <option value="right">Right</option>
+              <option value="auto">{tr("Automatic")}</option>
+              <option value="left">{tr("Left")}</option>
+              <option value="center">{tr("Center")}</option>
+              <option value="right">{tr("Right")}</option>
             </SelectInput>
           </label>
-          {toggle("blur", "Soften distant lines")}
+          {toggle("blur", tr("Soften distant lines"))}
         </>
       )}
       {panel === "Tools" && (
         <>
           <div className="stage-row stage-loop">
             <Button onClick={() => setA(Math.round(player.clock.read()))}>
-              Set A
+              {tr("Set A")}
             </Button>
             <TextInput
               type="number"
               min={0}
               step={0.1}
-              aria-label="Loop start in seconds"
+              aria-label={tr("Loop start in seconds")}
               value={a / 1000}
               onChange={(e) => setA(Math.round(Number(e.target.value) * 1000))}
             />
             <Button onClick={() => setB(Math.round(player.clock.read()))}>
-              Set B
+              {tr("Set B")}
             </Button>
             <TextInput
               type="number"
               min={0}
               step={0.1}
-              aria-label="Loop end in seconds"
+              aria-label={tr("Loop end in seconds")}
               value={b / 1000}
               onChange={(e) => setB(Math.round(Number(e.target.value) * 1000))}
             />
@@ -485,7 +503,7 @@ export function Tools({
                     (a < 0 || b - a < 500 || b > (s.durationMs ?? 0))
                   )
                     throw new Error(
-                      "Choose at least half a second within this track.",
+                      tr("Choose at least half a second within this track."),
                     );
                   await listening.loop(
                     item.queueId,
@@ -494,15 +512,15 @@ export function Tools({
                 })
               }
             >
-              {s.loopRange ? "Stop loop" : "Loop A–B"}
+              {s.loopRange ? tr("Stop loop") : tr("Loop A–B")}
             </Button>
           </div>
           <div className="stage-row">
             <TextInput
-              aria-label="Bookmark name"
+              aria-label={tr("Bookmark name")}
               value={label}
               maxLength={150}
-              placeholder="Bookmark name"
+              placeholder={tr("Bookmark name")}
               onChange={(e) => setLabel(e.target.value)}
             />
             <Button
@@ -510,7 +528,7 @@ export function Tools({
               onClick={() => void bookmark(false)}
             >
               <Bookmark size={15} />
-              Add bookmark
+              {tr("Add bookmark")}
             </Button>
             {current?.text && (
               <Button
@@ -518,7 +536,7 @@ export function Tools({
                 onClick={() => void bookmark(true)}
               >
                 <Heart size={15} />
-                Save line
+                {tr("Save line")}
               </Button>
             )}
           </div>
@@ -537,7 +555,7 @@ export function Tools({
                   <span>{m.label}</span>
                 </Button>
                 <IconButton
-                  aria-label={"Remove " + m.label}
+                  aria-label={tr("Remove ") + m.label}
                   disabled={busy}
                   onClick={() =>
                     void run(async () => {
@@ -562,7 +580,7 @@ export function Tools({
               onClick={() => void display(true, floating ? "close" : "open")}
             >
               <PictureInPicture2 size={16} />
-              {floating ? "Close floating lyrics" : "Floating lyrics"}
+              {floating ? tr("Close floating lyrics") : tr("Floating lyrics")}
             </Button>
             {floating && (
               <Button
@@ -570,7 +588,7 @@ export function Tools({
                 onClick={() => void display(true, locked ? "unlock" : "lock")}
               >
                 {locked ? <Unlock size={16} /> : <Lock size={16} />}
-                {locked ? "Enable clicks" : "Ignore clicks"}
+                {locked ? tr("Enable clicks") : tr("Ignore clicks")}
               </Button>
             )}
             <Button
@@ -580,12 +598,14 @@ export function Tools({
               }
             >
               <MonitorPlay size={16} />
-              {presentation ? "Close presentation" : "Presentation window"}
+              {presentation
+                ? tr("Close presentation")
+                : tr("Presentation window")}
             </Button>
           </div>
-          {toggle("top", "Keep floating lyrics on top")}
-          {toggle("twoLines", "Show next line")}
-          {toggle("transparent", "Transparent background")}
+          {toggle("top", tr("Keep floating lyrics on top"))}
+          {toggle("twoLines", tr("Show next line"))}
+          {toggle("transparent", tr("Transparent background"))}
         </>
       )}
       {(error || sheet.error) && <p role="alert">{error || sheet.error}</p>}

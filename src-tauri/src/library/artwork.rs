@@ -65,6 +65,7 @@ impl<'a> ArtworkBatch<'a> {
             write_atomic_bytes(&accent, cover.accent.as_bytes())
                 .map_err(|error| format!("Could not cache the artwork accent: {error}"))?;
         }
+        super::cache::Cache::Artwork.maintain(self.dir);
         Ok(key)
     }
 }
@@ -132,7 +133,7 @@ pub fn thumbnail_path(cache_dir: &Path, key: &str, dimension: u32) -> PathBuf {
     cache_dir.join(format!("{key}-{dimension}.webp"))
 }
 
-fn decode_sanitized(bytes: &[u8]) -> Result<DynamicImage, String> {
+pub(crate) fn decode_sanitized(bytes: &[u8]) -> Result<DynamicImage, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| format!("Artwork format is not recognized: {error}"))?;

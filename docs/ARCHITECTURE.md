@@ -21,7 +21,7 @@ The locked identity is **Basis**, package `basis`, bundle identifier
 - Custom token-based CSS and CSS custom properties. Do not add Tailwind or a
   large visual framework: the Theme Engine is already the design system.
 - `rusqlite` with bundled SQLite/FTS5; `lofty`; `ignore`; `notify`; `uuid`;
-  `serde`; Rust `reqwest` for LRCLIB and future optional metadata providers;
+  `serde`; Rust `reqwest` for lyrics, optional metadata lookups and listening services;
   pinned `tauri-specta` for generated command/event DTO bindings.
 - Voxio behind `AudioEngine`, subject to the fallback policy in `AGENTS.md`.
 
@@ -113,6 +113,23 @@ The scanner reports the initial state and at most one intermediate update every
 scan stops between entries and skips the final deletion pass. Only modifications
 and write-close events enter watcher debounce, alongside create, remove and
 rescan events. Stability sampling shares a 125 ms interval across changed files.
+
+## Recovery and long collections
+
+Startup opens only the most recent root and requires its existing manifest.
+An incomplete directory walk cannot prune unvisited tracks. Rebuild index
+rereads tags, rebuilds FTS and projects albums and history on the scan worker.
+An invalid workspace falls back to default navigation for reads only. Navigation
+reports unreadable custom Views separately. Saves check existing documents
+and enforce the reader's byte budget before replacing files.
+
+Playlists and local sessions each have a 64 MiB ceiling. Static playlists
+hold up to 50,000 entries. Playback takes up to 10,000 available tracks,
+using an explicit occurrence index even when several rows share one track ID.
+Unreadable sessions are retained under a unique preserved filename.
+History writers reserve a full record before the 128 MiB segment boundary,
+and continue in a deterministic UUID-named segment after a torn tail.
+Rebuild reads bounded lines, including legacy logs up to 256 MiB.
 
 ## SQLite and projections
 
@@ -359,7 +376,12 @@ The full local session carries a queue revision. Queue/order changes replace
 the base file atomically. A small atomic checkpoint stores cursor, timing,
 volume, mute, repeat and listening state for that revision. Restore ignores
 stale or invalid checkpoints and accepts old base files without a revision.
-An unchanged paused session needs no periodic writes.
+An unchanged paused session needs no periodic writes. Volume changes use a
+small state event and coalesce saves for 180 ms. Only the main window needs
+the queue. Separate displays receive the current item and transport state.
+Artwork and waveform caches periodically evict old entries above 512 MiB
+or 50,000 files and 8 MiB or 8,192 files respectively. Thumbnail misses
+rebuild through a single decoder and indexed source lookup.
 
 The native media-control bridge is a projection of `PlayerService`: Linux MPRIS
 and Windows SMTC callbacks enqueue bounded commands back into that same service,
@@ -424,8 +446,10 @@ Native file selection/launch arguments are bounded to 200 audio paths and resolv
 by canonical containment against the active library and its index. A pending
 request survives frontend mounting and is reviewed before materializing a queue.
 Outside/unindexed paths remain unavailable until the user explicitly chooses a
-root/indexes and refreshes the request. The opener plugin is called only from a
-Rust command resolving an indexed track, without generic frontend path access.
+root/indexes and refreshes the request. A Rust command resolves the indexed track and opens Explorer or
+FileManager1, falling back to xdg-open on the parent directory. No arbitrary
+frontend path is accepted. The Linux single-instance adapter uses dbus 0.9
+while preserving the Tauri 2 callback. See the vendored adapter's README.
 Explicit Open With registration writes only Basis-owned per-user entries (HKCU
 on Windows; a NoDisplay XDG desktop entry on Linux), never UserChoice/default MIME
 handlers. Removal leaves other applications' registrations intact.
@@ -453,7 +477,7 @@ cache. Presentation settings use device-local WebView storage.
 
 ## Lyrics and network
 
-Resolution order: an edited LRC -> explicit portable user selection -> `.lrc` sidecar ->
+Default resolution order: an edited LRC -> explicit portable user selection -> `.lrc` sidecar ->
 convenient embedded lyrics -> portable LRC mirror -> bounded app-data provider
 cache -> LRCLIB. The request uses metadata and duration; the response is bounded,
 untrusted text and is never rendered as HTML. Automatically selected synchronized
@@ -501,8 +525,8 @@ already saved lyrics. Manual search may present rejected automatic candidates fo
 deliberate confirmation, but it does not alter the conservative automatic matcher.
 
 Metadata normalization is always local and offline. MusicBrainz Web Service 2
-is selected only as a future, opt-in enrichment provider; it never participates
-in required scanning or silently changes identity/tags. See D11–D18 and the
+provides optional enrichment on request. Scanning and playback remain local.
+Suggestions require explicit confirmation and leave audio tags intact. See D11–D18 and the
 metadata provider section in `DECISIONS.md`.
 
 ## Updater
@@ -525,3 +549,101 @@ available initially and must not be implied. See `RELEASE_AND_SIGNING.md`.
 - strict CSP, minimum Tauri capabilities, no shell plugin;
 - no `dangerouslySetInnerHTML`;
 - use `#![forbid(unsafe_code)]` in first-party modules where feasible.
+
+### Portable edits (0.10)
+
+An edit replaces a sparse map per relative path in the bounded, atomic
+`.musiclib/overrides/tracks/catalog.json`. A revision guards stale editors.
+One previous batch supports undo. Missing fields inherit tags, empty strings
+clear them. The picker stages up to 16 sanitized covers for one library in memory,
+with a combined 32 MiB limit.
+On acceptance its digest addresses a WebP in `.musiclib/overrides/artwork/`.
+The SQLite projection compares per-track stamps in addition to file stats.
+It preserves original title, artist and album for lyrics and note identity.
+Newer or malformed catalogs reject edits and scans fall back to file tags.
+
+### Metadata lookup (0.11)
+
+The editor sends only manually requested tags to [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API).
+The desktop worker limits the process to [one request per second](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
+and backs off on 429/503. Cached responses expire after seven days. Scores
+compare title, artist, edition name and local duration. Pause finishes the
+current track and cancel ignores late results. No suggestion is committed
+until the normal edit review. A selected release UUID enables a separate
+[cover request](https://musicbrainz.org/doc/Cover_Art_Archive/API).
+Revisit [Discogs](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use)
+if edition coverage warrants a second catalog with its own data-use terms.
+[AcoustID](https://acoustid.org/webservice) needs an application key and an
+explicit decision to introduce fingerprinting. Neither is enabled.
+
+### Lyrics sources (0.12)
+
+Device preferences order sidecars, embedded tags and portable mirrors after
+authored edits and manual selections. A network gate also covers prefetch and
+manual LRCLIB requests. Cached matches remain available offline. Manual previews
+use the existing bounded provider cache. A user-initiated text search pages by
+track ID, checking 64 local tracks at a time. Embedded reads are opt-in.
+Translation and individual word timing edits use the same revision-checked
+notes and enhanced LRC reader as playback. [TTML](https://www.w3.org/TR/ttml2/)
+would need a bounded XML reader and explicit profile, time base and style
+mapping. Defer it until representative licensed files can be round-tripped.
+Musixmatch and [LyricFind](https://www.lyricfind.com/) require a provider
+agreement review covering display, offline storage and export before integration.
+
+### Device connections (0.13)
+
+Connections are off by default. In Settings → Connections, supply a personal
+[Last.fm application](https://www.last.fm/api/account/create) key and secret,
+authorize in the browser and confirm. [ListenBrainz](https://listenbrainz.readthedocs.io/en/latest/users/api/core.html)
+uses a user token. Discord uses a registered application ID and local desktop
+[Rich Presence](https://discord.com/developers/docs/rich-presence/overview).
+No application credentials ship with the repository. The Windows credential
+store and Linux Secret Service (encrypted session) hold account secrets.
+
+Scrobble time comes from active playback ticks, independent of history imports,
+seeks or restored progress. Tracks longer than 30 seconds qualify at half
+duration or four minutes, whichever comes first. A worker handles delivery.
+Device-local state tracks at most 2,048 pending submissions and 512 recent
+delivery IDs. Bounded backoff and per-service IDs avoid repeated enqueueing,
+though a lost acknowledgment can lead to retries. Now-playing and Discord
+presence are transient. Artist and folder exclusions filter future activity
+and remove matching queued submissions. Private listening stops new activity
+and defers queued retries. An already sent request cannot be recalled.
+
+## Audio preferences
+
+PlayerService owns machine-local output and processing preferences. The
+AudioEngine adapter passes them to the pinned Voxio source in vendor/voxio.
+The decoder mixes optional overlap before the output callback. The incoming
+position includes audio already mixed. Playback rate changes pitch. Bypass
+keeps settings for comparison. An unavailable output requires manual resume.
+
+## Organization and reports
+
+Schema 7 indexes sparse portable ratings and labels and projects played and
+skipped event durations separately. Recent markers never add listening time.
+Rankings and history filter skipped events. Complete albums count distinct
+indexed tracks with a qualifying play during the period. Monthly and hourly
+reports use local time. Session slots are machine-local per library and root,
+restore paused, re-resolve paths and preserve current volume and mute.
+
+Static playlist entries may carry a CUE start offset in milliseconds. CUE
+playback starts at the selected chapter and continues through the recording.
+Folders are optional playlist metadata. UTF-8 exchanges only resolve indexed
+paths. M3U export refuses chapter loss. The desktop drop target is a separate
+window so native file handling cannot intercept in-app drag and drop.
+
+## Interface language and access
+
+The webview resolves the device preference at startup. System mode maps
+Portuguese locales to pt-BR and otherwise uses English. The app translates
+interface strings and built-in view and token labels. User names, lyric text,
+query keys and portable files retain their original values. Changing language
+reloads the webview. Save or discard pending theme edits before applying it.
+The queue manages focus while open, including when entries are virtualized.
+
+The collection start request carries track ID, optional occurrence index and
+optional CUE offset together. The decoder receives the offset with the play
+command so it can seek before buffering. Playlist paths are matched against
+the active index. Windows drive paths from native dialogs and verbatim drive
+paths from canonicalization use the same form during exchange.

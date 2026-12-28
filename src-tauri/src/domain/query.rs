@@ -43,6 +43,8 @@ pub enum QueryField {
     AlbumArtist,
     Album,
     Genre,
+    Rating,
+    Labels,
     Composer,
     Year,
     Track,
@@ -74,6 +76,8 @@ impl QueryField {
             "albumartist" => Some(Self::AlbumArtist),
             "album" => Some(Self::Album),
             "genre" => Some(Self::Genre),
+            "rating" => Some(Self::Rating),
+            "labels" => Some(Self::Labels),
             "composer" => Some(Self::Composer),
             "year" => Some(Self::Year),
             "track" => Some(Self::Track),
@@ -101,11 +105,13 @@ impl QueryField {
             | Self::AlbumArtist
             | Self::Album
             | Self::Genre
+            | Self::Labels
             | Self::Composer
             | Self::Codec
             | Self::Path => QueryValueKind::Text,
             Self::Favorite => QueryValueKind::Boolean,
-            Self::Year
+            Self::Rating
+            | Self::Year
             | Self::Track
             | Self::Disc
             | Self::Duration
@@ -255,6 +261,15 @@ pub struct SearchRequest {
 #[derive(Debug, Clone, Deserialize, Serialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub rating: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub labels: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub original_credit: Option<String>,
     pub id: Uuid,
     pub rel_path: String,
     pub title: Option<String>,
@@ -280,6 +295,16 @@ pub struct TrackDto {
     pub last_recent: Option<f64>,
     pub play_count: u32,
     pub favorite: bool,
+}
+
+pub type OriginalCredit = (Option<String>, Option<String>, Option<String>);
+impl TrackDto {
+    pub fn recording_credit(&self) -> OriginalCredit {
+        self.original_credit
+            .as_deref()
+            .and_then(|v| serde_json::from_str(v).ok())
+            .unwrap_or_else(|| (self.title.clone(), self.artist.clone(), self.album.clone()))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Type, PartialEq)]

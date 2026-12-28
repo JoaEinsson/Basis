@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { Copy, Minus, Square, X } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
@@ -57,7 +58,7 @@ export function WindowChrome({
         await action();
         if (syncAfter) await syncMaximized();
       } catch (cause) {
-        setError("Window action failed.");
+        setError(tr("Window action failed."));
         reportWindowActionError(cause);
       }
     },
@@ -83,22 +84,22 @@ export function WindowChrome({
       <div
         className="window-controls"
         role="group"
-        aria-label="Window controls"
+        aria-label={tr("Window controls")}
       >
-        <Tooltip label="Minimize">
+        <Tooltip label={tr("Minimize")}>
           <IconButton
             className="window-control"
-            aria-label="Minimize"
+            aria-label={tr("Minimize")}
             variant="text"
             onClick={() => void runWindowAction(() => windowAdapter.minimize())}
           >
             <Minus aria-hidden="true" size={17} strokeWidth={1.8} />
           </IconButton>
         </Tooltip>
-        <Tooltip label={maximized ? "Restore" : "Maximize"}>
+        <Tooltip label={maximized ? tr("Restore") : tr("Maximize")}>
           <IconButton
             className="window-control"
-            aria-label={maximized ? "Restore" : "Maximize"}
+            aria-label={maximized ? tr("Restore") : tr("Maximize")}
             variant="text"
             onClick={() =>
               void runWindowAction(() => windowAdapter.toggleMaximize(), true)
@@ -115,10 +116,10 @@ export function WindowChrome({
             />
           </IconButton>
         </Tooltip>
-        <Tooltip label="Close">
+        <Tooltip label={tr("Close")}>
           <IconButton
             className="window-control window-control-close"
-            aria-label="Close"
+            aria-label={tr("Close")}
             variant="text"
             onClick={() => void runWindowAction(() => windowAdapter.close())}
           >
@@ -134,5 +135,5 @@ export function WindowChrome({
 }
 
 function reportWindowActionError(cause: unknown) {
-  console.error("Basis could not complete the window action.", cause);
+  console.error(tr("Basis could not complete the window action."), cause);
 }

@@ -1,21 +1,24 @@
 # Basis roadmap
 
-Latest tagged baseline: 0.6.2, including V1.2–V1.4, the interface refresh
-and performance work. Desktop follow-up in 0.7.0 adds Windows preview
-controls, optional tray minimization and per-user login startup. See
-[STATUS.md](STATUS.md) for native checks. V1.5 audio controls remain planned.
+The 0.8.1–0.16.0 sequence builds on v0.8.0. Source is at 0.16.0. See [STATUS.md](STATUS.md)
+for current implementation and verification. Release numbers here identify
+development scope. Publishing and tagging are separate operations.
 
-The next program improves everyday playback, lyrics, and desktop integration
-without sacrificing local-first behavior or responsiveness on modest hardware.
-Audit existing code/tests first: an item already complete needs verification,
-not a replacement subsystem. Current evidence and outstanding release checks
-belong in [STATUS.md](STATUS.md).
+## Release sequence
 
-## Sequence
+| Version | Scope |
+| --- | --- |
+| 0.8.1 | Queue and playlist integrity, history segments, invalid inputs, interruption recovery, manual reindex |
+| 0.9.0 | Queue virtualization, IPC and disk traffic, cache budgets, keyboard and zoom, CI, resource measurements and 1k–100k stress tests |
+| 0.10.0 | Portable metadata and artwork overrides, single and batch editing, preview, guest credits, renumbering, undo and restore |
+| 0.11.0 | Optional MusicBrainz and Cover Art Archive lookup, edition and field comparison, batch control and cache. Evaluate Discogs and AcoustID |
+| 0.12.0 | Lyrics provider preferences, manual comparison, local text search, word timing, translation editing and LRC exchange. Evaluate licensed providers and TTML |
+| 0.13.0 | Optional Last.fm, ListenBrainz and Discord integrations, private listening, local retry and account controls |
+| 0.14.0 | Device selection, ReplayGain, crossfade and gapless modes, fade, equalizer, speed and bypass |
+| 0.15.0 | M3U, CUE, ratings, labels, duplicates and relinking, playlist folders, queue actions, sessions, file actions and listening reports |
+| 0.16.0 | English and Brazilian Portuguese, accessibility and resource checks, Linux packaging, Flatpak evaluation and documentation |
 
-The V1.1–V1.5 labels below identify roadmap cycles, **not release versions**.
-They do not imply a jump to application 1.x. Choose an actual SemVer when a
-verified release cut is ready; do not bump versions just for this roadmap.
+## Earlier cycle references
 
 ### V1.1 — Startup performance and reliability
 
@@ -144,7 +147,7 @@ keyboard navigation and resource use on both supported platforms.
 
 Streaming services, accounts/cloud sync, recommendation radio, automatic online
 metadata rewriting, and a new audio architecture are not part of these cycles.
-MusicBrainz enrichment remains a separate opt-in proposal. Historical M9/backlog
+Any metadata lookup requires explicit opt-in. Historical M9/backlog
 items do not automatically enter this roadmap.
 
 ## Delivery rules

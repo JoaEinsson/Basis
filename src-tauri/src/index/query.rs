@@ -70,6 +70,21 @@ impl IndexDatabase {
         Ok(tracks)
     }
 
+    pub fn folder_tracks(&self, prefix: &str) -> Result<Vec<TrackDto>, String> {
+        let db = self.connect()?;
+        let mut stmt = db
+            .prepare(&format!(
+                "{} WHERE substr(t.rel_path,1,length(?1))=?1 ORDER BY t.rel_path LIMIT 201",
+                track_select()
+            ))
+            .map_err(sql_error)?;
+        let rows = stmt
+            .query_map([prefix], map_track)
+            .map_err(sql_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sql_error)?;
+        Ok(rows)
+    }
     pub fn tracks_by_paths(&self, paths: &[String]) -> Result<Vec<Option<TrackDto>>, String> {
         let connection = self.connect()?;
         let mut statement = connection
@@ -686,6 +701,7 @@ fn compile_predicate(
         QueryField::Title
         | QueryField::AlbumArtist
         | QueryField::Album
+        | QueryField::Labels
         | QueryField::Composer
         | QueryField::Codec
         | QueryField::Path => compile_scalar_predicate(
@@ -697,7 +713,8 @@ fn compile_predicate(
         QueryField::Favorite => {
             compile_scalar_predicate("t.favorite", operator, boolean_value(value)?, parameters)
         }
-        QueryField::Year
+        QueryField::Rating
+        | QueryField::Year
         | QueryField::Track
         | QueryField::Disc
         | QueryField::Duration
@@ -842,6 +859,7 @@ fn text_column(field: QueryField) -> &'static str {
         QueryField::Title => "t.title_search",
         QueryField::AlbumArtist => "t.album_artist_search",
         QueryField::Album => "t.album_search",
+        QueryField::Labels => "t.labels_search",
         QueryField::Composer => "t.composer_search",
         QueryField::Codec => "t.codec_search",
         QueryField::Path => "t.path_search",
@@ -851,6 +869,7 @@ fn text_column(field: QueryField) -> &'static str {
 
 fn number_column(field: QueryField) -> &'static str {
     match field {
+        QueryField::Rating => "t.rating",
         QueryField::Year => "t.year",
         QueryField::Track => "t.track_no",
         QueryField::Disc => "t.disc_no",
@@ -929,7 +948,9 @@ fn track_order(sorts: &[QuerySort], use_fts_rank: bool) -> String {
                 QueryField::AlbumArtist => "t.album_artist_search",
                 QueryField::Album => "t.album_search",
                 QueryField::Genre => "t.genres_text",
+                QueryField::Labels => "t.labels_search",
                 QueryField::Composer => "t.composer_search",
+                QueryField::Rating => "t.rating",
                 QueryField::Year => "t.year",
                 QueryField::Track => "t.track_no",
                 QueryField::Disc => "t.disc_no",
@@ -999,7 +1020,7 @@ const TRACK_COLUMNS: &str = r#"
         t.id, t.rel_path, t.title, t.artist, t.artists_text, t.album_artist, t.album,
         t.year, t.track_no, t.disc_no, t.genres_json, t.composer, t.duration_ms,
         t.codec, t.container, t.sample_rate, t.bit_depth, t.channels, t.bitrate,
-        t.artwork_key, t.added_at, t.last_played, t.play_count, t.favorite, t.last_recent
+        t.artwork_key, t.added_at, t.last_played, t.play_count, t.favorite, t.last_recent, t.original_credit,t.rating,t.labels
     "#;
 fn track_select() -> String {
     format!("SELECT {TRACK_COLUMNS} FROM tracks t")
@@ -1017,6 +1038,9 @@ fn map_track(row: &Row<'_>) -> rusqlite::Result<TrackDto> {
     let genres_json = row.get::<_, String>(10)?;
     let genres = serde_json::from_str(&genres_json).unwrap_or_default();
     Ok(TrackDto {
+        original_credit: row.get(25)?,
+        rating: row.get(26)?,
+        labels: row.get(27)?,
         id: Uuid::parse_str(&id).map_err(|error| {
             rusqlite::Error::FromSqlConversionFailure(
                 0,
@@ -1590,6 +1614,32 @@ mod tests {
     }
 
     #[test]
+    fn ratings_and_labels_filter_indexed_tracks() {
+        let (root, db, library) = database_with_tracks();
+        let query = parse_query("rating:>=4 labels:road").unwrap();
+        let page = db
+            .execute_query(
+                library,
+                QueryRequest {
+                    entity: EntityKind::Track,
+                    query,
+                    sort: vec![],
+                    page: 0,
+                    page_size: 20,
+                },
+            )
+            .unwrap();
+        let QueryItems::Tracks(rows) = page.items else {
+            panic!()
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].rating, Some(5));
+        assert_eq!(rows[0].labels.as_deref(), Some("Driving; Road"));
+        assert_eq!(db.folder_tracks("Sleep Token/").unwrap().len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn path_prefix_query_resolves_only_tracks_inside_the_selected_folder() {
         let (root, database, library_id) = database_with_tracks();
         let page = database
@@ -1708,6 +1758,47 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    #[ignore = "large synthetic index, explicit performance check"]
+    fn measure_large_catalogs() {
+        let temp = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let db = IndexDatabase::open(temp.path().join("large.sqlite3")).unwrap();
+        let mut previous = 0;
+        for size in [1000, 10_000, 50_000, 100_000] {
+            let start = std::time::Instant::now();
+            let session = db.scan_session(1).unwrap();
+            for i in previous..size {
+                let t = track(
+                    id,
+                    &format!("Artist {}/Release {}/{}.flac", i / 100, i / 10, i),
+                    &format!("Signal {i}"),
+                    &format!("Artist {}", i / 100),
+                    &format!("Release {}", i / 10),
+                    i % 10 + 1,
+                );
+                session.upsert_track(&t).unwrap();
+                if i % 1000 == 999 {
+                    session.flush_batch().unwrap()
+                }
+            }
+            session.commit().unwrap();
+            let ingest = start.elapsed();
+            let start = std::time::Instant::now();
+            db.reproject_album_identities(id).unwrap();
+            let project = start.elapsed();
+            assert_eq!(db.track_count().unwrap(), size as u64);
+            let start = std::time::Instant::now();
+            assert!(search_track_count(&db, id, &format!("Signal {}", size - 1)) > 0);
+            let search = start.elapsed();
+            let start = std::time::Instant::now();
+            let (_, count) =
+                IndexDatabase::open_for_library(temp.path().join("large.sqlite3"), id).unwrap();
+            assert_eq!(count, size as u64);
+            println!("rows={size} added={} ingest={ingest:?} project={project:?} search={search:?} warm={:?}",size-previous,start.elapsed());
+            previous = size;
+        }
+    }
     fn search_track_count(database: &IndexDatabase, library_id: Uuid, query: &str) -> usize {
         database
             .global_search(
@@ -1736,7 +1827,7 @@ mod tests {
         assert_eq!(report(Metadata).total, 4);
         assert_eq!(report(History).total, 0);
         db.connect().unwrap().execute_batch("WITH RECURSIVE numbers(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM numbers WHERE i<52)
-        INSERT INTO indexed_plays SELECT i,(SELECT MIN(rel_path) FROM tracks),i FROM numbers;").unwrap();
+        INSERT INTO indexed_plays(event_id,rel_path,played_at) SELECT i,(SELECT MIN(rel_path) FROM tracks),i FROM numbers;").unwrap();
         let first = report(History);
         assert_eq!(first.total, 52);
         assert!(first.has_more);
@@ -1744,7 +1835,7 @@ mod tests {
         db.connect()
             .unwrap()
             .execute(
-                "INSERT INTO indexed_plays SELECT 'new',MIN(rel_path),60 FROM tracks",
+                "INSERT INTO indexed_plays(event_id,rel_path,played_at) SELECT 'new',MIN(rel_path),60 FROM tracks",
                 [],
             )
             .unwrap();
@@ -1822,6 +1913,8 @@ mod tests {
             1,
         );
         disc_two.disc_no = Some(2);
+        disc_two.rating = Some(5);
+        disc_two.labels = Some("Driving; Road".into());
         session.upsert_track(&disc_two).unwrap();
         session
             .upsert_track(&track(
@@ -1846,6 +1939,10 @@ mod tests {
         track_no: i64,
     ) -> IndexedTrack {
         IndexedTrack {
+            rating: None,
+            labels: None,
+            original_credit: None,
+            edit_stamp: None,
             id: Uuid::new_v5(&library_id, path.as_bytes()),
             album_key: album_key(
                 library_id,

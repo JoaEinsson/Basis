@@ -1,3 +1,6 @@
+import { message } from "../lib/i18n";
+import { tr } from "../lib/i18n";
+import { playlistWindow, queueLimit } from "../lib/playlistPlayback";
 import {
   PlaylistRules,
   rulesFrom,
@@ -33,6 +36,8 @@ import {
 } from "../components/ui";
 import {
   createPlaylist,
+  exchangePlaylist,
+  choosePlaylistTrack,
   listPlaylists,
   parseLibraryQuery,
   removePlaylist,
@@ -59,6 +64,8 @@ export function Playlists() {
 }
 
 function PlaylistIndex() {
+  const [folder, setFolder] = useState("");
+  const [notice, setNotice] = useState("");
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -91,7 +98,7 @@ function PlaylistIndex() {
           setError(
             cause instanceof Error
               ? cause.message
-              : "Playlists could not load.",
+              : tr("Playlists could not load."),
           );
         }
       })
@@ -107,11 +114,33 @@ function PlaylistIndex() {
     <section className="page playlists-page" aria-labelledby="playlists-title">
       <div className="page-heading">
         <div>
-          <h1 id="playlists-title">Playlists</h1>
+          <h1 id="playlists-title">{tr("Playlists")}</h1>
         </div>
-        <Button variant="primary" onClick={() => setCreating(true)}>
-          <Plus aria-hidden="true" size={16} /> New playlist
-        </Button>
+        <div className="page-actions">
+          <Button
+            onClick={() => {
+              setError(null);
+              setNotice("");
+              void exchangePlaylist(null)
+                .then(async (result) => {
+                  if (!result) return;
+                  await refresh();
+                  setFolder("");
+                  setNotice(
+                    result[1]
+                      ? message("Imported · {0} unavailable", result[1])
+                      : tr("Imported"),
+                  );
+                })
+                .catch((e) => setError(String(e)));
+            }}
+          >
+            {tr("Import M3U / CUE")}
+          </Button>
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            <Plus aria-hidden="true" size={16} /> {tr("New playlist")}
+          </Button>
+        </div>
       </div>
       {error && (
         <p className="inline-error" role="alert">
@@ -120,7 +149,14 @@ function PlaylistIndex() {
       )}
       {warnings.length > 0 && (
         <details className="portable-warnings">
-          <summary>{warnings.length} unavailable playlist files</summary>
+          <summary>
+            {warnings.length}{" "}
+            {tr(
+              warnings.length === 1
+                ? "unavailable playlist file"
+                : "unavailable playlist files",
+            )}
+          </summary>
           <ul>
             {warnings.map((warning) => (
               <li key={warning}>{warning}</li>
@@ -128,24 +164,50 @@ function PlaylistIndex() {
           </ul>
         </details>
       )}
-      {loading && <p className="loading-state">Loading playlists…</p>}
+      {loading && <p className="loading-state">{tr("Loading playlists…")}</p>}
       {!loading && playlists.length === 0 && (
-        <EmptyState title="No playlists yet" />
+        <EmptyState title={tr("No playlists yet")} />
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {playlists.some((p) => p.folder) && (
+        <select
+          aria-label={tr("Playlist folder")}
+          value={folder}
+          onChange={(e) => setFolder(e.target.value)}
+        >
+          <option value="">{tr("All folders")}</option>
+          {[
+            ...new Set(
+              playlists.map((p) => p.folder).filter((f): f is string => !!f),
+            ),
+          ]
+            .sort()
+            .map((f) => (
+              <option value={f} key={f}>
+                {f}
+              </option>
+            ))}
+        </select>
       )}
       <div className="playlist-index-list">
-        {playlists.map((playlist) => (
-          <Link key={playlist.id} to={`/playlists/${playlist.id}`}>
-            <span>
-              <span className="entity-title">{playlist.name}</span>
-              <span className="entity-subtitle">
-                {playlist.type === "static"
-                  ? `${playlist.items.length} tracks`
-                  : "Smart playlist"}
+        {playlists
+          .filter((p) => !folder || p.folder === folder)
+          .map((playlist) => (
+            <Link key={playlist.id} to={`/playlists/${playlist.id}`}>
+              <span>
+                <span className="entity-title">{playlist.name}</span>
+                <span className="entity-subtitle">
+                  {playlist.type === "static"
+                    ? message("{0} tracks", playlist.items.length)
+                    : tr("Smart playlist")}
+                </span>
               </span>
-            </span>
-            <span className="playlist-type-badge">{playlist.type}</span>
-          </Link>
-        ))}
+              <span className="playlist-type-badge">
+                {playlist.folder ??
+                  (playlist.type === "static" ? tr("Static") : tr("Smart"))}
+              </span>
+            </Link>
+          ))}
       </div>
       {creating && (
         <CreatePlaylistDialog
@@ -195,7 +257,7 @@ function CreatePlaylistDialog({
       setError(
         cause instanceof Error
           ? cause.message
-          : "The playlist could not be created.",
+          : tr("The playlist could not be created."),
       );
     } finally {
       setSaving(false);
@@ -216,9 +278,9 @@ function CreatePlaylistDialog({
           void save();
         }}
       >
-        <h2 id="new-playlist-title">New playlist</h2>
+        <h2 id="new-playlist-title">{tr("New playlist")}</h2>
         <label>
-          Name
+          {tr("Name")}
           <input
             autoFocus
             value={name}
@@ -226,15 +288,15 @@ function CreatePlaylistDialog({
           />
         </label>
         <label>
-          Type
+          {tr("Type")}
           <select
             value={type}
             onChange={(event) =>
               setType(event.target.value as "static" | "smart")
             }
           >
-            <option value="static">Static</option>
-            <option value="smart">Smart</option>
+            <option value="static">{tr("Static")}</option>
+            <option value="smart">{tr("Smart")}</option>
           </select>
         </label>
         {type === "smart" && !query.trim() && (
@@ -242,7 +304,7 @@ function CreatePlaylistDialog({
         )}
         {type === "smart" && !rules.items.length && (
           <label>
-            Query
+            {tr("Query")}
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -257,7 +319,7 @@ function CreatePlaylistDialog({
         )}
         <DialogActions>
           <button type="button" onClick={onClose} disabled={saving}>
-            Cancel
+            {tr("Cancel")}
           </button>
           <button
             type="submit"
@@ -267,7 +329,7 @@ function CreatePlaylistDialog({
               (type === "smart" && !query.trim() && !rules.items.length)
             }
           >
-            {saving ? "Creating…" : "Create"}
+            {saving ? tr("Creating…") : tr("Create")}
           </button>
         </DialogActions>
       </form>
@@ -319,7 +381,9 @@ function PlaylistDetail({ id }: { id: string }) {
         if (active) {
           setResolved(null);
           setError(
-            cause instanceof Error ? cause.message : "Playlist could not load.",
+            cause instanceof Error
+              ? cause.message
+              : tr("Playlist could not load."),
           );
         }
       })
@@ -344,7 +408,9 @@ function PlaylistDetail({ id }: { id: string }) {
       return true;
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Playlist could not be saved.",
+        cause instanceof Error
+          ? cause.message
+          : tr("Playlist could not be saved."),
       );
       return false;
     } finally {
@@ -363,7 +429,7 @@ function PlaylistDetail({ id }: { id: string }) {
       setError(
         cause instanceof Error
           ? cause.message
-          : "Playlist could not be deleted.",
+          : tr("Playlist could not be deleted."),
       );
       setDeleting(false);
     } finally {
@@ -371,13 +437,48 @@ function PlaylistDetail({ id }: { id: string }) {
     }
   }
 
-  async function playAll(start?: string) {
+  async function playAll(start?: string, row?: number) {
     if (!resolved) return;
     try {
+      if (resolved.playlist.type === "static") {
+        const chapters = resolved.items.filter((r) => r.track);
+        const selected = row == null ? chapters[0] : resolved.items[row];
+        if (selected?.track && selected.item.cue_ms != null) {
+          const files = chapters
+            .slice(chapters.indexOf(selected))
+            .filter(
+              (r, i, a) =>
+                !i ||
+                r.item.cue_ms == null ||
+                r.item.path !== a[i - 1].item.path,
+            )
+            .slice(0, queueLimit);
+          if (
+            await player.playCollection(
+              files.map((f) => f.track!.id),
+              selected.track.id,
+              "replace",
+              0,
+              selected.item.cue_ms,
+            )
+          ) {
+            if (row === undefined) navigate("/now-playing");
+          }
+          return;
+        }
+        const window = playlistWindow(resolved.items, row);
+        if (!window) return;
+        const played = await player.playCollection(
+          window.ids,
+          window.ids[window.startIndex],
+          "replace",
+          window.startIndex,
+        );
+        if (played && row === undefined) navigate("/now-playing");
+        return;
+      }
       const ids =
-        resolved.playlist.type === "smart" &&
-        !resolved.page_only &&
-        (page > 0 || resolved.has_more)
+        !resolved.page_only && (page > 0 || resolved.has_more)
           ? await smartPlaylistIds(id)
           : resolved.items.flatMap((item) =>
               item.track ? [item.track.id] : [],
@@ -390,47 +491,68 @@ function PlaylistDetail({ id }: { id: string }) {
         navigate("/now-playing");
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Could not play playlist.",
+        cause instanceof Error ? cause.message : tr("Could not play playlist."),
       );
     }
   }
 
   if (loading) {
-    return <p className="page loading-state">Loading playlist…</p>;
+    return <p className="page loading-state">{tr("Loading playlist…")}</p>;
   }
   if (!resolved) {
     return (
       <section className="page quiet-state" role="alert">
-        <h1>Playlist unavailable</h1>
-        <p>{error ?? "This playlist is missing or invalid."}</p>
+        <h1>{tr("Playlist unavailable")}</h1>
+        <p>{error ?? tr("This playlist is missing or invalid.")}</p>
       </section>
     );
   }
   const playlist = resolved.playlist;
+  const largeStatic =
+    playlist.type === "static" &&
+    resolved.items.filter((item) => item.track).length > queueLimit;
   return (
     <section className="page playlist-detail" aria-labelledby="playlist-title">
       <div className="page-heading">
         <div>
-          <p className="page-kicker">{playlist.type} playlist</p>
+          <p className="page-kicker">
+            {playlist.type === "static"
+              ? tr("Static playlist")
+              : tr("Smart playlist")}
+          </p>
           <h1 id="playlist-title">{playlist.name}</h1>
         </div>
         <div className="page-actions">
+          {(playlist.type === "smart" ||
+            !playlist.items.some((i) => i.cue_ms != null)) && (
+            <Button
+              onClick={() =>
+                void exchangePlaylist(id).catch((e) => setError(String(e)))
+              }
+            >
+              {tr("Export M3U")}
+            </Button>
+          )}
           <Button onClick={() => setRenaming(true)}>
-            <Pencil aria-hidden="true" size={16} /> Rename
+            <Pencil aria-hidden="true" size={16} /> {tr("Rename")}
           </Button>
           <Button
             variant="primary"
             disabled={!resolved.items.some((item) => item.track)}
             onClick={() => void playAll()}
           >
-            {resolved.page_only ? "Play page" : "Play"}
+            {largeStatic
+              ? tr("Play first 10,000")
+              : resolved.page_only
+                ? tr("Play page")
+                : tr("Play")}
           </Button>
           <Button
             variant="destructive"
             className="danger-action"
             onClick={() => setDeleting(true)}
           >
-            <Trash2 aria-hidden="true" size={16} /> Delete
+            <Trash2 aria-hidden="true" size={16} /> {tr("Delete")}
           </Button>
         </div>
       </div>
@@ -446,14 +568,7 @@ function PlaylistDetail({ id }: { id: string }) {
           onSave={async (next) => {
             await savePlaylist(next);
           }}
-          onPlay={(track) =>
-            void player.playCollection(
-              resolved.items.flatMap((item) =>
-                item.track ? [item.track.id] : [],
-              ),
-              track.id,
-            )
-          }
+          onPlay={(row) => void playAll(undefined, row)}
         />
       ) : (
         <>
@@ -476,7 +591,7 @@ function PlaylistDetail({ id }: { id: string }) {
                   setError(
                     cause instanceof Error
                       ? cause.message
-                      : "Query is invalid.",
+                      : tr("Query is invalid."),
                   ),
                 );
             }}
@@ -489,12 +604,12 @@ function PlaylistDetail({ id }: { id: string }) {
             )}
             {draft && (
               <button type="button" onClick={() => setDraft(null)}>
-                Cancel changes
+                {tr("Cancel changes")}
               </button>
             )}
             {!draft && (
               <label>
-                Replace query
+                {tr("Replace query")}
                 <input
                   value={queryText}
                   onChange={(event) => setQueryText(event.target.value)}
@@ -503,7 +618,7 @@ function PlaylistDetail({ id }: { id: string }) {
               </label>
             )}
             <label>
-              Sort
+              {tr("Sort")}
               <select
                 value={playlist.sort[0]?.field ?? "title"}
                 onChange={(event) =>
@@ -518,18 +633,18 @@ function PlaylistDetail({ id }: { id: string }) {
                   })
                 }
               >
-                <option value="title">title</option>
-                <option value="artist">artist</option>
-                <option value="album">album</option>
-                <option value="lastPlayed">last played</option>
-                <option value="playCount">play count</option>
+                <option value="title">{tr("title")}</option>
+                <option value="artist">{tr("artist")}</option>
+                <option value="album">{tr("album")}</option>
+                <option value="lastPlayed">{tr("last played")}</option>
+                <option value="playCount">{tr("play count")}</option>
               </select>
             </label>
             <button
               type="submit"
               disabled={saving || (!queryText.trim() && !draft?.items.length)}
             >
-              Apply query
+              {tr("Apply query")}
             </button>
           </form>
           {(page > 0 || resolved.has_more) && (
@@ -541,9 +656,11 @@ function PlaylistDetail({ id }: { id: string }) {
                   setPage(page - 1);
                 }}
               >
-                Previous
+                {tr("Previous")}
               </Button>
-              <span>Page {page + 1}</span>
+              <span>
+                {tr("Page")} {page + 1}
+              </span>
               <Button
                 disabled={!resolved.has_more}
                 onClick={() => {
@@ -551,7 +668,7 @@ function PlaylistDetail({ id }: { id: string }) {
                   setPage(page + 1);
                 }}
               >
-                Next
+                {tr("Next")}
               </Button>
             </div>
           )}
@@ -565,10 +682,15 @@ function PlaylistDetail({ id }: { id: string }) {
       {renaming && (
         <RenamePlaylistDialog
           name={playlist.name}
+          folder={playlist.folder ?? ""}
           saving={saving}
           onClose={() => setRenaming(false)}
-          onSave={async (name) => {
-            const saved = await savePlaylist({ ...playlist, name });
+          onSave={async (name, folder) => {
+            const saved = await savePlaylist({
+              ...playlist,
+              name,
+              folder: folder || undefined,
+            });
             if (saved) setRenaming(false);
           }}
         />
@@ -581,21 +703,23 @@ function PlaylistDetail({ id }: { id: string }) {
           onClose={() => setDeleting(false)}
         >
           <div className="ui-dialog-form">
-            <h2 id="delete-playlist-title">Delete playlist?</h2>
+            <h2 id="delete-playlist-title">{tr("Delete playlist?")}</h2>
             <p>
-              “{playlist.name}” will be removed from this library. Music files
-              are never deleted.
+              “{playlist.name}
+              {tr(
+                "” will be removed from this library. Music files are never deleted.",
+              )}
             </p>
             <DialogActions>
               <Button disabled={saving} onClick={() => setDeleting(false)}>
-                Cancel
+                {tr("Cancel")}
               </Button>
               <Button
                 variant="destructive"
                 disabled={saving}
                 onClick={() => void deleteCurrent()}
               >
-                {saving ? "Deleting…" : "Delete playlist"}
+                {saving ? tr("Deleting…") : tr("Delete playlist")}
               </Button>
             </DialogActions>
           </div>
@@ -607,6 +731,7 @@ function PlaylistDetail({ id }: { id: string }) {
 
 function RenamePlaylistDialog({
   name: initialName,
+  folder: initialFolder,
   saving,
   onClose,
   onSave,
@@ -614,9 +739,13 @@ function RenamePlaylistDialog({
   name: string;
   saving: boolean;
   onClose: () => void;
-  onSave: (name: string) => Promise<void>;
+  folder: string;
+  onSave: (name: string, folder: string) => Promise<void>;
 }) {
   const [name, setName] = useState(initialName);
+  const [folder, setFolder] = useState(initialFolder);
+  const changed =
+    folder.trim() !== initialFolder || name.trim() !== initialName;
   const trimmed = name.trim();
   return (
     <Dialog
@@ -629,28 +758,36 @@ function RenamePlaylistDialog({
         className="ui-dialog-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (trimmed && trimmed !== initialName) void onSave(trimmed);
+          if (trimmed && changed) void onSave(trimmed, folder.trim());
         }}
       >
-        <h2 id="rename-playlist-title">Rename playlist</h2>
+        <h2 id="rename-playlist-title">{tr("Rename playlist")}</h2>
         <label>
-          Name
+          {tr("Name")}
           <input
             autoFocus
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </label>
+        <label>
+          {tr("Folder")}
+          <input
+            value={folder}
+            maxLength={128}
+            onChange={(e) => setFolder(e.target.value)}
+          />
+        </label>
         <DialogActions>
           <Button onClick={onClose} disabled={saving}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button
             variant="primary"
             type="submit"
-            disabled={saving || !trimmed || trimmed === initialName}
+            disabled={saving || !trimmed || !changed}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? tr("Saving…") : tr("Save")}
           </Button>
         </DialogActions>
       </form>
@@ -667,13 +804,14 @@ export function StaticPlaylistEditor({
   resolved: ResolvedPlaylist;
   saving: boolean;
   onSave: (playlist: Playlist) => Promise<void>;
-  onPlay: (track: TrackDto) => void;
+  onPlay: (row: number) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragIndexRef = useRef<number | null>(null);
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const [relinkError, setRelinkError] = useState("");
   const [removingIndex, setRemovingIndex] = useState<number | null>(null);
   const virtualizer = useVirtualizer({
     count: resolved.items.length,
@@ -688,7 +826,9 @@ export function StaticPlaylistEditor({
   function reorder(from: number, to: number) {
     if (from === to || to < 0 || to >= playlist.items.length) return;
     const moved = staticPlaylistItemPresentation(resolved.items[from]).title;
-    setAnnouncement(`Moved ${moved} to playlist position ${to + 1}.`);
+    setAnnouncement(
+      message("Moved {0} to playlist position {1}.", moved, to + 1),
+    );
     void onSave({
       ...playlist,
       items: reorderPlaylistItems(playlist.items, from, to),
@@ -714,8 +854,11 @@ export function StaticPlaylistEditor({
 
   return (
     <>
+      {relinkError && <p role="alert">{relinkError}</p>}
       <p className="playlist-drop-hint">
-        Use the drag handle to reorder. Add tracks from a track action menu.
+        {tr(
+          "Use the drag handle to reorder. Add tracks from a track action menu.",
+        )}
       </p>
       <p className="sr-only" aria-live="polite">
         {announcement}
@@ -772,7 +915,10 @@ export function StaticPlaylistEditor({
                 <DragHandle
                   className="playlist-drag-handle"
                   draggable={!saving}
-                  aria-label={`Drag ${presentation.title} to reorder`}
+                  aria-label={message(
+                    "Drag {0} to reorder",
+                    presentation.title,
+                  )}
                   disabled={saving}
                   onDragStart={(event) => {
                     dragIndexRef.current = row.index;
@@ -799,15 +945,34 @@ export function StaticPlaylistEditor({
                   type="button"
                   className="playlist-track-main"
                   disabled={!resolvedItem.track}
-                  onClick={() =>
-                    resolvedItem.track && onPlay(resolvedItem.track)
-                  }
+                  onClick={() => resolvedItem.track && onPlay(row.index)}
                 >
                   <span className="entity-title">{presentation.title}</span>
                   <span className="entity-subtitle">
                     {presentation.subtitle}
                   </span>
                 </button>
+                {!resolvedItem.track && (
+                  <button
+                    disabled={saving}
+                    onClick={() => {
+                      setRelinkError("");
+                      void choosePlaylistTrack()
+                        .then((next) => {
+                          if (!next) return;
+                          const items = [...playlist.items];
+                          items[row.index] = {
+                            ...next,
+                            cue_ms: items[row.index].cue_ms,
+                          };
+                          return onSave({ ...playlist, items });
+                        })
+                        .catch((e) => setRelinkError(String(e)));
+                    }}
+                  >
+                    {tr("Locate")}
+                  </button>
+                )}
                 {!resolvedItem.track && resolvedItem.suggested_path && (
                   <button
                     type="button"
@@ -823,17 +988,17 @@ export function StaticPlaylistEditor({
                       void onSave({ ...playlist, items });
                     }}
                   >
-                    Relink
+                    {tr("Relink")}
                   </button>
                 )}
                 {!resolvedItem.track && !resolvedItem.suggested_path && (
                   <InlineStatus tone="error">
-                    <CircleAlert aria-hidden="true" size={14} /> Missing
+                    <CircleAlert aria-hidden="true" size={14} /> {tr("Missing")}
                   </InlineStatus>
                 )}
                 <button
                   type="button"
-                  aria-label="Move up"
+                  aria-label={tr("Move up")}
                   disabled={row.index === 0 || saving}
                   onClick={() => reorder(row.index, row.index - 1)}
                 >
@@ -841,7 +1006,7 @@ export function StaticPlaylistEditor({
                 </button>
                 <button
                   type="button"
-                  aria-label="Move down"
+                  aria-label={tr("Move down")}
                   disabled={row.index + 1 === playlist.items.length || saving}
                   onClick={() => reorder(row.index, row.index + 1)}
                 >
@@ -849,7 +1014,7 @@ export function StaticPlaylistEditor({
                 </button>
                 <button
                   type="button"
-                  aria-label="Remove from playlist"
+                  aria-label={tr("Remove from playlist")}
                   disabled={saving}
                   onClick={() => setRemovingIndex(row.index)}
                 >
@@ -861,8 +1026,8 @@ export function StaticPlaylistEditor({
         </div>
       </div>
       {playlist.items.length === 0 && (
-        <EmptyState title="This playlist is empty">
-          Add tracks from a track context menu or drag them here.
+        <EmptyState title={tr("This playlist is empty")}>
+          {tr("Add tracks from a track context menu or drag them here.")}
         </EmptyState>
       )}
       {removingIndex !== null && playlist.items[removingIndex] && (
@@ -873,18 +1038,22 @@ export function StaticPlaylistEditor({
           onClose={() => setRemovingIndex(null)}
         >
           <div className="ui-dialog-form">
-            <h2 id="remove-playlist-track-title">Remove from playlist?</h2>
+            <h2 id="remove-playlist-track-title">
+              {tr("Remove from playlist?")}
+            </h2>
             <p>
               “
               {
                 staticPlaylistItemPresentation(resolved.items[removingIndex])
                   .title
               }
-              ” will leave this playlist. The music file stays untouched.
+              {tr(
+                "” will leave this playlist. The music file stays untouched.",
+              )}
             </p>
             <DialogActions>
               <Button disabled={saving} onClick={() => setRemovingIndex(null)}>
-                Cancel
+                {tr("Cancel")}
               </Button>
               <Button
                 variant="destructive"
@@ -900,7 +1069,7 @@ export function StaticPlaylistEditor({
                   });
                 }}
               >
-                Remove track
+                {tr("Remove track")}
               </Button>
             </DialogActions>
           </div>
@@ -915,16 +1084,28 @@ export function staticPlaylistItemPresentation(
 ): { title: string; subtitle: string } {
   if (resolvedItem.track) {
     return {
-      title: displayTrackTitle(
-        resolvedItem.track.title,
-        resolvedItem.track.relPath,
-      ),
-      subtitle: resolvedItem.track.artist ?? "Unknown artist",
+      title:
+        resolvedItem.item.cue_ms != null && resolvedItem.item.hint.title
+          ? resolvedItem.item.hint.title
+          : displayTrackTitle(
+              resolvedItem.track.title,
+              resolvedItem.track.relPath,
+            ),
+      subtitle:
+        (resolvedItem.item.cue_ms != null
+          ? Math.floor(resolvedItem.item.cue_ms / 60000) +
+            ":" +
+            String(Math.floor(resolvedItem.item.cue_ms / 1000) % 60).padStart(
+              2,
+              "0",
+            ) +
+            " · "
+          : "") + (resolvedItem.track.artist ?? tr("Unknown artist")),
     };
   }
 
   return {
-    title: resolvedItem.item.hint.title?.trim() || "Missing track",
+    title: resolvedItem.item.hint.title?.trim() || tr("Missing track"),
     subtitle: resolvedItem.item.hint.artist?.trim() || resolvedItem.item.path,
   };
 }
@@ -957,8 +1138,8 @@ function SmartPlaylistTracks({
   const tracks = items.flatMap((item) => (item.track ? [item.track] : []));
   if (tracks.length === 0) {
     return (
-      <EmptyState title="No matches">
-        This smart playlist does not match any indexed tracks.
+      <EmptyState title={tr("No matches")}>
+        {tr("This smart playlist does not match any indexed tracks.")}
       </EmptyState>
     );
   }

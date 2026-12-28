@@ -1,8 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { lineIndex, renderLrc, translationsFor, stamp } from "./model";
-import { markRow } from "./Editor";
+import { markWord, markRow } from "./Editor";
 
 describe("local lyric timing", () => {
+  it("stamps words without reversing their timeline", () => {
+    const first = markWord("[00:02]One two", 0, 2100)!;
+    const second = markWord(first.text, first.caret, 2488)!;
+    expect(second.text).toBe("[00:02]<00:02.100>One <00:02.488>two");
+    expect(markWord(first.text, first.caret, 2000)).toBeNull();
+    expect(markWord(second.text, 0, 3000)).toBeNull();
+  });
   it("matches exact timestamps and never borrows a distant translation", () => {
     const lines = [
       { timestampMs: 1100, text: "one" },

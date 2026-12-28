@@ -51,8 +51,10 @@ pub struct AudioEngineState {
 }
 
 pub trait AudioEngine: Send + Sync {
+    fn configure(&self, config: &super::sound::Sound) -> Result<(), String>;
+    fn endpoint(&self) -> Option<String>;
     fn levels(&self) -> Result<Vec<f32>, String>;
-    fn load_and_play(&self, path: &Path) -> Result<(), String>;
+    fn load_and_play(&self, path: &Path, seconds: f64) -> Result<(), String>;
     fn prime_next(&self, path: Option<&Path>) -> Result<(), String>;
     fn play(&self) -> Result<(), String>;
     fn pause(&self) -> Result<(), String>;
@@ -70,14 +72,26 @@ pub struct VoxioEngine {
 }
 
 impl VoxioEngine {
+    #[cfg(test)]
     pub fn open() -> Result<Self, String> {
-        let (mut vox, events) = voxio::Vox::new()
-            .map_err(|error| format!("Could not initialize the default audio device: {error}"))?;
-        Ok(Self {
+        Self::with_sound(&super::sound::Sound::default())
+    }
+    pub fn outputs() -> Result<Vec<(String, String)>, String> {
+        voxio::output_devices().map_err(|e| e.to_string())
+    }
+    pub fn with_sound(config: &super::sound::Sound) -> Result<Self, String> {
+        let (mut vox, events) = voxio::Vox::new_with_config(voxio::VoxConfig {
+            endpoint: config.output.clone(),
+            ..Default::default()
+        })
+        .map_err(|error| format!("Could not initialize the audio device: {error}"))?;
+        let engine = Self {
             tap: Mutex::new(vox.take_tap()),
             vox: Mutex::new(vox),
             events,
-        })
+        };
+        engine.configure(config)?;
+        Ok(engine)
     }
 
     fn vox(&self) -> Result<std::sync::MutexGuard<'_, voxio::Vox>, String> {
@@ -88,6 +102,21 @@ impl VoxioEngine {
 }
 
 impl AudioEngine for VoxioEngine {
+    fn endpoint(&self) -> Option<String> {
+        self.vox().ok()?.selected_output()
+    }
+    fn configure(&self, config: &super::sound::Sound) -> Result<(), String> {
+        use super::sound::Level;
+        let c = config.effective();
+        let vox = self.vox()?;
+        vox.set_replaygain(match c.replay_gain {
+            Level::Off => voxio::ReplayGainMode::Off,
+            Level::Track => voxio::ReplayGainMode::Track,
+            Level::Album => voxio::ReplayGainMode::Album,
+        });
+        vox.processing(c.equalizer, c.speed, c.crossfade_ms, c.fade_ms)
+            .map_err(|e| e.to_string())
+    }
     fn levels(&self) -> Result<Vec<f32>, String> {
         let mut tap = self.tap.lock().map_err(|_| "Visualizer unavailable")?;
         let tap = tap.as_mut().ok_or("Visualizer unavailable")?;
@@ -98,12 +127,12 @@ impl AudioEngine for VoxioEngine {
             .map(|chunk| chunk.iter().fold(0.0_f32, |a, x| a.max(x.abs())).min(1.))
             .collect())
     }
-    fn load_and_play(&self, path: &Path) -> Result<(), String> {
+    fn load_and_play(&self, path: &Path, seconds: f64) -> Result<(), String> {
         let path = path
             .to_str()
             .ok_or_else(|| "The audio path cannot be represented for playback".to_owned())?;
         self.vox()?
-            .play(path)
+            .play_at(path, seconds)
             .map_err(|error| format!("Could not play the selected track: {error}"))
     }
 
@@ -239,7 +268,7 @@ mod tests {
 
         for relative_path in fixtures {
             engine
-                .load_and_play(&fixture_root.join(relative_path))
+                .load_and_play(&fixture_root.join(relative_path), 0.0)
                 .unwrap_or_else(|error| panic!("{relative_path} could not be submitted: {error}"));
             wait_until_started(&engine, relative_path);
             engine
@@ -258,7 +287,7 @@ mod tests {
             .expect("the Tauri crate must have a repository parent")
             .join("fixtures/library-a");
         engine
-            .load_and_play(&fixture_root.join("Loose/one.mp3"))
+            .load_and_play(&fixture_root.join("Loose/one.mp3"), 0.0)
             .unwrap();
         wait_until_started(&engine, "Loose/one.mp3");
         let mut received_audio = false;
@@ -306,6 +335,84 @@ mod tests {
             }
         }
         panic!("the primed FLAC did not start gaplessly within the smoke-test timeout");
+    }
+
+    #[test]
+    #[ignore = "requires the desktop audio output"]
+    fn real_processing_advances_source_time_and_overlaps() {
+        use crate::player::sound::{Level, Sound};
+        let settings = Sound {
+            replay_gain: Level::Track,
+            equalizer: [-2; 10],
+            speed: 125,
+            crossfade_ms: 375,
+            fade_ms: 35,
+            ..Default::default()
+        };
+        let devices = VoxioEngine::outputs().unwrap();
+        assert!(!devices.is_empty());
+        let settings = Sound {
+            output: Some(voxio::default_output_id().unwrap()),
+            ..settings
+        };
+        let engine = VoxioEngine::with_sound(&settings).unwrap();
+        assert_eq!(engine.endpoint(), settings.output);
+        engine.set_volume(0.005).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("fixtures/library-a");
+        engine
+            .load_and_play(&root.join("Odd Structure/two.flac"), 0.0)
+            .unwrap();
+        wait_until_started(&engine, "two.flac");
+        engine
+            .prime_next(Some(&root.join("Café/four.wav")))
+            .unwrap();
+        for _ in 0..40 {
+            match engine.receive_event(Duration::from_millis(100)) {
+                Some(AudioEngineEvent::TrackStarted {
+                    reason: EngineStartReason::Gapless,
+                    ..
+                }) => {
+                    let state = engine.state().unwrap();
+                    assert!(
+                        state.position_ms >= 100.0 && state.position_ms <= 650.0,
+                        "handoff at {} ms",
+                        state.position_ms
+                    );
+                    engine
+                        .configure(&Sound {
+                            bypass: true,
+                            ..settings
+                        })
+                        .unwrap();
+                    engine.stop().unwrap();
+                    return;
+                }
+                Some(AudioEngineEvent::Error { message, .. }) => panic!("{message}"),
+                _ => {}
+            }
+        }
+        panic!("no overlap handoff");
+    }
+    #[test]
+    #[ignore = "requires a real system default audio output"]
+    fn chapter_start_uses_the_requested_offset() {
+        let engine = VoxioEngine::open().unwrap();
+        engine.set_volume(0.01).unwrap();
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/library-a/Café/four.wav");
+        engine.load_and_play(&path, 0.45).unwrap();
+        wait_until_started(&engine, "chapter");
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(10));
+            if engine.state().unwrap().position_ms >= 445.0 {
+                engine.stop().unwrap();
+                return;
+            }
+        }
+        panic!("Chapter did not start at its offset");
     }
 
     fn wait_until_started(engine: &VoxioEngine, relative_path: &str) {

@@ -1,3 +1,5 @@
+import { message } from "../../lib/i18n";
+import { tr } from "../../lib/i18n";
 import { useEffect, useState } from "react";
 import { createPlaylist, listPlaylists, updatePlaylist } from "../../lib/tauri";
 import type { Playlist, StaticPlaylistItem, TrackDto } from "../../lib/types";
@@ -35,7 +37,7 @@ export function PlaylistPicker({
           setError(
             cause instanceof Error
               ? cause.message
-              : "Playlists could not be loaded.",
+              : tr("Playlists could not be loaded."),
           );
         }
       })
@@ -61,7 +63,7 @@ export function PlaylistPicker({
       setError(
         cause instanceof Error
           ? cause.message
-          : "Tracks could not be added to the playlist.",
+          : tr("Tracks could not be added to the playlist."),
       );
     } finally {
       setSaving(false);
@@ -85,7 +87,7 @@ export function PlaylistPicker({
       setError(
         cause instanceof Error
           ? cause.message
-          : "The playlist could not be created.",
+          : tr("The playlist could not be created."),
       );
     } finally {
       setSaving(false);
@@ -104,12 +106,17 @@ export function PlaylistPicker({
     >
       <h2 id="playlist-picker-title">
         {createOnly
-          ? "Save queue as playlist"
-          : `Add ${tracks.length === 1 ? "track" : `${tracks.length} tracks`} to playlist`}
+          ? tr("Save queue as playlist")
+          : message(
+              "Add {0} to playlist",
+              tracks.length === 1
+                ? tr("track")
+                : message("{0} tracks", tracks.length),
+            )}
       </h2>
       {!createOnly &&
         (loading ? (
-          <p className="loading-state">Loading playlists…</p>
+          <p className="loading-state">{tr("Loading playlists…")}</p>
         ) : (
           <div className="playlist-picker-list">
             {staticPlaylists.map((playlist) => (
@@ -120,11 +127,15 @@ export function PlaylistPicker({
                 onClick={() => void addTo(playlist)}
               >
                 <span>{playlist.name}</span>
-                <small>{playlist.items.length} tracks</small>
+                <small>
+                  {playlist.items.length} {tr("tracks")}
+                </small>
               </button>
             ))}
             {staticPlaylists.length === 0 && (
-              <p>No static playlists yet. Create the first one below.</p>
+              <p>
+                {tr("No static playlists yet. Create the first one below.")}
+              </p>
             )}
           </div>
         ))}
@@ -136,16 +147,16 @@ export function PlaylistPicker({
         }}
       >
         <label>
-          New static playlist
+          {tr("New static playlist")}
           <input
             value={name}
             maxLength={512}
             onChange={(event) => setName(event.target.value)}
-            placeholder="Playlist name"
+            placeholder={tr("Playlist name")}
           />
         </label>
         <button type="submit" disabled={saving || !name.trim()}>
-          {createOnly ? "Save playlist" : "Create and add"}
+          {createOnly ? tr("Save playlist") : tr("Create and add")}
         </button>
       </form>
       {error && (
@@ -155,7 +166,7 @@ export function PlaylistPicker({
       )}
       <DialogActions>
         <button type="button" disabled={saving} onClick={onClose}>
-          Cancel
+          {tr("Cancel")}
         </button>
       </DialogActions>
     </Dialog>

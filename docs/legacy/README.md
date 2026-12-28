@@ -1,5 +1,7 @@
 # Historical documents
 
+- [Source evidence through 0.15.0](history/STATUS_through_0.15.md) covers the desktop, library, audio and lyrics cycles.
+
 Archived on 2026-09-07 after the 0.3.1 baseline. Files below were moved without
 changing their contents. Their old paths, dates, status statements, and execution
 instructions describe the period in which they were written; they are not the

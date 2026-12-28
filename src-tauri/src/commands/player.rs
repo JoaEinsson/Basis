@@ -37,7 +37,7 @@ pub async fn player_play_collection(
     state: State<'_, AppState>,
     player: State<'_, Arc<PlayerService>>,
     track_ids: Vec<Uuid>,
-    start_track_id: Uuid,
+    selection: crate::domain::player::CollectionStart,
     mode: QueueInsertMode,
 ) -> Result<PlayerSnapshot, String> {
     if track_ids.is_empty() {
@@ -46,22 +46,45 @@ pub async fn player_play_collection(
     if track_ids.len() > MAX_MATERIALIZED_TRACKS {
         return Err("The requested playback collection exceeds the safety limit".to_owned());
     }
+    let start_track_id = selection.track_id;
+    let start = match selection.index {
+        Some(i) if track_ids.get(i as usize) == Some(&start_track_id) => i as usize,
+        Some(_) => return Err("Selected track no longer matches this position".into()),
+        None => track_ids
+            .iter()
+            .position(|id| *id == start_track_id)
+            .ok_or("Selected track is unavailable")?,
+    };
     let library = state
         .active_library()?
         .ok_or_else(|| "Choose a music folder before starting playback".to_owned())?;
+    let root = library.root.clone();
     let tracks =
         tauri::async_runtime::spawn_blocking(move || library.database.tracks_by_ids(&track_ids))
             .await
             .map_err(|error| format!("Playback collection worker failed: {error}"))??;
+    if state
+        .active_library()?
+        .map_or(true, |active| active.root != root)
+    {
+        return Err("Music folder changed".into());
+    }
     player
         .inner()
-        .play_collection(&app, tracks, start_track_id, mode)
+        .play_collection(&app, tracks, start, mode, selection.cue_ms.unwrap_or(0))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn player_get_state(player: State<'_, Arc<PlayerService>>) -> Result<PlayerSnapshot, String> {
-    player.snapshot()
+pub fn player_get_state(
+    window: tauri::WebviewWindow,
+    player: State<'_, Arc<PlayerService>>,
+) -> Result<PlayerSnapshot, String> {
+    if window.label() == "main" {
+        player.snapshot()
+    } else {
+        player.display_snapshot()
+    }
 }
 
 #[tauri::command]
@@ -116,7 +139,7 @@ pub fn player_set_volume(
     app: AppHandle,
     player: State<'_, Arc<PlayerService>>,
     volume: u8,
-) -> Result<PlayerSnapshot, String> {
+) -> Result<(), String> {
     player.set_volume(&app, volume)
 }
 
@@ -149,4 +172,30 @@ pub fn player_reorder_queue(
     target_index: u32,
 ) -> Result<PlayerSnapshot, String> {
     player.reorder_queue(&app, queue_id, target_index)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn player_sound(
+    app: AppHandle,
+    player: State<'_, Arc<PlayerService>>,
+    settings: Option<crate::player::sound::Sound>,
+) -> Result<crate::player::sound::SoundState, String> {
+    let player = Arc::clone(player.inner());
+    tauri::async_runtime::spawn_blocking(move || player.sound(&app, settings))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn player_queue_action(
+    app: AppHandle,
+    player: State<'_, Arc<PlayerService>>,
+    action: crate::player::service::QueueAction,
+) -> Result<PlayerSnapshot, String> {
+    let player = Arc::clone(player.inner());
+    tauri::async_runtime::spawn_blocking(move || player.queue_action(&app, action))
+        .await
+        .map_err(|e| e.to_string())?
 }

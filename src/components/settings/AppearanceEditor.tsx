@@ -1,3 +1,10 @@
+import { message } from "../../lib/i18n";
+import {
+  tr,
+  chooseLanguage,
+  preferredLanguage,
+  type Language,
+} from "../../lib/i18n";
 import {
   Check,
   Copy,
@@ -95,7 +102,15 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
   useEffect(() => {
     if (!libraryReady) return;
     void getThemeTokenRegistry()
-      .then(setRegistry)
+      .then((tokens) =>
+        setRegistry(
+          tokens.map((token) => ({
+            ...token,
+            label: tr(token.label),
+            category: tr(token.category),
+          })),
+        ),
+      )
       .catch(() => setRegistry([]));
   }, [libraryReady]);
 
@@ -181,7 +196,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       theme.clearPreview();
       setEditing(null);
       await theme.refresh();
-      setNotice(`${savedName} saved.`);
+      setNotice(message("{0} saved.", savedName));
     });
   }
 
@@ -197,9 +212,9 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       setConfirmingDelete(false);
       await theme.refresh();
       if (wasSelected) {
-        setNotice("Theme deleted. The built-in Theme is active again.");
+        setNotice(tr("Theme deleted. The built-in Theme is active again."));
       } else {
-        setNotice("Theme deleted.");
+        setNotice(tr("Theme deleted."));
       }
     });
   }
@@ -266,21 +281,24 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       id="settings-appearance"
       aria-labelledby="appearance-settings"
     >
+      <LanguagePicker dirty={dirty} busy={busy} />
       <div className="settings-section-heading">
         <div>
-          <h2 id="appearance-settings">Themes</h2>
+          <h2 id="appearance-settings">{tr("Themes")}</h2>
         </div>
         <button
           type="button"
           disabled={!libraryReady || busy}
           onClick={() => setImportOpen(true)}
         >
-          <FileUp aria-hidden="true" size={16} /> Import Theme
+          <FileUp aria-hidden="true" size={16} /> {tr("Import Theme")}
         </button>
       </div>
 
       {!libraryReady && (
-        <p className="inline-error">Add a music folder to manage themes.</p>
+        <p className="inline-error">
+          {tr("Add a music folder to manage themes.")}
+        </p>
       )}
       {(error ?? theme.error) && (
         <p className="inline-error" role="alert">
@@ -306,10 +324,10 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
           void perform(() => theme.setFollowSystem(event.target.checked))
         }
       >
-        Follow system appearance
+        {tr("Follow system appearance")}
       </Toggle>
 
-      <div className="theme-card-grid" aria-label="Available Themes">
+      <div className="theme-card-grid" aria-label={tr("Available Themes")}>
         {theme.catalog?.themes.map((item) => {
           const selected =
             item.appearance === "light"
@@ -328,7 +346,11 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
                 aria-pressed={active}
                 type="button"
                 disabled={busy}
-                aria-label={`Use ${item.name} for ${item.appearance} appearance`}
+                aria-label={message(
+                  "Use {0} for {1} appearance",
+                  item.name,
+                  tr(item.appearance),
+                )}
                 onClick={() =>
                   void perform(() => theme.select(item.appearance, item.id))
                 }
@@ -347,15 +369,15 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
                 </span>
                 {(active ||
                   (selected && theme.selection?.followSystemAppearance)) && (
-                  <Check aria-label="Selected" size={17} />
+                  <Check aria-label={tr("Selected")} size={17} />
                 )}
               </div>
               <div className="theme-card-actions">
                 <button
                   type="button"
                   disabled={busy}
-                  aria-label={`${item.builtIn ? "Duplicate" : "Edit"} ${item.name}`}
-                  title={item.builtIn ? "Duplicate" : "Edit"}
+                  aria-label={`${item.builtIn ? tr("Duplicate") : tr("Edit")} ${item.name}`}
+                  title={item.builtIn ? tr("Duplicate") : tr("Edit")}
                   onClick={() => void beginEdit(item)}
                 >
                   <Palette aria-hidden="true" size={16} />
@@ -363,8 +385,8 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
                 <button
                   type="button"
                   disabled={busy}
-                  title="Export"
-                  aria-label={`Export ${item.name}`}
+                  title={tr("Export")}
+                  aria-label={message("Export {0}", item.name)}
                   onClick={() => void prepareExport(item)}
                 >
                   <Download aria-hidden="true" size={16} />
@@ -376,10 +398,13 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       </div>
 
       {editing && (
-        <div className="theme-editor" aria-label={`Edit ${editing.name}`}>
+        <div
+          className="theme-editor"
+          aria-label={message("Edit {0}", editing.name)}
+        >
           <div className="theme-editor-heading">
             <label>
-              <span>Theme name</span>
+              <span>{tr("Theme name")}</span>
               <input
                 value={draftName}
                 onChange={(event) => setDraftName(event.target.value)}
@@ -387,17 +412,17 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
             </label>
             <div className="theme-editor-actions">
               <span className="theme-editor-state" role="status">
-                {dirty ? "Unsaved changes" : "Saved"}
+                {dirty ? tr("Unsaved changes") : tr("Saved")}
               </span>
               <button type="button" onClick={closeEditor}>
-                <X aria-hidden="true" size={16} /> Close
+                <X aria-hidden="true" size={16} /> {tr("Close")}
               </button>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => setConfirmingDelete(true)}
               >
-                <Trash2 aria-hidden="true" size={16} /> Delete
+                <Trash2 aria-hidden="true" size={16} /> {tr("Delete")}
               </button>
               <button
                 className="primary-action"
@@ -405,29 +430,29 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
                 disabled={busy || !draftName.trim() || !dirty}
                 onClick={() => void save()}
               >
-                <Save aria-hidden="true" size={16} /> Save
+                <Save aria-hidden="true" size={16} /> {tr("Save")}
               </button>
             </div>
           </div>
 
           <div className="theme-editor-toolbar">
             <SegmentedControl
-              ariaLabel="Editor mode"
+              ariaLabel={tr("Editor mode")}
               className="segmented-control"
               value={mode}
               onChange={setMode}
               options={[
-                { label: "Basic", value: "basic" },
-                { label: "Advanced", value: "advanced" },
+                { label: tr("Basic"), value: "basic" },
+                { label: tr("Advanced"), value: "advanced" },
               ]}
             />
             <label className="theme-token-search">
               <Search aria-hidden="true" size={16} />
-              <span className="sr-only">Search theme tokens</span>
+              <span className="sr-only">{tr("Search theme tokens")}</span>
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search tokens"
+                placeholder={tr("Search tokens")}
               />
             </label>
             <button
@@ -435,7 +460,8 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
               disabled={Object.keys(draftTokens).length === 0}
               onClick={() => setConfirmingReset(true)}
             >
-              <RotateCcw aria-hidden="true" size={16} /> Reset all to base
+              <RotateCcw aria-hidden="true" size={16} />{" "}
+              {tr("Reset all to base")}
             </button>
           </div>
 
@@ -443,14 +469,16 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
             className="contrast-status"
             data-warning={!contrast.ok || undefined}
           >
-            <strong>{contrast.ok ? "Contrast AA" : "Contrast warning"}</strong>
+            <strong>
+              {contrast.ok ? tr("Contrast AA") : tr("Contrast warning")}
+            </strong>
             <span>{contrast.message}</span>
           </div>
 
           <div className="theme-token-sections">
             {sections.length === 0 && (
               <p className="theme-token-empty" role="status">
-                No matching theme tokens.
+                {tr("No matching theme tokens.")}
               </p>
             )}
             {sections.map(([category, descriptors]) => (
@@ -466,7 +494,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
                       setDraftTokens(next);
                     }}
                   >
-                    Reset section
+                    {tr("Reset section")}
                   </button>
                 </div>
                 <div className="theme-token-list">
@@ -504,8 +532,8 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
 
       {duplicateSource && (
         <NameDialog
-          title={`Duplicate ${duplicateSource.name}`}
-          initialName={`${duplicateSource.name} Copy`}
+          title={message("Duplicate {0}", duplicateSource.name)}
+          initialName={message("{0} Copy", duplicateSource.name)}
           busy={busy}
           onCancel={() => setDuplicateSource(null)}
           onSave={(name) => void createDuplicate(name)}
@@ -513,10 +541,10 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       )}
       {importOpen && (
         <JsonDialog
-          title="Import Theme JSON"
+          title={tr("Import Theme JSON")}
           value={importSource}
           busy={busy}
-          primaryLabel="Import"
+          primaryLabel={tr("Import")}
           onChange={setImportSource}
           replace={importReplace}
           onReplace={setImportReplace}
@@ -537,7 +565,10 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
           dismissible={!busy}
           onClose={() => setConfirmingDelete(false)}
         >
-          <h2 id="delete-theme-title">Delete “{editing.name}”?</h2>
+          <h2 id="delete-theme-title">
+            {tr("Delete “")}
+            {editing.name}”?
+          </h2>
           {error && (
             <p className="inline-error" role="alert">
               {error}
@@ -545,14 +576,14 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
           )}
           <DialogActions>
             <button type="button" onClick={() => setConfirmingDelete(false)}>
-              Cancel
+              {tr("Cancel")}
             </button>
             <Button
               variant="destructive"
               disabled={busy}
               onClick={() => void deleteCurrent()}
             >
-              Delete Theme
+              {tr("Delete Theme")}
             </Button>
           </DialogActions>
         </Dialog>
@@ -563,10 +594,10 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
           ariaLabelledBy="discard-theme-title"
           onClose={() => setConfirmingDiscard(false)}
         >
-          <h2 id="discard-theme-title">Discard unsaved changes?</h2>
+          <h2 id="discard-theme-title">{tr("Discard unsaved changes?")}</h2>
           <DialogActions>
             <button type="button" onClick={() => setConfirmingDiscard(false)}>
-              Keep editing
+              {tr("Keep editing")}
             </button>
             <button
               type="button"
@@ -576,7 +607,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
                 setEditing(null);
               }}
             >
-              Discard changes
+              {tr("Discard changes")}
             </button>
           </DialogActions>
         </Dialog>
@@ -587,11 +618,13 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
           ariaLabelledBy="reset-theme-title"
           onClose={() => setConfirmingReset(false)}
         >
-          <h2 id="reset-theme-title">Reset all tokens?</h2>
-          <p>All overrides in this draft will return to the base Theme.</p>
+          <h2 id="reset-theme-title">{tr("Reset all tokens?")}</h2>
+          <p>
+            {tr("All overrides in this draft will return to the base Theme.")}
+          </p>
           <DialogActions>
             <button type="button" onClick={() => setConfirmingReset(false)}>
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -600,7 +633,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
                 setConfirmingReset(false);
               }}
             >
-              Reset all
+              {tr("Reset all")}
             </button>
           </DialogActions>
         </Dialog>
@@ -646,7 +679,7 @@ function ThemeTokenControl({
           typeof value === "string" &&
           isHexColor(value) && (
             <input
-              aria-label={`${descriptor.label} color picker`}
+              aria-label={message("{0} color picker", descriptor.label)}
               type="color"
               value={value.slice(0, 7)}
               onChange={(event) => onChange(event.target.value)}
@@ -663,7 +696,7 @@ function ThemeTokenControl({
               onChange={(event) => onChange(event.target.valueAsNumber)}
             />
             <input
-              aria-label={`${descriptor.label} value`}
+              aria-label={message("{0} value", descriptor.label)}
               className="theme-number-input"
               type="number"
               min={descriptor.minimum ?? undefined}
@@ -682,7 +715,7 @@ function ThemeTokenControl({
             checked={value === true}
             onChange={(event) => onChange(event.target.checked)}
           >
-            Enabled
+            {tr("Enabled")}
           </Checkbox>
         ) : (
           <input
@@ -694,7 +727,7 @@ function ThemeTokenControl({
         <button
           type="button"
           disabled={!overridden}
-          aria-label={`Reset ${descriptor.label}`}
+          aria-label={message("Reset {0}", descriptor.label)}
           onClick={onReset}
         >
           <RotateCcw aria-hidden="true" size={14} />
@@ -734,7 +767,7 @@ function NameDialog({
       >
         <h2>{title}</h2>
         <label>
-          Name
+          {tr("Name")}
           <input
             autoFocus
             value={name}
@@ -743,10 +776,10 @@ function NameDialog({
         </label>
         <DialogActions>
           <button type="button" onClick={onCancel}>
-            Cancel
+            {tr("Cancel")}
           </button>
           <button type="submit" disabled={busy || !name.trim()}>
-            Create Theme
+            {tr("Create Theme")}
           </button>
         </DialogActions>
       </form>
@@ -784,7 +817,7 @@ function JsonDialog({
     >
       <h2>{title}</h2>
       <label className="file-input-action">
-        <FileUp aria-hidden="true" size={16} /> Choose JSON file
+        <FileUp aria-hidden="true" size={16} /> {tr("Choose JSON file")}
         <input
           type="file"
           accept="application/json,.json"
@@ -805,11 +838,11 @@ function JsonDialog({
         checked={replace}
         onChange={(event) => onReplace(event.target.checked)}
       >
-        Replace a custom Theme with the same ID
+        {tr("Replace a custom Theme with the same ID")}
       </Checkbox>
       <DialogActions>
         <button type="button" onClick={onCancel}>
-          Cancel
+          {tr("Cancel")}
         </button>
         <button
           type="button"
@@ -843,23 +876,25 @@ function ExportDialog({
   return (
     <Dialog
       className="small-dialog json-dialog"
-      ariaLabel={`Export ${exported.name}`}
+      ariaLabel={message("Export {0}", exported.name)}
       onClose={onClose}
     >
-      <h2>Export {exported.name}</h2>
+      <h2>
+        {tr("Export")} {exported.name}
+      </h2>
       <textarea readOnly spellCheck={false} value={exported.source} />
       <DialogActions>
         <button
           type="button"
           onClick={() => void navigator.clipboard.writeText(exported.source)}
         >
-          <Copy aria-hidden="true" size={15} /> Copy
+          <Copy aria-hidden="true" size={15} /> {tr("Copy")}
         </button>
         <button type="button" onClick={download}>
-          <Download aria-hidden="true" size={15} /> Download JSON
+          <Download aria-hidden="true" size={15} /> {tr("Download JSON")}
         </button>
         <button type="button" onClick={onClose}>
-          Close
+          {tr("Close")}
         </button>
       </DialogActions>
     </Dialog>
@@ -985,8 +1020,9 @@ export function contrastReport(tokens: Record<string, ThemeTokenValue>) {
   if (values.some((value) => value === null)) {
     return {
       ok: true,
-      message:
+      message: tr(
         "OKLCH contrast is checked again by the Theme Engine when saved.",
+      ),
     };
   }
   const [safeBody, safeControl, active, past, upcoming, translation] =
@@ -1068,5 +1104,35 @@ function safeFilename(name: string) {
 function messageFor(cause: unknown) {
   return cause instanceof Error
     ? cause.message
-    : "The Theme operation could not be completed.";
+    : tr("The Theme operation could not be completed.");
+}
+
+function LanguagePicker({ dirty, busy }: { dirty: boolean; busy: boolean }) {
+  const [choice, setChoice] = useState<Language>(preferredLanguage);
+  return (
+    <div className="settings-section-heading language-picker">
+      <label htmlFor="basis-language">{tr("Language")}</label>
+      <select
+        id="basis-language"
+        value={choice}
+        onChange={(e) => setChoice(e.target.value as Language)}
+      >
+        <option value="system">{tr("System")}</option>
+        <option value="en" lang="en">
+          English
+        </option>
+        <option value="pt-BR" lang="pt-BR">
+          Português (Brasil)
+        </option>
+      </select>
+      {choice !== preferredLanguage() && dirty && (
+        <span role="status">{tr("Save or discard theme edits first.")}</span>
+      )}
+      {choice !== preferredLanguage() && (
+        <Button disabled={dirty || busy} onClick={() => chooseLanguage(choice)}>
+          {tr("Apply language")}
+        </Button>
+      )}
+    </div>
+  );
 }

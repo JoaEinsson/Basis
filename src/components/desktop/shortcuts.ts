@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import type {
   DesktopPreferences,
   ShortcutAction,
@@ -27,18 +28,18 @@ export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
   shortcuts: DEFAULT_SHORTCUTS,
 };
 export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
-  playPause: "Play / pause",
-  next: "Next track",
-  previous: "Previous track",
-  mute: "Mute",
-  volumeUp: "Volume up",
-  volumeDown: "Volume down",
-  seekForward: "Seek forward 10 seconds",
-  seekBackward: "Seek backward 10 seconds",
-  toggleMini: "Toggle mini-player",
-  openFiles: "Open files",
-  history: "Listening history",
-  settings: "Settings",
+  playPause: tr("Play / pause"),
+  next: tr("Next track"),
+  previous: tr("Previous track"),
+  mute: tr("Mute"),
+  volumeUp: tr("Volume up"),
+  volumeDown: tr("Volume down"),
+  seekForward: tr("Seek forward 10 seconds"),
+  seekBackward: tr("Seek backward 10 seconds"),
+  toggleMini: tr("Toggle mini-player"),
+  openFiles: tr("Open files"),
+  history: tr("Listening history"),
+  settings: tr("Settings"),
 };
 export function shortcutChord(
   event: Pick<
@@ -81,7 +82,7 @@ export function displayChord(chord: string) {
       .replace(/Digit(?=\d)/g, "")
       .replace("Comma", ",")
       .replace(/Arrow/g, "")
-      .replace(/\+/g, " + ") || "Unassigned"
+      .replace(/\+/g, " + ") || tr("Unassigned")
   );
 }
 export function shortcutConflict(
@@ -112,12 +113,12 @@ export function shortcutConflict(
       chord !== "Space" &&
       !/^F([1-9]|1[0-2])$/.test(chord))
   )
-    return "This shortcut is reserved or requires a modifier.";
+    return tr("This shortcut is reserved or requires a modifier.");
   if (
     !/(Key[A-Z]|Digit\d|Arrow(Left|Right|Up|Down)|Space|Comma|F([1-9]|1[0-2]))$/.test(
       chord,
     )
   )
-    return "Choose a letter, number, arrow, Space, comma, or function key.";
+    return tr("Choose a letter, number, arrow, Space, comma, or function key.");
   return null;
 }

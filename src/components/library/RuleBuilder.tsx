@@ -1,8 +1,10 @@
+import { tr } from "../../lib/i18n";
 import { useState } from "react";
 import type { Expr, QueryField } from "../../lib/types";
 type Predicate = Extract<Expr, { kind: "predicate" }>;
 const units: Partial<Record<QueryField, string>> = {
   year: "",
+  rating: "",
   duration: "seconds",
   bitrate: "kbps",
   sampleRate: "Hz",
@@ -19,6 +21,7 @@ const fields: QueryField[] = [
   "title",
   "genre",
   "composer",
+  "labels",
   "codec",
   "path",
   "favorite",
@@ -38,17 +41,17 @@ const operators = {
 function label(field: QueryField) {
   const name =
     field === "codec"
-      ? "Format"
+      ? tr("Format")
       : field.charAt(0).toUpperCase() +
         field.slice(1).replace(/[A-Z]/g, (c) => " " + c.toLowerCase());
-  return units[field] ? name + " (" + units[field] + ")" : name;
+  return units[field] ? tr(name) + " (" + tr(units[field]!) + ")" : tr(name);
 }
 export function describeRule(rule: Expr): string {
   switch (rule.kind) {
     case "predicate":
       return [
         label(rule.field),
-        operators[rule.op],
+        tr(operators[rule.op]),
         rule.field === "duration" && typeof rule.value === "number"
           ? rule.value / 1000
           : String(rule.value),
@@ -56,7 +59,7 @@ export function describeRule(rule: Expr): string {
     case "text":
       return rule.value;
     case "not":
-      return "Not (" + describeRule(rule.item) + ")";
+      return tr("Not (") + describeRule(rule.item) + ")";
     default:
       return rule.items.length
         ? "(" +
@@ -64,12 +67,12 @@ export function describeRule(rule: Expr): string {
               .map(describeRule)
               .join(rule.kind === "and" ? " and " : " or ") +
             ")"
-        : "All tracks";
+        : tr("All tracks");
   }
 }
 export function RuleBuilder({
   onAdd,
-  action = "Add rule",
+  action = tr("Add rule"),
 }: {
   onAdd: (rule: Predicate) => void;
   action?: string;
@@ -96,7 +99,7 @@ export function RuleBuilder({
   return (
     <div className="rule-builder">
       <select
-        aria-label="Field"
+        aria-label={tr("Field")}
         value={field}
         onChange={(e) => {
           const next = e.target.value as QueryField;
@@ -113,30 +116,30 @@ export function RuleBuilder({
       </select>
       {!boolean && (
         <select
-          aria-label="Comparison"
+          aria-label={tr("Comparison")}
           value={op}
           onChange={(e) => setOp(e.target.value as Predicate["op"])}
         >
           {choices.map((c) => (
             <option key={c} value={c}>
-              {operators[c]}
+              {tr(operators[c])}
             </option>
           ))}
         </select>
       )}
       {boolean ? (
         <select
-          aria-label="Value"
+          aria-label={tr("Value")}
           value={text || "true"}
           onChange={(e) => setText(e.target.value)}
         >
-          <option value="true">Yes</option>
-          <option value="false">No</option>
+          <option value="true">{tr("Yes")}</option>
+          <option value="false">{tr("No")}</option>
         </select>
       ) : (
         <input
-          aria-label="Value"
-          placeholder="Value"
+          aria-label={tr("Value")}
+          placeholder={tr("Value")}
           type={numeric ? "number" : "text"}
           step={field === "duration" ? 0.001 : 1}
           min={numeric ? 0 : undefined}
@@ -173,20 +176,20 @@ export function PlaylistRules({
   return (
     <div className="playlist-rules">
       <select
-        aria-label="Match rules"
+        aria-label={tr("Match rules")}
         value={rules.kind}
         onChange={(e) =>
           change({ ...rules, kind: e.target.value as Rules["kind"] })
         }
       >
-        <option value="and">Match all</option>
-        <option value="or">Match any</option>
+        <option value="and">{tr("Match all")}</option>
+        <option value="or">{tr("Match any")}</option>
       </select>
       {rules.items.map((rule, i) => (
         <button
           type="button"
           key={i}
-          aria-label={"Remove " + describeRule(rule)}
+          aria-label={tr("Remove ") + describeRule(rule)}
           onClick={() =>
             change({
               ...rules,

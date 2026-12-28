@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import { X, Pause, Play, Undo2, Timer, FileUp, Download } from "lucide-react";
 import {
@@ -25,7 +26,7 @@ function EditorClock() {
     <>
       <output>{stamp(preview ?? ms)}</output>
       <RangeInput
-        aria-label="Editor position"
+        aria-label={tr("Editor position")}
         aria-valuetext={stamp(preview ?? ms)}
         min={0}
         max={snapshot?.durationMs ?? 1}
@@ -40,6 +41,38 @@ function EditorClock() {
     </>
   );
 }
+export function markWord(text: string, position: number, time: number) {
+  const start = position ? text.lastIndexOf("\n", position - 1) + 1 : 0;
+  const row = text.slice(start).split("\n", 1)[0];
+  const line = row.match(/^\[(\d+):(\d+(?:\.\d+)?)\]/);
+  if (!line) return null;
+  const ms = (m: string, s: string) => Number(m) * 60000 + Number(s) * 1000;
+  let low = ms(line[1], line[2]);
+  const words = [
+    ...row
+      .slice(line[0].length)
+      .matchAll(/(?:<(\d+):(\d+(?:\.\d+)?)>)?[^\s<>]+/gu),
+  ];
+  const index = words.findIndex(
+    (w) => start + line[0].length + w.index + w[0].length > position,
+  );
+  if (index < 0) return null;
+  for (const w of words.slice(0, index)) {
+    if (w[1]) low = ms(w[1], w[2]);
+  }
+  const next = words.slice(index + 1).find((w) => w[1]);
+  if (time < low || (next && time > ms(next[1], next[2]))) return null;
+  const word = words[index];
+  const at = start + line[0].length + word.index;
+  const body = "<" + stamp(time) + ">" + word[0].replace(/^<[^>]+>/, "");
+  const updated = text.slice(0, at) + body + text.slice(at + word[0].length);
+  const end = at + body.length;
+  return {
+    text: updated,
+    caret: end + (updated.slice(end).match(/^\s*/)?.[0].length ?? 0),
+  };
+}
+
 export function markRow(text: string, position: number, time: number) {
   const begin = position === 0 ? 0 : text.lastIndexOf("\n", position - 1) + 1;
   const end = text.indexOf("\n", begin);
@@ -66,12 +99,14 @@ export function markRow(text: string, position: number, time: number) {
 type Draft = { text: string; revision: string | null; original: string };
 const drafts = new Map<string, Draft>();
 export function Editor({
+  translation = false,
   sheet,
   document: doc,
   offset,
   close,
   changed,
 }: {
+  translation?: boolean;
   sheet: Sheet;
   document?: LyricsDocument | null;
   offset: number;
@@ -79,13 +114,20 @@ export function Editor({
   changed: () => void;
 }) {
   const player = usePlayer();
-  const trackId = player.snapshot!.currentTrack!.track.id;
+  const trackId =
+    player.snapshot!.currentTrack!.track.id +
+    (translation ? "/translation" : "");
   const [base] = useState(() => {
     const saved = drafts.get(trackId);
     if (saved) return saved;
-    const original =
-      sheet.data?.notes.edited ??
-      (doc?.synced ? renderLrc(doc.lines) : (doc?.plainText ?? ""));
+    const original = translation
+      ? (sheet.data?.notes.translation ??
+        doc?.lines
+          .map((line) => "[" + stamp(line.timestampMs) + "]")
+          .join("\n") ??
+        "")
+      : (sheet.data?.notes.edited ??
+        (doc?.synced ? renderLrc(doc.lines) : (doc?.plainText ?? "")));
     return {
       original,
       text: original,
@@ -120,11 +162,21 @@ export function Editor({
     setDraft(text);
     setError("");
   }
-  function mark() {
+  function mark(word = false) {
     const area = input.current;
     if (!area) return;
     const pos = area.selectionStart;
-    const next = markRow(draft, pos, Math.max(0, player.clock.read() - offset));
+    const next = (word ? markWord : markRow)(
+      draft,
+      pos,
+      Math.max(0, player.clock.read() - offset),
+    );
+    if (!next) {
+      setError(
+        tr("Place the cursor on a timed line and check the word order."),
+      );
+      return;
+    }
     replace(next.text);
     requestAnimationFrame(() => {
       if (!area.isConnected) return;
@@ -165,7 +217,7 @@ export function Editor({
           ),
       );
     if (missed >= 0)
-      throw new Error("Check timing on line " + (missed + 1) + ".");
+      throw new Error(tr("Check timing on line ") + (missed + 1) + ".");
     return listening.parse(draft);
   }
   const cancel = () => {
@@ -176,21 +228,25 @@ export function Editor({
   };
   return (
     <Dialog
-      ariaLabel="Sync lyrics"
+      ariaLabel={translation ? tr("Edit translation") : tr("Sync lyrics")}
       className="stage-dialog sync-editor"
       onClose={cancel}
       origin="center"
       initialFocusRef={input}
     >
       <div className="section-heading">
-        <h2>Sync lyrics</h2>
-        <IconButton variant="text" aria-label="Close editor" onClick={cancel}>
+        <h2>{translation ? tr("Edit translation") : tr("Sync lyrics")}</h2>
+        <IconButton
+          variant="text"
+          aria-label={tr("Close editor")}
+          onClick={cancel}
+        >
           <X size={18} />
         </IconButton>
       </div>
       <div className="stage-row">
         <IconButton
-          aria-label={playing ? "Pause playback" : "Resume playback"}
+          aria-label={playing ? tr("Pause playback") : tr("Resume playback")}
           onClick={() => void (playing ? player.pause() : player.resume())}
         >
           {playing ? <Pause size={16} /> : <Play size={16} />}
@@ -199,7 +255,7 @@ export function Editor({
       </div>
       <TextArea
         ref={input}
-        aria-label="Timed lyrics"
+        aria-label={tr("Timed lyrics")}
         spellCheck={false}
         wrap="soft"
         maxLength={1048576}
@@ -213,17 +269,24 @@ export function Editor({
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
-            mark();
+            mark(e.shiftKey);
           }
         }}
       />
       <div className="stage-row">
-        <Button onClick={mark} disabled={busy}>
-          <Timer size={16} /> Stamp line <kbd>Ctrl ↵</kbd>
+        <Button onClick={() => mark()} disabled={busy}>
+          <Timer size={16} /> {tr("Stamp line")} <kbd>Ctrl ↵</kbd>
+        </Button>
+        <Button
+          onClick={() => mark(true)}
+          disabled={busy}
+          title="Ctrl + Shift + Enter"
+        >
+          {tr("Stamp word")}
         </Button>
         <IconButton
-          aria-label="Undo timing change"
-          title="Undo timing change"
+          aria-label={tr("Undo timing change")}
+          title={tr("Undo timing change")}
           disabled={busy || !undo.length}
           onClick={() => {
             setDraft(undo.at(-1)!);
@@ -244,7 +307,7 @@ export function Editor({
           }
         >
           <FileUp size={16} />
-          Import LRC
+          {tr("Import LRC")}
         </Button>
         <Button
           disabled={busy}
@@ -255,12 +318,12 @@ export function Editor({
           }
         >
           <Download size={16} />
-          Export LRC
+          {tr("Export LRC")}
         </Button>
       </div>
       <div className="stage-row">
         <label>
-          Shift (ms)
+          {tr("Shift (ms)")}
           <TextInput
             type="number"
             value={delay}
@@ -269,7 +332,7 @@ export function Editor({
           />
         </label>
         <label>
-          End drift (ms)
+          {tr("End drift (ms)")}
           <TextInput
             type="number"
             value={drift}
@@ -290,19 +353,19 @@ export function Editor({
                 Math.abs(drift) > 3600000 ||
                 (drift && (!span || span + drift <= 0))
               )
-                throw new Error("Check the timing range.");
+                throw new Error(tr("Check the timing range."));
               replace(renderLrc(rows, delay, drift));
               setDelay(0);
               setDrift(0);
             })
           }
         >
-          Apply timing
+          {tr("Apply timing")}
         </Button>
       </div>
       {stale && (
         <p role="alert">
-          Lyrics changed. Export your draft or discard it to reload.
+          {tr("Lyrics changed. Export your draft or discard it to reload.")}
         </p>
       )}
       {(error || sheet.error) && <p role="alert">{error || sheet.error}</p>}
@@ -310,34 +373,40 @@ export function Editor({
         {restore ? (
           <>
             <Button disabled={busy} onClick={() => setRestore(false)}>
-              Keep editing
+              {tr("Keep editing")}
             </Button>
             <Button
               variant="destructive"
               disabled={busy || stale}
               onClick={() =>
                 void run(async () => {
-                  await sheet.save({ edited: null });
+                  await sheet.save(
+                    translation ? { translation: null } : { edited: null },
+                  );
                   changed();
                   finish();
                 })
               }
             >
-              Remove saved edits
+              {tr("Remove saved edits")}
             </Button>
           </>
         ) : discard ? (
           <>
-            <Button onClick={() => setDiscard(false)}>Keep editing</Button>
+            <Button onClick={() => setDiscard(false)}>
+              {tr("Keep editing")}
+            </Button>
             <Button variant="destructive" onClick={finish}>
-              Discard edits
+              {tr("Discard edits")}
             </Button>
           </>
         ) : (
           <>
-            {sheet.data?.notes.edited && (
+            {(translation
+              ? sheet.data?.notes.translation
+              : sheet.data?.notes.edited) && (
               <Button disabled={busy || stale} onClick={() => setRestore(true)}>
-                Restore original
+                {tr("Restore original")}
               </Button>
             )}
             <Button
@@ -346,13 +415,15 @@ export function Editor({
               onClick={() =>
                 void run(async () => {
                   await parsed();
-                  await sheet.save({ edited: draft });
+                  await sheet.save(
+                    translation ? { translation: draft } : { edited: draft },
+                  );
                   changed();
                   finish();
                 })
               }
             >
-              Save lyrics
+              {translation ? tr("Save translation") : tr("Save lyrics")}
             </Button>
           </>
         )}

@@ -1,3 +1,4 @@
+import { tr } from "../lib/i18n";
 import { FolderOpen } from "lucide-react";
 import { Navigate } from "react-router-dom";
 import { useLibraryContext } from "../components/shell/LibraryContext";
@@ -13,9 +14,9 @@ export function Onboarding() {
   return (
     <section className="page library-empty" aria-labelledby="library-title">
       <p className="page-kicker">Basis</p>
-      <h1 id="library-title">Library</h1>
+      <h1 id="library-title">{tr("Library")}</h1>
       <div className="quiet-state">
-        <h2>No music folder added.</h2>
+        <h2>{tr("No music folder added.")}</h2>
         <button
           className="primary-action"
           type="button"
@@ -23,12 +24,12 @@ export function Onboarding() {
           disabled={choosingLibrary}
         >
           <FolderOpen aria-hidden="true" size={17} />
-          {choosingLibrary ? "Opening…" : "Add folder"}
+          {choosingLibrary ? tr("Opening…") : tr("Add folder")}
         </button>
         <p>
-          Add a folder to index your music library.
+          {tr("Add a folder to index your music library.")}
           <br />
-          Basis does not move or reorganize audio files.
+          {tr("Basis does not move or reorganize audio files.")}
         </p>
         {libraryError && (
           <p className="inline-error" role="alert">

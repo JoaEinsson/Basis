@@ -138,7 +138,7 @@ impl IndexDatabase {
     // compute a full projection, but still only write differences.
     pub fn replace_history_projections(
         &self,
-        mut plays: std::collections::HashMap<uuid::Uuid, (String, i64)>,
+        mut plays: std::collections::HashMap<uuid::Uuid, (String, i64, f64, bool)>,
         mut projections: std::collections::HashMap<String, HistoryProjection>,
     ) -> Result<(), String> {
         let mut connection = self.connect()?;
@@ -146,7 +146,9 @@ impl IndexDatabase {
         {
             // Diff the disposable play log too. A warm scan must not rewrite history.
             let mut played = transaction
-                .prepare("SELECT event_id, rel_path, played_at FROM indexed_plays")
+                .prepare(
+                    "SELECT event_id, rel_path, played_at, seconds, skipped FROM indexed_plays",
+                )
                 .map_err(sql_error)?;
             let mut remove = transaction
                 .prepare("DELETE FROM indexed_plays WHERE event_id=?1")
@@ -154,12 +156,14 @@ impl IndexDatabase {
             let mut rows = played.query([]).map_err(sql_error)?;
             while let Some(row) = rows.next().map_err(sql_error)? {
                 let id: String = row.get(0).map_err(sql_error)?;
-                if let Some((key, (path, time))) = uuid::Uuid::parse_str(&id)
+                if let Some((key, (path, time, seconds, skipped))) = uuid::Uuid::parse_str(&id)
                     .ok()
                     .and_then(|key| plays.get_key_value(&key))
                 {
                     if path == &row.get::<_, String>(1).map_err(sql_error)?
                         && *time == row.get::<_, i64>(2).map_err(sql_error)?
+                        && *seconds == row.get::<_, f64>(3).map_err(sql_error)?
+                        && *skipped == row.get::<_, bool>(4).map_err(sql_error)?
                     {
                         let key = *key;
                         plays.remove(&key);
@@ -170,13 +174,13 @@ impl IndexDatabase {
             }
             let mut insert = transaction
                 .prepare(
-                    "INSERT OR REPLACE INTO indexed_plays(event_id,rel_path,played_at)
-                 VALUES (?1,?2,?3)",
+                    "INSERT OR REPLACE INTO indexed_plays(event_id,rel_path,played_at,seconds,skipped)
+                 VALUES (?1,?2,?3,?4,?5)",
                 )
                 .map_err(sql_error)?;
-            for (id, (path, time)) in plays {
+            for (id, (path, time, seconds, skipped)) in plays {
                 insert
-                    .execute(params![id.to_string(), path, time])
+                    .execute(params![id.to_string(), path, time, seconds, skipped])
                     .map_err(sql_error)?;
             }
             let mut previous = transaction
@@ -368,12 +372,13 @@ impl IndexScanSession {
         rel_path: &str,
         file_size: i64,
         mtime_ns: i64,
+        stamp: Option<String>,
     ) -> Result<bool, String> {
         self.connection()
-            .prepare_cached("SELECT EXISTS(SELECT 1 FROM tracks WHERE rel_path=?1 AND file_size=?2 AND mtime_ns=?3
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM tracks WHERE rel_path=?1 AND file_size=?2 AND mtime_ns=?3 AND edit_stamp IS ?4
                               UNION ALL SELECT 1 FROM scan_failures WHERE rel_path=?1 AND file_size=?2 AND mtime_ns=?3)")
             .map_err(sql_error)?
-            .query_row(params![rel_path, file_size, mtime_ns], |row| row.get(0))
+            .query_row(params![rel_path, file_size, mtime_ns,stamp], |row| row.get(0))
             .map_err(sql_error)
     }
 
@@ -402,13 +407,13 @@ impl IndexScanSession {
                     duration_ms, codec, container, sample_rate, bit_depth, channels, bitrate,
                     file_size, mtime_ns, artwork_key, added_at, scanned_at, compilation,
                     title_search, album_artist_search, album_search, composer_search,
-                    codec_search, path_search, raw_album_artist
+                    codec_search, path_search, raw_album_artist,original_credit,edit_stamp,rating,labels,labels_search
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                     ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                     ?16, ?17, ?18, ?19, ?20, ?21, ?22,
                     ?23, ?24, ?25, ?26, ?27, ?28,
-                    ?29, ?30, ?31, ?32, ?33, ?34, ?35
+                    ?29, ?30, ?31, ?32, ?33, ?34, ?35,?36,?37,?38,?39,?40
                 )
                 ON CONFLICT(rel_path) DO UPDATE SET
                     id = excluded.id,
@@ -443,7 +448,7 @@ impl IndexScanSession {
                     composer_search = excluded.composer_search,
                     codec_search = excluded.codec_search,
                     path_search = excluded.path_search,
-                    raw_album_artist = excluded.raw_album_artist
+                    raw_album_artist = excluded.raw_album_artist,original_credit=excluded.original_credit,edit_stamp=excluded.edit_stamp,rating=excluded.rating,labels=excluded.labels,labels_search=excluded.labels_search
                 "#,
                 params![
                     track.id.to_string(),
@@ -480,7 +485,7 @@ impl IndexScanSession {
                     track.composer.as_deref().map(comparison_key),
                     track.codec.as_deref().map(comparison_key),
                     comparison_key(&track.rel_path),
-                    track.album_artist,
+                    track.album_artist,&track.original_credit,&track.edit_stamp,track.rating,&track.labels,track.labels.as_deref().map(comparison_key),
                 ],
             )
             .map_err(sql_error)?;
@@ -628,7 +633,7 @@ fn migrate(connection: &mut Connection) -> Result<(), String> {
     let version: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(sql_error)?;
-    if version > 5 {
+    if version > 7 {
         return Err(format!(
             "Local index schema version {version} is newer than Basis supports"
         ));
@@ -831,12 +836,30 @@ fn migrate(connection: &mut Connection) -> Result<(), String> {
             .map_err(sql_error)?;
         transaction.commit().map_err(sql_error)?;
     }
+    if version < 6 {
+        let tx = connection.transaction().map_err(sql_error)?;
+        tx.execute_batch(
+            "ALTER TABLE tracks ADD COLUMN original_credit TEXT;
+        ALTER TABLE tracks ADD COLUMN edit_stamp TEXT; PRAGMA user_version=6;",
+        )
+        .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+    }
+    if version < 7 {
+        let tx = connection.transaction().map_err(sql_error)?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS indexed_plays (event_id TEXT PRIMARY KEY, rel_path TEXT NOT NULL, played_at INTEGER NOT NULL);
+ALTER TABLE indexed_plays ADD COLUMN seconds REAL NOT NULL DEFAULT 0;
+ALTER TABLE indexed_plays ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tracks ADD COLUMN rating INTEGER; ALTER TABLE tracks ADD COLUMN labels TEXT; ALTER TABLE tracks ADD COLUMN labels_search TEXT; PRAGMA user_version=7;").map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+    }
     connection
         .execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS indexed_plays (
-                event_id TEXT PRIMARY KEY, rel_path TEXT NOT NULL, played_at INTEGER NOT NULL
+                event_id TEXT PRIMARY KEY, rel_path TEXT NOT NULL, played_at INTEGER NOT NULL,seconds REAL NOT NULL DEFAULT 0,skipped INTEGER NOT NULL DEFAULT 0
             );
+            CREATE INDEX IF NOT EXISTS idx_artwork_source ON tracks(artwork_key) WHERE artwork_key IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_plays_time ON indexed_plays(played_at DESC, event_id DESC);
             CREATE TABLE IF NOT EXISTS index_metadata (
                 key TEXT PRIMARY KEY,
@@ -856,8 +879,8 @@ fn sql_error(error: rusqlite::Error) -> String {
 fn v4_upgrade_keeps_existing_plays_in_recents() {
     let mut db = Connection::open_in_memory().unwrap();
     db.execute_batch(
-        "CREATE TABLE tracks(last_played INTEGER, play_count INTEGER);
-        INSERT INTO tracks VALUES (123456789,2),(NULL,0);
+        "CREATE TABLE tracks(last_played INTEGER, play_count INTEGER,artwork_key TEXT);
+        INSERT INTO tracks(last_played,play_count) VALUES (123456789,2),(NULL,0);
         PRAGMA user_version = 4;",
     )
     .unwrap();

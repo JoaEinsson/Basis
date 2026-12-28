@@ -1,3 +1,6 @@
+import { message } from "../lib/i18n";
+import { tr } from "../lib/i18n";
+import { LyricSearch } from "../components/listening/LyricSearch";
 import { Folder } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
@@ -71,7 +74,7 @@ export function SearchView() {
         if (!active) return;
         setResults(null);
         const message =
-          cause instanceof Error ? cause.message : "Search failed.";
+          cause instanceof Error ? cause.message : tr("Search failed.");
         setError({ message, parse: isParseError(message) });
       } finally {
         if (active) setLoading(false);
@@ -100,48 +103,64 @@ export function SearchView() {
     <section className="page search-view" aria-labelledby="search-title">
       <div className="page-heading">
         <div>
-          <h1 id="search-title">Search</h1>
+          <h1 id="search-title">{tr("Search")}</h1>
         </div>
       </div>
 
+      {library && query.trim().length >= 2 && (
+        <LyricSearch
+          key={library.libraryId + query}
+          query={query}
+          play={(id) =>
+            void player.playCollection([id], id, "replace").then((started) => {
+              if (started) navigate("/now-playing");
+            })
+          }
+        />
+      )}
       {library === null && (
-        <EmptyState title="No music folder added">
-          Add a folder before searching your library.
+        <EmptyState title={tr("No music folder added")}>
+          {tr("Add a folder before searching your library.")}
         </EmptyState>
       )}
       {library !== null && !query && (
-        <EmptyState className="search-prompt" title="Search your library" />
+        <EmptyState
+          className="search-prompt"
+          title={tr("Search your library")}
+        />
       )}
       {loading && !results && <SearchLoading />}
       {loading && results && (
-        <InlineStatus>Updating grouped results…</InlineStatus>
+        <InlineStatus>{tr("Updating grouped results…")}</InlineStatus>
       )}
       {error && (
         <LocalErrorState
-          title={error.parse ? "Search query is not valid" : "Search failed"}
+          title={
+            error.parse ? tr("Search query is not valid") : tr("Search failed")
+          }
         >
           {error.message}
         </LocalErrorState>
       )}
       {empty && (
-        <EmptyState title={`No results for “${query}”`}>
-          Try another name, field, or structured filter.
+        <EmptyState title={message("No results for “{0}”", query)}>
+          {tr("Try another name, field, or structured filter.")}
         </EmptyState>
       )}
       {results && !empty && (
         <div className="search-sections">
           {results.artists.length > 0 && (
-            <ResultSection title="Artists" count={results.artists.length}>
+            <ResultSection title={tr("Artists")} count={results.artists.length}>
               <ArtistGrid artists={results.artists} />
             </ResultSection>
           )}
           {results.albums.length > 0 && (
-            <ResultSection title="Albums" count={results.albums.length}>
+            <ResultSection title={tr("Albums")} count={results.albums.length}>
               <AlbumGrid albums={results.albums} />
             </ResultSection>
           )}
           {results.tracks.length > 0 && (
-            <ResultSection title="Tracks" count={results.tracks.length}>
+            <ResultSection title={tr("Tracks")} count={results.tracks.length}>
               <TrackList
                 tracks={results.tracks}
                 playingTrackId={player.snapshot?.currentTrack?.track.id}
@@ -162,19 +181,21 @@ export function SearchView() {
             </ResultSection>
           )}
           {results.genres.length > 0 && (
-            <ResultSection title="Genres" count={results.genres.length}>
+            <ResultSection title={tr("Genres")} count={results.genres.length}>
               <div className="facet-list">
                 {results.genres.map((genre) => (
                   <span className="facet-entity" key={genre.name}>
                     {genre.name}
-                    <small>{genre.trackCount} tracks</small>
+                    <small>
+                      {genre.trackCount} {tr("tracks")}
+                    </small>
                   </span>
                 ))}
               </div>
             </ResultSection>
           )}
           {results.folders.length > 0 && (
-            <ResultSection title="Folders" count={results.folders.length}>
+            <ResultSection title={tr("Folders")} count={results.folders.length}>
               <div className="entity-list">
                 {results.folders.map((folder) => (
                   <div className="list-entity" key={folder.path}>
@@ -182,7 +203,7 @@ export function SearchView() {
                     <span>
                       <span className="entity-title">{folder.name}</span>
                       <span className="entity-subtitle">
-                        {folder.path} · {folder.trackCount} tracks
+                        {folder.path} · {folder.trackCount} {tr("tracks")}
                       </span>
                     </span>
                   </div>
@@ -191,7 +212,7 @@ export function SearchView() {
             </ResultSection>
           )}
           {results.views.length > 0 && (
-            <ResultSection title="Views" count={results.views.length}>
+            <ResultSection title={tr("Views")} count={results.views.length}>
               <div className="entity-list">
                 {results.views.map((view) => (
                   <Link
@@ -204,14 +225,17 @@ export function SearchView() {
                     }
                   >
                     <span className="entity-title">{view.name}</span>
-                    <span className="entity-subtitle">View</span>
+                    <span className="entity-subtitle">{tr("View")}</span>
                   </Link>
                 ))}
               </div>
             </ResultSection>
           )}
           {results.playlists.length > 0 && (
-            <ResultSection title="Playlists" count={results.playlists.length}>
+            <ResultSection
+              title={tr("Playlists")}
+              count={results.playlists.length}
+            >
               <div className="entity-list">
                 {results.playlists.map((playlist) => (
                   <Link
@@ -220,7 +244,7 @@ export function SearchView() {
                     to={`/playlists/${playlist.id}`}
                   >
                     <span className="entity-title">{playlist.name}</span>
-                    <span className="entity-subtitle">Playlist</span>
+                    <span className="entity-subtitle">{tr("Playlist")}</span>
                   </Link>
                 ))}
               </div>
@@ -269,10 +293,10 @@ function ResultSection({
 
 function SearchLoading() {
   return (
-    <div className="search-loading" aria-label="Searching library">
-      <Skeleton label="Loading search results" />
-      <Skeleton label="Loading more search results" />
-      <Skeleton label="Loading more search results" />
+    <div className="search-loading" aria-label={tr("Searching library")}>
+      <Skeleton label={tr("Loading search results")} />
+      <Skeleton label={tr("Loading more search results")} />
+      <Skeleton label={tr("Loading more search results")} />
     </div>
   );
 }

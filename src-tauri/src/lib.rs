@@ -8,6 +8,7 @@ mod commands;
 mod desktop;
 mod domain;
 mod index;
+mod integrations;
 mod library;
 mod local_settings;
 mod lyrics;
@@ -33,11 +34,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(
-            tauri_plugin_opener::Builder::new()
-                .open_js_links_on_click(false)
-                .build(),
-        )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if args.get(1).is_some_and(|a| a == "--login") {
@@ -65,11 +61,30 @@ pub fn run() {
                     service.close_display(window.label());
                 }
             }
+            if window.label() == "file-drop" {
+                if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) =
+                    event
+                {
+                    let app = window.app_handle();
+                    if let Some(desktop) = app.try_state::<Arc<desktop::service::DesktopService>>()
+                    {
+                        desktop.receive_files(app, paths.iter().take(200).cloned().collect());
+                    }
+                    let _ = window.close();
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
-                for label in ["floating", "presentation"] {
+                if let Some(player) = window
+                    .app_handle()
+                    .try_state::<Arc<player::service::PlayerService>>()
+                {
+                    player.save_progress(window.app_handle());
+                }
+                for label in ["floating", "presentation", "file-drop"] {
                     if let Some(display) = window.app_handle().get_webview_window(label) {
                         let _ = display.destroy();
                     }
@@ -101,6 +116,7 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .map_err(|error| format!("Could not resolve Basis application data: {error}"))?;
+            app.manage(integrations::Hub::new(&app_data_dir));
             let desktop = desktop::service::DesktopService::load(&app_data_dir);
             app.manage(Arc::clone(&desktop));
             let player = player::service::PlayerService::load(&app_data_dir)?;
@@ -151,6 +167,12 @@ fn api_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             commands::app::app_health,
+            integrations::integrations_action,
+            commands::enrichment::metadata_lookup,
+            commands::enrichment::metadata_lookup_cover,
+            commands::metadata::metadata_read,
+            commands::metadata::metadata_apply,
+            commands::metadata::metadata_cover,
             commands::listening::listening_notes,
             commands::listening::listening_lrc,
             commands::listening::listening_parse,
@@ -165,6 +187,7 @@ fn api_builder() -> Builder<tauri::Wry> {
             commands::desktop::desktop_set_mini,
             commands::desktop::desktop_sleep_timer,
             commands::desktop::desktop_open_files,
+            commands::desktop::desktop_drop_target,
             commands::desktop::desktop_dismiss_files,
             commands::desktop::desktop_file_registration,
             commands::desktop::desktop_reveal_track,
@@ -177,9 +200,13 @@ fn api_builder() -> Builder<tauri::Wry> {
             commands::app::linux_desktop_integration_remove,
             commands::library::library_choose_root,
             commands::library::library_status,
+            commands::library::library_rebuild,
             commands::library::artwork_thumbnail,
             commands::lyrics::lyrics_resolve,
             commands::lyrics::lyrics_cancel,
+            commands::lyrics::lyrics_sources,
+            commands::lyrics::lyrics_preview,
+            commands::lyrics::lyrics_find_local,
             commands::lyrics::lyrics_search,
             commands::lyrics::lyrics_choose_candidate,
             commands::lyrics::lyrics_set_offset,
@@ -200,6 +227,7 @@ fn api_builder() -> Builder<tauri::Wry> {
             commands::query::artist_detail,
             commands::player::player_play_collection,
             commands::player::player_get_state,
+            commands::player::player_sound,
             commands::player::player_pause,
             commands::player::player_resume,
             commands::player::player_seek,
@@ -211,7 +239,10 @@ fn api_builder() -> Builder<tauri::Wry> {
             commands::player::player_set_shuffle,
             commands::player::player_set_repeat,
             commands::player::player_reorder_queue,
+            commands::player::player_queue_action,
             commands::playlists::playlists_list,
+            commands::playlists::playlist_exchange,
+            commands::playlists::playlist_relink,
             commands::playlists::playlists_create,
             commands::playlists::playlists_update,
             commands::playlists::playlists_delete,

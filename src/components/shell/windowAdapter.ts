@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { minimizeDesktop } from "../../lib/tauri";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -47,5 +48,5 @@ export function createWindowAdapter(): WindowAdapter {
 export const currentWindowAdapter = createWindowAdapter();
 
 function reportWindowError(cause: unknown) {
-  console.error("Basis could not read the window state.", cause);
+  console.error(tr("Basis could not read the window state."), cause);
 }

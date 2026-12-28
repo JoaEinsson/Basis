@@ -1,3 +1,4 @@
+import { tr, viewTitle } from "../../lib/i18n";
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -56,7 +57,7 @@ export function CommandPalette() {
           if (!active) return;
           setSearchResults(null);
           setSearchError(
-            cause instanceof Error ? cause.message : "Search failed.",
+            cause instanceof Error ? cause.message : tr("Search failed."),
           );
         })
         .finally(() => {
@@ -79,11 +80,11 @@ export function CommandPalette() {
     };
     const result: PaletteItem[] = [];
 
-    if (matches("Search library")) {
+    if (matches(tr("Search library"))) {
       result.push({
         id: "action-search",
-        label: "Search library",
-        detail: "Action",
+        label: tr("Search library"),
+        detail: tr("Action"),
         run: closeAnd(() =>
           navigate(`/search${input ? `?q=${encodeURIComponent(input)}` : ""}`),
         ),
@@ -95,15 +96,15 @@ export function CommandPalette() {
       result.push({
         id: "action-" + item.path.slice(1),
         label: item.name,
-        detail: "Action",
+        detail: tr("Action"),
         run: closeAnd(() => navigate(item.path)),
       });
     }
-    for (const view of views.filter((view) => matches(view.name))) {
+    for (const view of views.filter((view) => matches(viewTitle(view)))) {
       result.push({
         id: `view-${view.id}`,
-        label: view.name,
-        detail: "View",
+        label: viewTitle(view),
+        detail: tr("View"),
         run: closeAnd(() =>
           navigate(
             view.id === "builtin:home"
@@ -117,7 +118,7 @@ export function CommandPalette() {
       result.push({
         id: `artist-${artist.artistKey}`,
         label: artist.name,
-        detail: "Artist",
+        detail: tr("Artist"),
         run: closeAnd(() => navigate(`/artists/${artist.artistKey}`)),
       });
     }
@@ -133,7 +134,7 @@ export function CommandPalette() {
       result.push({
         id: `track-${track.id}`,
         label: track.title ?? track.relPath,
-        detail: `Track · ${track.artist ?? "Unknown artist"}`,
+        detail: `Track · ${track.artist ?? tr("Unknown artist")}`,
         run: closeAnd(() =>
           navigate(
             `/search?q=${encodeURIComponent(track.title ?? track.relPath)}`,
@@ -145,7 +146,7 @@ export function CommandPalette() {
       result.push({
         id: `playlist-${playlist.id}`,
         label: playlist.name,
-        detail: "Playlist",
+        detail: tr("Playlist"),
         run: closeAnd(() => navigate(`/playlists/${playlist.id}`)),
       });
     }
@@ -167,13 +168,13 @@ export function CommandPalette() {
   return (
     <Dialog
       className="command-palette"
-      ariaLabel="Command palette"
+      ariaLabel={tr("Command palette")}
       initialFocusRef={inputRef}
       onClose={() => setOpen(false)}
     >
       <label className="palette-input">
         <Search aria-hidden="true" size={18} />
-        <span className="sr-only">Find a View, entity, or action</span>
+        <span className="sr-only">{tr("Find a View, entity, or action")}</span>
         <SearchInput
           ref={inputRef}
           value={input}
@@ -198,7 +199,7 @@ export function CommandPalette() {
               items[activeIndex].run();
             }
           }}
-          placeholder="Find a View, entity, or action"
+          placeholder={tr("Find a View, entity, or action")}
           role="combobox"
           aria-controls="palette-results"
           aria-expanded="true"
@@ -231,10 +232,10 @@ export function CommandPalette() {
             <Badge>{item.detail}</Badge>
           </button>
         ))}
-        {searching && <InlineStatus>Searching library…</InlineStatus>}
+        {searching && <InlineStatus>{tr("Searching library…")}</InlineStatus>}
         {searchError && <InlineStatus tone="error">{searchError}</InlineStatus>}
         {!searching && !searchError && items.length === 0 && (
-          <p className="quiet-state">No matching command.</p>
+          <p className="quiet-state">{tr("No matching command.")}</p>
         )}
       </div>
     </Dialog>

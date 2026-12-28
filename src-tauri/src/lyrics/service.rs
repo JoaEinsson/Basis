@@ -19,8 +19,9 @@ use uuid::Uuid;
 use crate::{
     domain::{
         lyrics::{
-            LyricsCandidate, LyricsDocument, LyricsMatchConfidence, LyricsPreferenceState,
-            LyricsResolution, LyricsSearchQuery, LyricsSelection, LyricsSource,
+            LyricSources, LyricsCandidate, LyricsDocument, LyricsMatchConfidence,
+            LyricsPreferenceState, LyricsResolution, LyricsSearchQuery, LyricsSelection,
+            LyricsSource,
         },
         query::TrackDto,
     },
@@ -113,6 +114,7 @@ struct Lookup {
 }
 
 pub struct LyricsService {
+    sources: Mutex<LyricSources>,
     client: Client,
     base_url: String,
     network_gate: Mutex<Option<Instant>>,
@@ -127,10 +129,19 @@ pub struct LyricsService {
 
 impl LyricsService {
     pub fn new(app_data_dir: &Path) -> Result<Self, String> {
-        Self::with_paths(
+        let service = Self::with_paths(
             LRCLIB_BASE_URL,
             app_data_dir.join("basis/lyrics/provider-cache.json"),
-        )
+        )?;
+        let policy = crate::local_settings::lyrics_prefetch_policy(app_data_dir)
+            .ok()
+            .and_then(|p| p.sources)
+            .unwrap_or_else(|| LyricSources {
+                online: false,
+                ..Default::default()
+            });
+        service.set_sources(policy)?;
+        Ok(service)
     }
 
     #[cfg(test)]
@@ -152,6 +163,7 @@ impl LyricsService {
             .build()
             .map_err(|error| format!("Could not initialize the lyrics provider: {error}"))?;
         Ok(Self {
+            sources: Default::default(),
             client,
             base_url: base_url.trim_end_matches('/').to_owned(),
             network_gate: Mutex::new(None),
@@ -296,11 +308,9 @@ impl LyricsService {
                     )
                 });
         }
-        if !allow_network {
+        if !allow_network || !self.sources()?.online {
             return Ok(decorate_resolution(
-                LyricsResolution::unavailable(
-                    "Lyrics are not stored locally. Connect to the internet and retry.",
-                ),
+                LyricsResolution::unavailable("No lyrics stored locally."),
                 preference.as_ref(),
                 preference_warning.as_deref(),
             ));
@@ -422,10 +432,7 @@ impl LyricsService {
         Ok(LyricsResolution {
             document: None,
             candidates,
-            message: Some(
-                "Manual results are not selected automatically. Confirm the recording you want."
-                    .to_owned(),
-            ),
+            message: None,
             offset_ms: preference.as_ref().map_or(0, |value| value.offset_ms),
             selection: preference.as_ref().and_then(selection_from_preference),
         })
@@ -481,9 +488,9 @@ impl LyricsService {
         if let Some(hit) = recent.iter().find(|e| e.path == path && e.stamp == stamp) {
             return hit.document.clone();
         }
-        drop(recent);
+        // The three displays can open on the same track at once. Only the first
+        // cache miss reads its tags. Network requests never hold this lock.
         let document = read_embedded(path);
-        recent = self.embedded.lock().ok()?;
         recent.retain(|e| e.path != path);
         recent.push_front(Embedded {
             path: path.to_owned(),
@@ -494,6 +501,78 @@ impl LyricsService {
         document
     }
 
+    pub fn set_sources(&self, sources: LyricSources) -> Result<(), String> {
+        sources.validate()?;
+        *self
+            .sources
+            .lock()
+            .map_err(|_| "Lyrics settings unavailable")? = sources;
+        self.cancel_prefetch();
+        Ok(())
+    }
+    fn sources(&self) -> Result<LyricSources, String> {
+        self.sources
+            .lock()
+            .map(|s| s.clone())
+            .map_err(|_| "Lyrics settings unavailable".into())
+    }
+    pub fn find_local(
+        &self,
+        root: &Path,
+        track: &TrackDto,
+        term: &str,
+        embedded: bool,
+    ) -> Option<String> {
+        let audio = resolve_inside_root(root, &track.rel_path).ok()?;
+        let excerpt = |line: &str| {
+            let normalized = crate::domain::metadata::comparison_key(line);
+            let i = normalized.find(term)?;
+            let start = normalized[..i].chars().count().saturating_sub(40);
+            Some(line.chars().skip(start).take(150).collect::<String>())
+        };
+        let find = |doc: LyricsDocument| {
+            doc.lines
+                .iter()
+                .find_map(|l| excerpt(&l.text))
+                .or_else(|| doc.plain_text?.lines().find_map(excerpt))
+        };
+        if let Ok(sheet) = super::notes::notes_at(root, track, None) {
+            if let Some(hit) = sheet
+                .lines
+                .iter()
+                .chain(sheet.translations.iter())
+                .find_map(|l| excerpt(&l.text))
+            {
+                return Some(hit);
+            }
+        }
+        if let Ok(Some(pref)) = read_preference(root, track) {
+            if let Some(hit) = pref.selected.and_then(|s| find(s.document)) {
+                return Some(hit);
+            }
+        }
+        read_local(root, &audio.with_extension("lrc"), LyricsSource::Sidecar)
+            .and_then(find)
+            .or_else(|| {
+                read_local(
+                    root,
+                    &portable_lyrics_path(root, &track.rel_path).ok()?,
+                    LyricsSource::Portable,
+                )
+                .and_then(find)
+            })
+            .or_else(|| {
+                if embedded {
+                    self.embedded_lyrics(&audio).and_then(find)
+                } else {
+                    None
+                }
+            })
+    }
+    pub fn preview(&self, id: u32) -> Result<LyricsDocument, String> {
+        let result = self.cached_candidate(id)?.ok_or("Run the search again")?;
+        document_from_result(&result)?.ok_or_else(|| "No lyrics in this result".into())
+    }
     pub fn begin_prefetch(&self) -> u64 {
         self.prefetch_generation.fetch_add(1, Ordering::SeqCst) + 1
     }
@@ -505,7 +584,8 @@ impl LyricsService {
     pub fn prefetch(&self, root: &Path, track: &TrackDto, generation: u64) -> Result<bool, String> {
         self.ensure_prefetch_current(Some(generation))?;
         let audio_path = resolve_inside_root(root, &track.rel_path)?;
-        if !super::notes::notes_at(root, track, None)?.lines.is_empty()
+        if !self.sources()?.online
+            || !super::notes::notes_at(root, track, None)?.lines.is_empty()
             || read_preference(root, track)?
                 .and_then(|value| value.selected)
                 .is_some()
@@ -751,6 +831,9 @@ impl LyricsService {
                 }
             }
             current()?;
+            if !self.sources()?.online {
+                return Err("LRCLIB is off".into());
+            }
             *last_started = Some(Instant::now());
         }
 
@@ -999,10 +1082,11 @@ fn preference_file(
 }
 
 fn recording_identity(track: &TrackDto) -> RecordingIdentity {
+    let (title, artist, album) = track.recording_credit();
     RecordingIdentity {
-        title: track.title.clone(),
-        artist: track.artist.clone(),
-        album: track.album.clone(),
+        title,
+        artist,
+        album,
         duration_ms: track.duration_ms,
     }
 }
@@ -1179,32 +1263,40 @@ fn resolve_local(
     audio_path: &Path,
     rel_path: &str,
 ) -> Result<Option<LyricsDocument>, String> {
-    let sidecar = audio_path.with_extension("lrc");
-    if sidecar.is_file() {
-        if let Ok(document) = read_document(&sidecar, LyricsSource::Sidecar) {
-            return Ok(Some(document));
-        }
-    }
-    if let Some(document) = service.embedded_lyrics(audio_path) {
-        return Ok(Some(document));
-    }
-    let mirror = portable_lyrics_path(root, rel_path)?;
-    if mirror.is_file() {
-        if let Ok(document) = read_document(&mirror, LyricsSource::Portable) {
-            return Ok(Some(document));
+    for source in service.sources()?.order {
+        let doc = match source {
+            LyricsSource::Sidecar => read_local(root, &audio_path.with_extension("lrc"), source),
+            LyricsSource::Embedded => service.embedded_lyrics(audio_path),
+            LyricsSource::Portable => {
+                read_local(root, &portable_lyrics_path(root, rel_path)?, source)
+            }
+            LyricsSource::Lrclib => None,
+        };
+        if doc.is_some() {
+            return Ok(doc);
         }
     }
     Ok(None)
 }
 
+fn read_local(root: &Path, path: &Path, source: LyricsSource) -> Option<LyricsDocument> {
+    if !fs::symlink_metadata(path).ok()?.is_file()
+        || !path
+            .canonicalize()
+            .ok()?
+            .starts_with(root.canonicalize().ok()?)
+    {
+        return None;
+    }
+    read_document(path, source).ok()
+}
 fn read_document(path: &Path, source: LyricsSource) -> Result<LyricsDocument, String> {
     let metadata =
         fs::metadata(path).map_err(|error| format!("Could not inspect local lyrics: {error}"))?;
     if metadata.len() > MAX_LYRICS_BYTES as u64 {
         return Err("Local lyrics exceed the 1 MiB safety limit".to_owned());
     }
-    let contents = fs::read_to_string(path)
-        .map_err(|error| format!("Could not read local lyrics: {error}"))?;
+    let contents = super::notes::read_limited(path, MAX_LYRICS_BYTES)?;
     document_from_text(source, &contents, false)
 }
 
@@ -1349,6 +1441,9 @@ mod tests {
 
     fn track() -> TrackDto {
         TrackDto {
+            rating: None,
+            labels: None,
+            original_credit: None,
             id: Uuid::new_v4(),
             rel_path: "Artist/Album/Track.flac".to_owned(),
             title: Some("Café Song".to_owned()),
@@ -1459,6 +1554,57 @@ mod tests {
         fs::write(&file, "future").unwrap();
         assert!(notes_at(root.path(), &t, Some(ListeningNotes::default())).is_err());
         assert_eq!(fs::read_to_string(file).unwrap(), "future");
+    }
+
+    #[test]
+    fn local_source_priority_and_private_text_search() {
+        use crate::domain::lyrics::LyricSources;
+        let root = tempfile::tempdir().unwrap();
+        let t = track();
+        let audio = root.path().join(&t.rel_path);
+        fs::create_dir_all(audio.parent().unwrap()).unwrap();
+        fs::write(&audio, b"test").unwrap();
+        fs::write(audio.with_extension("lrc"), "[00:04.00]Local line").unwrap();
+        let mirror = portable_lyrics_path(root.path(), &t.rel_path).unwrap();
+        fs::create_dir_all(mirror.parent().unwrap()).unwrap();
+        fs::write(mirror, "[00:05.00]Mirror").unwrap();
+        let service = LyricsService::with_base_url("http://127.0.0.1:1").unwrap();
+        service
+            .set_sources(LyricSources {
+                order: vec![LyricsSource::Portable, LyricsSource::Sidecar],
+                online: false,
+            })
+            .unwrap();
+        assert_eq!(
+            service
+                .resolve(root.path(), &t, true)
+                .unwrap()
+                .document
+                .unwrap()
+                .source,
+            LyricsSource::Portable
+        );
+        assert_eq!(
+            service
+                .find_local(root.path(), &t, "local line", false)
+                .as_deref(),
+            Some("Local line")
+        );
+        service
+            .set_sources(LyricSources {
+                order: vec![],
+                online: false,
+            })
+            .unwrap();
+        assert!(service
+            .resolve(root.path(), &t, true)
+            .unwrap()
+            .document
+            .is_none());
+        assert!(service
+            .choose_candidate(root.path(), &t, 12345)
+            .unwrap_err()
+            .contains("off"));
     }
 
     #[test]

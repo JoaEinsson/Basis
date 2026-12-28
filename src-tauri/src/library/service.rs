@@ -31,7 +31,14 @@ pub fn open_library(
     probe_writable_root(&canonical_root)?;
 
     let manifest = ensure_layout(&canonical_root)?;
-    ensure_workspace(&canonical_root)?;
+    // A bad workspace must not disable playback. Mutations still validate it strictly.
+    if !canonical_root
+        .join(".musiclib/workspace.json")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        ensure_workspace(&canonical_root)?;
+    }
     let manifest_path = resolve_inside_root(&canonical_root, ".musiclib/manifest.json")?;
     if !manifest_path.is_file() {
         return Err("Basis could not create the portable library manifest".to_owned());
@@ -80,14 +87,15 @@ pub fn restore_recent_library(app: &AppHandle) -> Result<(), String> {
         .app_cache_dir()
         .map_err(|error| format!("Could not resolve Basis application cache: {error}"))?;
     let state = app.state::<AppState>();
-    for root in recent_library_roots(&app_data_dir)? {
-        let Ok(active) = open_library(root, &app_data_dir, &app_cache_dir) else {
-            continue;
-        };
+    if let Some(root) = recent_library_roots(&app_data_dir)?.into_iter().next() {
+        // The drive may be unmounted, or another drive may occupy the path.
+        if !root.join(".musiclib/manifest.json").is_file() {
+            return Err("The saved music folder is unavailable".into());
+        }
+        let active = open_library(root, &app_data_dir, &app_cache_dir)?;
         state.set_active_library(active)?;
         let generation = state.begin_scan()?;
         start_scan(app.clone(), state.inner().clone(), generation);
-        break;
     }
     Ok(())
 }
@@ -143,6 +151,31 @@ mod tests {
     };
 
     use super::open_library;
+
+    #[test]
+    fn newer_workspace_keeps_library_readable_and_rejects_workspace_writes() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("music");
+        fs::create_dir(&root).unwrap();
+        ensure_layout(&root).unwrap();
+        let p = root.join(".musiclib/workspace.json");
+        let mut workspace = ensure_workspace(&root).unwrap();
+        workspace.schema_version = 99;
+        let bytes = serde_json::to_vec(&workspace).unwrap();
+        fs::write(&p, &bytes).unwrap();
+        open_library(
+            root.clone(),
+            &d.path().join("data"),
+            &d.path().join("cache"),
+        )
+        .unwrap();
+        assert!(!crate::portable::views::load_navigation(&root)
+            .unwrap()
+            .warnings
+            .is_empty());
+        assert!(crate::portable::views::set_pinned_views(&root, vec![]).is_err());
+        assert_eq!(fs::read(p).unwrap(), bytes);
+    }
 
     #[test]
     fn missing_library_can_be_reopened_after_the_folder_returns() {

@@ -1,3 +1,5 @@
+import { message } from "../lib/i18n";
+import { tr, viewTitle } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlbumGrid } from "../components/library/AlbumGrid";
@@ -30,15 +32,17 @@ export function Home() {
   if (library === null) {
     return (
       <section className="page quiet-state">
-        <p className="page-kicker">Home</p>
-        <h1>Your library starts with a folder.</h1>
-        <p>Basis indexes music in place and never reorganizes your files.</p>
+        <p className="page-kicker">{tr("Home")}</p>
+        <h1>{tr("Your library starts with a folder.")}</h1>
+        <p>
+          {tr("Basis indexes music in place and never reorganizes your files.")}
+        </p>
         <button
           type="button"
           disabled={choosingLibrary}
           onClick={() => void chooseLibrary()}
         >
-          {choosingLibrary ? "Opening…" : "Add music folder"}
+          {choosingLibrary ? tr("Opening…") : tr("Add music folder")}
         </button>
       </section>
     );
@@ -51,7 +55,7 @@ export function Home() {
   return (
     <section className="page home-page" aria-labelledby="home-title">
       <h1 id="home-title" className="sr-only">
-        Home
+        {tr("Home")}
       </h1>
       {sections.map((view) => (
         <HomeSection
@@ -103,7 +107,7 @@ function HomeSection({
           setError(
             cause instanceof Error
               ? cause.message
-              : `${view.name} could not load.`,
+              : message("{0} could not load.", viewTitle(view)),
           );
         }
       })
@@ -126,25 +130,25 @@ function HomeSection({
   return (
     <section className="home-section" aria-labelledby={`home-${view.id}`}>
       <div className="section-heading">
-        <h2 id={`home-${view.id}`}>{view.name}</h2>
+        <h2 id={`home-${view.id}`}>{viewTitle(view)}</h2>
         <button
           type="button"
           className="text-action"
           onClick={() => navigate(`/views/${encodeURIComponent(view.id)}`)}
         >
-          View all
+          {tr("View all")}
         </button>
       </div>
       {loading && tracks.length === 0 && albums.length === 0 && (
         <div className="home-section-loading">
-          <Skeleton label={`Loading ${view.name}`} />
-          <Skeleton label={`Loading ${view.name}`} />
-          <Skeleton label={`Loading ${view.name}`} />
+          <Skeleton label={message("Loading {0}", viewTitle(view))} />
+          <Skeleton label={message("Loading {0}", viewTitle(view))} />
+          <Skeleton label={message("Loading {0}", viewTitle(view))} />
         </div>
       )}
       {error && (
         <LocalErrorState
-          title={`${view.name} could not be loaded`}
+          title={message("{0} could not be loaded", viewTitle(view))}
           onRetry={() => setRetryRevision((value) => value + 1)}
         >
           <p>{error}</p>
@@ -153,10 +157,10 @@ function HomeSection({
       {!loading && !error && tracks.length === 0 && albums.length === 0 && (
         <p className="quiet-inline-state">
           {recentAlbums
-            ? "No albums yet"
+            ? tr("No albums yet")
             : view.id === "builtin:favorites"
-              ? "No favorites yet"
-              : "No recent plays"}
+              ? tr("No favorites yet")
+              : tr("No recent plays")}
         </p>
       )}
       {albums.length > 0 && <AlbumGrid albums={albums} />}

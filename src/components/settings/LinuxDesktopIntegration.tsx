@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { MonitorDown, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
@@ -53,7 +54,9 @@ export function LinuxDesktopIntegration() {
     >
       <div className="settings-section-heading">
         <div>
-          <h2 id="linux-integration-title">Linux desktop integration</h2>
+          <h2 id="linux-integration-title">
+            {tr("Linux desktop integration")}
+          </h2>
         </div>
         {state.installed ? (
           <Button
@@ -61,11 +64,11 @@ export function LinuxDesktopIntegration() {
             onClick={() =>
               void change(
                 installLinuxDesktopIntegration,
-                "Could not refresh desktop integration.",
+                tr("Could not refresh desktop integration."),
               )
             }
           >
-            <RefreshCw aria-hidden="true" size={16} /> Refresh
+            <RefreshCw aria-hidden="true" size={16} /> {tr("Refresh")}
           </Button>
         ) : (
           <Button
@@ -74,11 +77,11 @@ export function LinuxDesktopIntegration() {
             onClick={() =>
               void change(
                 installLinuxDesktopIntegration,
-                "Could not install desktop integration.",
+                tr("Could not install desktop integration."),
               )
             }
           >
-            <MonitorDown aria-hidden="true" size={16} /> Install
+            <MonitorDown aria-hidden="true" size={16} /> {tr("Install")}
           </Button>
         )}
       </div>
@@ -86,8 +89,10 @@ export function LinuxDesktopIntegration() {
       {!state.installed && !state.canInstall ? (
         <p className="update-secondary">
           {state.pathConflict
-            ? "A file already uses the desktop integration path. It was not changed."
-            : "Open the AppImage directly to enable installation."}
+            ? tr(
+                "A file already uses the desktop integration path. It was not changed.",
+              )
+            : tr("Open the AppImage directly to enable installation.")}
         </p>
       ) : null}
       {error && (
@@ -103,7 +108,7 @@ export function LinuxDesktopIntegration() {
           </div>
           {state.desktopEntryPath && (
             <div>
-              <dt>Launcher</dt>
+              <dt>{tr("Launcher")}</dt>
               <dd>{state.desktopEntryPath}</dd>
             </div>
           )}
@@ -115,7 +120,8 @@ export function LinuxDesktopIntegration() {
           disabled={busy}
           onClick={() => setConfirmingRemoval(true)}
         >
-          <Trash2 aria-hidden="true" size={16} /> Remove desktop integration
+          <Trash2 aria-hidden="true" size={16} />{" "}
+          {tr("Remove desktop integration")}
         </Button>
       )}
 
@@ -126,10 +132,14 @@ export function LinuxDesktopIntegration() {
           dismissible={!busy}
           onClose={() => setConfirmingRemoval(false)}
         >
-          <h2 id="remove-integration-title">Remove desktop integration?</h2>
-          <p>Removes the installed AppImage, launcher, and icon.</p>
+          <h2 id="remove-integration-title">
+            {tr("Remove desktop integration?")}
+          </h2>
+          <p>{tr("Removes the installed AppImage, launcher, and icon.")}</p>
           <DialogActions>
-            <Button onClick={() => setConfirmingRemoval(false)}>Cancel</Button>
+            <Button onClick={() => setConfirmingRemoval(false)}>
+              {tr("Cancel")}
+            </Button>
             <Button
               variant="destructive"
               disabled={busy}
@@ -137,11 +147,11 @@ export function LinuxDesktopIntegration() {
                 setConfirmingRemoval(false);
                 void change(
                   removeLinuxDesktopIntegration,
-                  "Could not remove desktop integration.",
+                  tr("Could not remove desktop integration."),
                 );
               }}
             >
-              Remove
+              {tr("Remove")}
             </Button>
           </DialogActions>
         </Dialog>

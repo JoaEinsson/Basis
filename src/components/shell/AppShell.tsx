@@ -1,3 +1,5 @@
+import { tr, viewTitle } from "../../lib/i18n";
+import { MetadataEditor } from "../library/MetadataEditor";
 import {
   ArrowLeft,
   ArrowRight,
@@ -75,10 +77,12 @@ export function AppShell() {
   const [library, setLibrary] = useState<LibrarySummary | null>(null);
   const [scan, setScan] = useState<LibraryScanEvent | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
-  const [{ views, pinned }, setCatalog] = useState<NavigationCatalog>({
-    views: [],
-    pinned: [],
-  });
+  const [{ views, pinned, warnings: viewWarnings }, setCatalog] =
+    useState<NavigationCatalog>({
+      views: [],
+      pinned: [],
+      warnings: [],
+    });
   const [choosingLibrary, setChoosingLibrary] = useState(false);
   const canvasRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -116,7 +120,7 @@ export function AppShell() {
             setLibraryError(
               cause instanceof Error
                 ? cause.message
-                : "Views could not reload.",
+                : tr("Views could not reload."),
             );
           }
         });
@@ -161,12 +165,12 @@ export function AppShell() {
         if (libraryResult.status === "fulfilled") {
           setLibrary(libraryResult.value);
         } else {
-          setLibraryError("Could not restore the music folder.");
+          setLibraryError(tr("Could not restore the music folder."));
         }
         if (viewResult.status === "fulfilled") {
           setCatalog(viewResult.value);
         } else if (viewResult.status === "rejected") {
-          setLibraryError("Could not load library navigation.");
+          setLibraryError(tr("Could not load library navigation."));
         }
       },
     );
@@ -199,7 +203,11 @@ export function AppShell() {
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
-      if (event.defaultPrevented) return;
+      if (
+        event.defaultPrevented ||
+        document.querySelector('[aria-modal="true"]')
+      )
+        return;
       const editable = isEditable(event.target);
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -255,7 +263,7 @@ export function AppShell() {
       setLibraryError(
         error instanceof Error
           ? error.message
-          : "Basis could not open the selected music folder.",
+          : tr("Basis could not open the selected music folder."),
       );
     } finally {
       setChoosingLibrary(false);
@@ -268,6 +276,7 @@ export function AppShell() {
       scan,
       libraryError,
       views,
+      viewWarnings,
       choosingLibrary,
       chooseLibrary,
       refreshViews,
@@ -282,6 +291,7 @@ export function AppShell() {
       pinned,
       scan,
       views,
+      viewWarnings,
     ],
   );
   const pinnedViews = navigationItems(views, pinned, !!library).filter(
@@ -307,26 +317,26 @@ export function AppShell() {
                   <Link
                     className="brand-lockup"
                     to="/home"
-                    aria-label="Basis library"
+                    aria-label={tr("Basis library")}
                   >
                     <BasisMark />
                     <span>Basis</span>
                   </Link>
                   <div
                     className="history-controls"
-                    aria-label="Navigation history"
+                    aria-label={tr("Navigation history")}
                   >
-                    <Tooltip label="Back">
+                    <Tooltip label={tr("Back")}>
                       <IconButton
-                        aria-label="Back"
+                        aria-label={tr("Back")}
                         onClick={() => navigate(-1)}
                       >
                         <ArrowLeft aria-hidden="true" size={18} />
                       </IconButton>
                     </Tooltip>
-                    <Tooltip label="Forward">
+                    <Tooltip label={tr("Forward")}>
                       <IconButton
-                        aria-label="Forward"
+                        aria-label={tr("Forward")}
                         onClick={() => navigate(1)}
                       >
                         <ArrowRight aria-hidden="true" size={18} />
@@ -343,16 +353,16 @@ export function AppShell() {
                     <div className="toolbar-actions">
                       {indexing && (
                         <InlineStatus className="inline-scan-status">
-                          Indexing {scan.progress.indexed} of{" "}
+                          {tr("Indexing")} {scan.progress.indexed} {tr("of")}{" "}
                           {scan.progress.discovered}
                         </InlineStatus>
                       )}
                       {endInsights && (
-                        <Tooltip label="Insights">
+                        <Tooltip label={tr("Insights")}>
                           <NavLink
                             className="toolbar-insights"
                             to="/insights"
-                            aria-label="Insights"
+                            aria-label={tr("Insights")}
                           >
                             <ChartNoAxesColumn aria-hidden="true" size={19} />
                           </NavLink>
@@ -365,7 +375,9 @@ export function AppShell() {
                         <Search aria-hidden="true" size={18} />
                         {searchActive ? (
                           <label className="toolbar-search-field">
-                            <span className="sr-only">Search library</span>
+                            <span className="sr-only">
+                              {tr("Search library")}
+                            </span>
                             <SearchInput
                               ref={searchInputRef}
                               value={searchParams.get("q") ?? ""}
@@ -380,7 +392,7 @@ export function AppShell() {
                                   },
                                 );
                               }}
-                              placeholder="Search library"
+                              placeholder={tr("Search library")}
                             />
                             <kbd>Esc</kbd>
                           </label>
@@ -388,14 +400,17 @@ export function AppShell() {
                           <button
                             className="toolbar-search-trigger"
                             type="button"
-                            aria-label="Search"
+                            aria-label={tr("Search")}
                             onClick={() => navigate("/search")}
                           >
-                            <span>Search</span>
+                            <span>{tr("Search")}</span>
                           </button>
                         )}
                       </div>
-                      <ToolbarMenu ariaLabel="Application menu" align="end">
+                      <ToolbarMenu
+                        ariaLabel={tr("Application menu")}
+                        align="end"
+                      >
                         {(close) => (
                           <>
                             <MenuItem
@@ -404,8 +419,8 @@ export function AppShell() {
                                 setPaletteOpen(true);
                               }}
                             >
-                              <Command aria-hidden="true" size={16} /> Command
-                              palette
+                              <Command aria-hidden="true" size={16} />{" "}
+                              {tr("Command palette")}
                               <kbd>Ctrl K</kbd>
                             </MenuItem>
                             <MenuItem
@@ -417,10 +432,10 @@ export function AppShell() {
                             >
                               <FolderOpen aria-hidden="true" size={16} />
                               {choosingLibrary
-                                ? "Opening…"
+                                ? tr("Opening…")
                                 : library
-                                  ? "Change music folder…"
-                                  : "Add music folder…"}
+                                  ? tr("Change music folder…")
+                                  : tr("Add music folder…")}
                             </MenuItem>
                             <MenuItem
                               onClick={() => {
@@ -429,7 +444,7 @@ export function AppShell() {
                               }}
                             >
                               <Settings2 aria-hidden="true" size={16} />{" "}
-                              Settings
+                              {tr("Settings")}
                             </MenuItem>
                             {library &&
                               destinations
@@ -463,7 +478,7 @@ export function AppShell() {
                           disabled={choosingLibrary}
                           onClick={() => void chooseLibrary()}
                         >
-                          Choose folder
+                          {tr("Choose folder")}
                         </button>
                       </div>
                     )}
@@ -479,6 +494,7 @@ export function AppShell() {
                 </div>
                 <PlayerBar />
                 <CommandPalette />
+                <MetadataEditor />
               </div>
             </DesktopPresentation>
           </DesktopProvider>
@@ -529,7 +545,7 @@ function PinnedNavigation({
     <nav
       ref={navigationRef}
       className="primary-navigation"
-      aria-label="Library Views"
+      aria-label={tr("Library Views")}
       data-has-active={activeIndex >= 0 || undefined}
       style={
         {
@@ -553,23 +569,26 @@ function PinnedNavigation({
                 ? "toolbar-insights"
                 : undefined
           }
-          aria-label={view.name}
-          title={view.name}
+          aria-label={viewTitle(view)}
+          title={viewTitle(view)}
         >
           {view.id === "builtin:insights" ? (
             <ChartNoAxesColumn aria-hidden="true" size={19} />
           ) : view.id === "builtin:playlists" ? (
             <>
               <ListMusic aria-hidden="true" size={18} />
-              <span>{view.name}</span>
+              <span>{viewTitle(view)}</span>
             </>
           ) : (
-            view.name
+            viewTitle(view)
           )}
         </NavLink>
       ))}
       {overflowViews.length > 0 && (
-        <ToolbarMenu active={overflowActive} ariaLabel="More library Views">
+        <ToolbarMenu
+          active={overflowActive}
+          ariaLabel={tr("More library Views")}
+        >
           {(close) => (
             <>
               {overflowViews.map((view) => (
@@ -581,7 +600,7 @@ function PinnedNavigation({
                     onNavigate(viewPath(view.id));
                   }}
                 >
-                  {view.name}
+                  {viewTitle(view)}
                 </MenuItem>
               ))}
             </>

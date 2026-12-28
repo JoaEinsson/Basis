@@ -82,18 +82,22 @@ pub fn linux_desktop_integration_status(
 
 #[tauri::command]
 #[specta::specta]
-pub fn linux_desktop_integration_install(
+pub async fn linux_desktop_integration_install(
     app: tauri::AppHandle,
 ) -> Result<LinuxDesktopIntegration, String> {
-    linux_desktop_integration_install_impl(&app)
+    tauri::async_runtime::spawn_blocking(move || linux_desktop_integration_install_impl(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn linux_desktop_integration_remove(
+pub async fn linux_desktop_integration_remove(
     app: tauri::AppHandle,
 ) -> Result<LinuxDesktopIntegration, String> {
-    linux_desktop_integration_remove_impl(&app)
+    tauri::async_runtime::spawn_blocking(move || linux_desktop_integration_remove_impl(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(target_os = "linux")]
@@ -104,6 +108,12 @@ struct LinuxIntegrationPaths {
     icon: std::path::PathBuf,
 }
 
+#[cfg(target_os = "linux")]
+impl LinuxIntegrationPaths {
+    fn has_link(&self) -> bool {
+        self.executable.is_symlink() || self.desktop_entry.is_symlink() || self.icon.is_symlink()
+    }
+}
 #[cfg(target_os = "linux")]
 fn linux_paths(app: &tauri::AppHandle) -> Result<LinuxIntegrationPaths, String> {
     let home = app
@@ -135,10 +145,11 @@ fn integration_dto(paths: &LinuxIntegrationPaths) -> LinuxDesktopIntegration {
     let source_is_destination = source
         .as_ref()
         .is_some_and(|source| same_path(source, &paths.executable));
-    let path_conflict = !managed
-        && ((paths.executable.exists() && !source_is_destination)
-            || paths.desktop_entry.exists()
-            || paths.icon.exists());
+    let path_conflict = paths.has_link()
+        || !managed
+            && ((paths.executable.exists() && !source_is_destination)
+                || paths.desktop_entry.exists()
+                || paths.icon.exists());
     let source_available = source.is_some() || (managed && paths.executable.is_file());
     LinuxDesktopIntegration {
         supported: true,
@@ -180,10 +191,11 @@ fn linux_desktop_integration_install_impl(
     let source_is_destination = source
         .as_ref()
         .is_some_and(|source| same_path(source, &paths.executable));
-    if !managed
-        && ((paths.executable.exists() && !source_is_destination)
-            || paths.desktop_entry.exists()
-            || paths.icon.exists())
+    if paths.has_link()
+        || !managed
+            && ((paths.executable.exists() && !source_is_destination)
+                || paths.desktop_entry.exists()
+                || paths.icon.exists())
     {
         return Err(
             "Desktop integration files already exist. Move or remove them before installing."
@@ -231,10 +243,11 @@ fn linux_desktop_integration_remove_impl(
     app: &tauri::AppHandle,
 ) -> Result<LinuxDesktopIntegration, String> {
     let paths = linux_paths(app)?;
-    if !integration_is_managed(&paths) {
+    if paths.has_link() || !integration_is_managed(&paths) {
         return Err("No Basis-managed desktop integration was found.".to_string());
     }
     crate::desktop::startup::sync_install(&paths.executable, false).map_err(|e| e.to_string())?;
+    crate::desktop::files::remove_managed_open_with(app, &paths.executable)?;
     // Keep the ownership marker until last so an interrupted removal can be retried safely.
     for path in [&paths.executable, &paths.icon, &paths.desktop_entry] {
         if path.is_file() {
@@ -272,44 +285,21 @@ fn atomic_copy(source: &std::path::Path, destination: &std::path::Path) -> Resul
         .ok_or_else(|| "Could not resolve the integration folder.".to_string())?;
     std::fs::create_dir_all(parent)
         .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
-    let temporary = destination.with_extension(format!("tmp-{}", std::process::id()));
-    let result = (|| {
-        std::fs::copy(source, &temporary)
-            .map_err(|error| format!("Could not install Basis.AppImage: {error}"))?;
-        std::fs::rename(&temporary, destination)
-            .map_err(|error| format!("Could not replace Basis.AppImage: {error}"))?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result
+    use std::os::unix::fs::PermissionsExt;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    let mut input = std::fs::File::open(source).map_err(|e| e.to_string())?;
+    std::io::copy(&mut input, &mut temporary).map_err(|e| e.to_string())?;
+    temporary
+        .as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| e.to_string())?;
+    temporary.as_file().sync_all().map_err(|e| e.to_string())?;
+    temporary.persist(destination).map_err(|e| e.to_string())?;
+    Ok(())
 }
-
 #[cfg(target_os = "linux")]
 pub(crate) fn atomic_write(destination: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write;
-
-    let parent = destination
-        .parent()
-        .ok_or_else(|| "Could not resolve the integration folder.".to_string())?;
-    std::fs::create_dir_all(parent)
-        .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
-    let temporary = destination.with_extension(format!("tmp-{}", std::process::id()));
-    let result = (|| {
-        let mut file = std::fs::File::create(&temporary)
-            .map_err(|error| format!("Could not create {}: {error}", temporary.display()))?;
-        file.write_all(bytes)
-            .and_then(|_| file.sync_all())
-            .map_err(|error| format!("Could not write {}: {error}", temporary.display()))?;
-        std::fs::rename(&temporary, destination)
-            .map_err(|error| format!("Could not replace {}: {error}", destination.display()))?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result
+    crate::portable::workspace::write_atomic_bytes(destination, bytes)
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -317,7 +307,7 @@ fn desktop_entry(executable: &std::path::Path) -> String {
     let exec = quote_desktop_exec(executable);
     let try_exec = escape_desktop_string(&executable.to_string_lossy());
     format!(
-        "[Desktop Entry]\nType=Application\nName=Basis\nComment=Local-first music player\nExec={exec}\nTryExec={try_exec}\nIcon=basis\nTerminal=false\nCategories=AudioVideo;Audio;Player;\nStartupWMClass=Basis\nX-Basis-Managed=true\n"
+        "[Desktop Entry]\nType=Application\nName=Basis\nComment=Local music player\nComment[pt_BR]=Reprodutor de músicas locais\nKeywords=Music;Audio;Player;\nKeywords[pt_BR]=Música;Áudio;Reprodutor;\nExec={exec}\nTryExec={try_exec}\nIcon=basis\nTerminal=false\nCategories=AudioVideo;Audio;Player;\nStartupWMClass=Basis\nX-Basis-Managed=true\n"
     )
 }
 
@@ -387,5 +377,6 @@ mod tests {
         assert!(entry.contains("TryExec=/home/Basis\\sUser/.local/bin/Basis.AppImage"));
         assert!(!entry.contains(env!("CARGO_PKG_VERSION")));
         assert!(entry.contains("Icon=basis"));
+        assert!(entry.contains("Comment[pt_BR]="));
     }
 }

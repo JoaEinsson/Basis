@@ -151,3 +151,39 @@ WSL Ubuntu verified the sampler with a parent and child and produced 300
 inotify events for 100 reads. The read filter retained none and write and
 rename events remained observable. This does not exercise a packaged WebKitGTK
 session, the notebook HDD, or the KDE audio stack.
+
+## 0.9.0 synthetic catalog
+
+Run `cargo test --manifest-path src-tauri/Cargo.toml --lib measure_large_catalogs -- --ignored --nocapture --test-threads=1`.
+One local Windows debug run, generated metadata only. Milliseconds, with
+warm reopen including schema checks and the row count. These are single
+samples of the index, excluding audio decoding and WebView startup.
+
+| Tracks | Album projection | Global search | Warm reopen |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 43.6 | 7.9 | 2.5 |
+| 10,000 | 402.9 | 40.7 | 2.6 |
+| 50,000 | 2056.8 | 181.7 | 3.4 |
+| 100,000 | 3954.1 | 345.8 | 4.4 |
+
+## 0.16.0 resource checks
+
+Run `cargo test --manifest-path src-tauri/Cargo.toml --lib measure_ -- --ignored --nocapture --test-threads=1`.
+A Windows debug run included catalog growth, repeated artwork, generated WAV
+scans and history projection. The four tests took 121.29 s together. The test
+process used 74.1 CPU seconds and peaked at 88.4 MiB working set. These figures
+exclude the desktop shell, WebView and playback. Builds were running on the
+same machine. Repeat on the target machine before comparing releases.
+
+| Tracks | Album projection (ms) | Global search (ms) | Warm reopen (ms) |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 82.4 | 9.3 | 3.1 |
+| 10,000 | 419.8 | 43.4 | 2.8 |
+| 50,000 | 2298.2 | 197.4 | 3.4 |
+| 100,000 | 4608.2 | 388.7 | 4.5 |
+
+Indexing 500 WAV files took 702 ms initially and 76 and 79 ms on unchanged
+runs. The large catalog uses generated rows, so its projection time excludes
+file decoding. Projection and search were slower in this sample than in the
+0.9.0 sample. Repeat under controlled load before attributing the difference
+to a particular change.

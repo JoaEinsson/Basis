@@ -12,7 +12,16 @@ const displays = JSON.parse(
 const license = await readFile("LICENSE", "utf8");
 const cargo = await readFile("src-tauri/Cargo.toml", "utf8");
 const cargoLock = await readFile("src-tauri/Cargo.lock", "utf8");
-const workflow = await readFile(".github/workflows/release.yml", "utf8");
+const releaseWorkflow = await readFile(".github/workflows/release.yml", "utf8");
+const quality = await readFile(".github/workflows/quality.yml", "utf8");
+if (
+  !releaseWorkflow.includes("uses: ./.github/workflows/quality.yml") ||
+  !releaseWorkflow.includes("needs: quality") ||
+  !quality.includes("workflow_call:") ||
+  !quality.includes("pull_request:")
+)
+  throw new Error("Release must require the shared quality workflow");
+const workflow = releaseWorkflow + "\n" + quality;
 const appImageValidator = await readFile(
   "scripts/validate-appimage.sh",
   "utf8",
@@ -213,10 +222,13 @@ for (const requiredWorkflowText of [
 }
 for (const forbiddenBundledLibrary of [
   "libEGL.so",
-  "libGLES.so",
+  "libGLES*.so",
   "libwayland-",
 ]) {
-  if (!appImageValidator.includes(forbiddenBundledLibrary)) {
+  if (
+    !appImageValidator.includes(forbiddenBundledLibrary) ||
+    !appImageRepacker.includes(forbiddenBundledLibrary)
+  ) {
     errors.push(`AppImage validation is missing ${forbiddenBundledLibrary}`);
   }
 }

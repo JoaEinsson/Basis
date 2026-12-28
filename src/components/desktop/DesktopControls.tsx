@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import {
   ArrowUpRight,
   Clock3,
@@ -33,7 +34,11 @@ import {
   RangeInput,
   TextInput,
 } from "../ui";
-import { revealTrack, trackDestinations } from "../../lib/tauri";
+import {
+  openDropTarget,
+  revealTrack,
+  trackDestinations,
+} from "../../lib/tauri";
 import type { TrackDestinations } from "../../lib/types";
 import { useDesktop } from "./DesktopContext";
 
@@ -62,7 +67,16 @@ export function DesktopMenuItems({ close }: { close: () => void }) {
         }}
       >
         <FolderOpen size={16} aria-hidden="true" />
-        Open files…
+        {tr("Open files…")}
+      </MenuItem>
+      <MenuItem
+        onClick={() => {
+          close();
+          void openDropTarget().catch((e) => window.alert(String(e)));
+        }}
+      >
+        <FolderOpen size={16} aria-hidden="true" />
+        {tr("Drop files or folders…")}
       </MenuItem>
       <MenuItem
         onClick={() => {
@@ -71,7 +85,7 @@ export function DesktopMenuItems({ close }: { close: () => void }) {
         }}
       >
         <Minimize2 size={16} aria-hidden="true" />
-        Mini-player
+        {tr("Mini-player")}
       </MenuItem>
       <MenuItem
         onClick={() => {
@@ -80,7 +94,7 @@ export function DesktopMenuItems({ close }: { close: () => void }) {
         }}
       >
         <Clock3 size={16} aria-hidden="true" />
-        Sleep timer…
+        {tr("Sleep timer…")}
       </MenuItem>
       <MenuItem
         onClick={() => {
@@ -89,7 +103,7 @@ export function DesktopMenuItems({ close }: { close: () => void }) {
         }}
       >
         <History size={16} aria-hidden="true" />
-        Listening history
+        {tr("Listening history")}
       </MenuItem>
     </>
   );
@@ -101,15 +115,15 @@ export function DesktopTransportTools() {
     <>
       <IconButton
         data-desktop-mini
-        aria-label="Open mini-player"
-        title="Mini-player"
+        aria-label={tr("Open mini-player")}
+        title={tr("Mini-player")}
         onClick={() => void desktop.mini(true)}
       >
         <Minimize2 size={18} />
       </IconButton>
       <IconButton
-        aria-label="Sleep timer"
-        title="Sleep timer"
+        aria-label={tr("Sleep timer")}
+        title={tr("Sleep timer")}
         data-active={!!desktop.state.sleepDeadlineMs || undefined}
         onClick={() => desktop.setTimerOpen(true)}
       >
@@ -127,9 +141,11 @@ function MiniPlayer() {
 
   const t = s?.currentTrack?.track;
   const playing = s?.status === "playing";
-  const title = t ? displayTrackTitle(t.title, t.relPath) : "No track selected";
+  const title = t
+    ? displayTrackTitle(t.title, t.relPath)
+    : tr("No track selected");
   return (
-    <main className="mini-player" aria-label="Mini-player">
+    <main className="mini-player" aria-label={tr("Mini-player")}>
       <header className="mini-toolbar">
         <span
           className="mini-drag"
@@ -141,7 +157,7 @@ function MiniPlayer() {
           Basis
         </span>
         <IconButton
-          aria-label="Keep mini-player on top"
+          aria-label={tr("Keep mini-player on top")}
           aria-pressed={desktop.state.preferences.miniAlwaysOnTop}
           onClick={() =>
             void desktop.preferences({
@@ -154,19 +170,19 @@ function MiniPlayer() {
         </IconButton>
         <IconButton
           data-mini-restore
-          aria-label="Restore full player"
+          aria-label={tr("Restore full player")}
           onClick={() => void desktop.mini(false)}
         >
           <Maximize2 size={15} />
         </IconButton>
         <IconButton
-          aria-label="Minimize"
+          aria-label={tr("Minimize")}
           onClick={() => void currentWindowAdapter.minimize()}
         >
           <Minus size={15} />
         </IconButton>
         <IconButton
-          aria-label="Close"
+          aria-label={tr("Close")}
           onClick={() => void currentWindowAdapter.close()}
         >
           <X size={15} />
@@ -176,7 +192,7 @@ function MiniPlayer() {
         <button
           className="mini-artwork-button"
           type="button"
-          aria-label="Open Now Playing"
+          aria-label={tr("Open Now Playing")}
           onClick={() =>
             void desktop.mini(false).then((ok) => {
               if (ok) navigate("/now-playing");
@@ -195,7 +211,7 @@ function MiniPlayer() {
           {t?.artist && <span>{t.artist}</span>}
           <div className="mini-transport">
             <IconButton
-              aria-label="Previous track"
+              aria-label={tr("Previous track")}
               disabled={!t}
               onClick={() => void player.previous()}
             >
@@ -203,28 +219,28 @@ function MiniPlayer() {
             </IconButton>
             <IconButton
               className="primary-transport"
-              aria-label={playing ? "Pause" : "Play"}
+              aria-label={playing ? tr("Pause") : tr("Play")}
               disabled={!t || s?.status === "loading"}
               onClick={() => void (playing ? player.pause() : player.resume())}
             >
               {playing ? <Pause size={20} /> : <Play size={20} />}
             </IconButton>
             <IconButton
-              aria-label="Next track"
+              aria-label={tr("Next track")}
               disabled={!t}
               onClick={() => void player.next()}
             >
               <SkipForward size={19} />
             </IconButton>
             <IconButton
-              aria-label={s?.muted ? "Unmute" : "Mute"}
+              aria-label={s?.muted ? tr("Unmute") : tr("Mute")}
               disabled={!t}
               onClick={() => void player.setMuted(!s?.muted)}
             >
               {s?.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
             </IconButton>
             <IconButton
-              aria-label="Sleep timer"
+              aria-label={tr("Sleep timer")}
               onClick={() => desktop.setTimerOpen(true)}
             >
               <Clock3 size={16} />
@@ -260,7 +276,7 @@ function MiniTimeline() {
     <div className="mini-timeline">
       <span>{formatDuration(seek ?? position)}</span>
       <RangeInput
-        aria-label="Playback position"
+        aria-label={tr("Playback position")}
         min={0}
         max={Math.max(s?.durationMs ?? 0, 1)}
         step={250}
@@ -297,8 +313,8 @@ export function CurrentTrackMenu() {
   return (
     <>
       <IconButton
-        aria-label="Current track actions"
-        title="Current track actions"
+        aria-label={tr("Current track actions")}
+        title={tr("Current track actions")}
         aria-haspopup="menu"
         aria-expanded={position !== null}
         onClick={(e) => {
@@ -314,7 +330,7 @@ export function CurrentTrackMenu() {
       </IconButton>
       {position && (
         <MenuSurface
-          ariaLabel="Current track actions"
+          ariaLabel={tr("Current track actions")}
           align="end"
           position={position}
           onClose={() => setPosition(null)}
@@ -323,13 +339,13 @@ export function CurrentTrackMenu() {
             disabled={!dest?.albumKey}
             onClick={() => void go(`/albums/${dest?.albumKey}`)}
           >
-            Go to album
+            {tr("Go to album")}
           </MenuItem>
           <MenuItem
             disabled={!dest?.artistKey}
             onClick={() => void go(`/artists/${dest?.artistKey}`)}
           >
-            Go to artist
+            {tr("Go to artist")}
           </MenuItem>
           <MenuItem
             disabled={!dest}
@@ -339,7 +355,7 @@ export function CurrentTrackMenu() {
               )
             }
           >
-            Go to folder
+            {tr("Go to folder")}
           </MenuItem>
           <MenuItem
             onClick={() => {
@@ -348,7 +364,7 @@ export function CurrentTrackMenu() {
             }}
           >
             <ArrowUpRight size={16} />
-            Show in file manager
+            {tr("Show in file manager")}
           </MenuItem>
           {error && (
             <p role="alert" className="inline-error">
@@ -403,12 +419,14 @@ export function DesktopOverlays() {
       )}
       {desktop.timerOpen && (
         <Dialog
-          ariaLabel="Sleep timer"
+          ariaLabel={tr("Sleep timer")}
           onClose={() => desktop.setTimerOpen(false)}
         >
-          <h2>Sleep timer</h2>
+          <h2>{tr("Sleep timer")}</h2>
           {desktop.state.sleepDeadlineMs && (
-            <p role="status">Pausing in {formatDuration(remaining)}</p>
+            <p role="status">
+              {tr("Pausing in")} {formatDuration(remaining)}
+            </p>
           )}
           <div className="desktop-action-row">
             {[15, 30, 60, 90].map((n) => (
@@ -422,7 +440,7 @@ export function DesktopOverlays() {
             ))}
           </div>
           <label className="desktop-field">
-            Minutes
+            {tr("Minutes")}
             <TextInput
               type="number"
               min={1}
@@ -437,10 +455,12 @@ export function DesktopOverlays() {
                 disabled={desktop.busy}
                 onClick={() => void desktop.timer(null)}
               >
-                Cancel timer
+                {tr("Cancel timer")}
               </Button>
             )}
-            <Button onClick={() => desktop.setTimerOpen(false)}>Close</Button>
+            <Button onClick={() => desktop.setTimerOpen(false)}>
+              {tr("Close")}
+            </Button>
             <Button
               variant="primary"
               disabled={
@@ -455,17 +475,17 @@ export function DesktopOverlays() {
                 })
               }
             >
-              Start timer
+              {tr("Start timer")}
             </Button>
           </DialogActions>
         </Dialog>
       )}
       {r && (
         <Dialog
-          ariaLabel="Open audio files"
+          ariaLabel={tr("Open audio files")}
           onClose={() => void desktop.dismissFiles()}
         >
-          <h2>Open audio files</h2>
+          <h2>{tr("Open audio files")}</h2>
           <div className="desktop-file-review">
             {r.tracks.map((t, i) => (
               <p key={`${t.id}-${i}`}>
@@ -475,8 +495,12 @@ export function DesktopOverlays() {
             ))}
             {r.unavailable.length > 0 && (
               <>
-                <h3>Unavailable in this library</h3>
-                <p>Choose their music folder, then refresh after indexing.</p>
+                <h3>{tr("Unavailable in this library")}</h3>
+                <p>
+                  {tr(
+                    "Choose their music folder, then refresh after indexing.",
+                  )}
+                </p>
                 {r.unavailable.map((p, i) => (
                   <p key={i}>{p}</p>
                 ))}
@@ -484,26 +508,30 @@ export function DesktopOverlays() {
             )}
           </div>
           <DialogActions>
-            <Button onClick={() => void desktop.dismissFiles()}>Cancel</Button>
+            <Button onClick={() => void desktop.dismissFiles()}>
+              {tr("Cancel")}
+            </Button>
             <Button
               disabled={library.choosingLibrary}
               onClick={() => void library.chooseLibrary()}
             >
-              Choose music folder…
+              {tr("Choose music folder…")}
             </Button>
-            <Button onClick={() => void desktop.refreshFiles()}>Refresh</Button>
+            <Button onClick={() => void desktop.refreshFiles()}>
+              {tr("Refresh")}
+            </Button>
             <Button
               disabled={!r.tracks.length}
               onClick={() => void play("append")}
             >
-              Add to queue
+              {tr("Add to queue")}
             </Button>
             <Button
               variant="primary"
               disabled={!r.tracks.length}
               onClick={() => void play("replace")}
             >
-              Play
+              {tr("Play")}
             </Button>
           </DialogActions>
         </Dialog>

@@ -1,3 +1,6 @@
+import { tr } from "../../lib/i18n";
+import { revealTrack } from "../../lib/tauri";
+import { openEditor } from "../../lib/metadata";
 import type { TrackDto } from "../../lib/types";
 import { MenuItem, MenuSurface } from "../ui";
 
@@ -39,47 +42,62 @@ export function TrackActionMenu({
   return (
     <MenuSurface
       className="track-context-menu"
-      ariaLabel="Track selection actions"
+      ariaLabel={tr("Track selection actions")}
       position={position}
       onClose={onClose}
     >
       {onPlayTrack && (
         <MenuItem onClick={() => action(() => onPlayTrack(track))}>
-          Play now
+          {tr("Play now")}
         </MenuItem>
       )}
       {onPlayNext && (
         <MenuItem onClick={() => action(() => onPlayNext(track))}>
-          Play next
+          {tr("Play next")}
         </MenuItem>
       )}
       {onAddToQueue && (
         <MenuItem onClick={() => action(() => onAddToQueue(track))}>
-          Add to queue
+          {tr("Add to queue")}
         </MenuItem>
       )}
       {onAddToPlaylist && (
         <MenuItem onClick={() => action(() => onAddToPlaylist(track))}>
-          Add to playlist
+          {tr("Add to playlist")}
         </MenuItem>
       )}
       {onFavorite && (
         <MenuItem
           onClick={() => action(() => onFavorite(track, !track.favorite))}
         >
-          {track.favorite ? "Remove from Favorites" : "Add to Favorites"}
+          {track.favorite
+            ? tr("Remove from Favorites")
+            : tr("Add to Favorites")}
         </MenuItem>
       )}
       {onSelectOnly && (
         <MenuItem onClick={() => action(() => onSelectOnly(track))}>
-          Select only this track
+          {tr("Select only this track")}
         </MenuItem>
       )}
       {onClearSelection && (
         <MenuItem onClick={() => action(onClearSelection)}>
-          Clear selection
+          {tr("Clear selection")}
         </MenuItem>
       )}
+      <MenuItem onClick={() => action(() => openEditor([track.id]))}>
+        {tr("Edit details")}
+      </MenuItem>
+      <MenuItem
+        onClick={() =>
+          action(
+            () =>
+              void revealTrack(track.id).catch((e) => window.alert(String(e))),
+          )
+        }
+      >
+        {tr("Show in folder")}
+      </MenuItem>
     </MenuSurface>
   );
 }

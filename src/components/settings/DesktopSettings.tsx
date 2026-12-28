@@ -1,3 +1,5 @@
+import { message } from "../../lib/i18n";
+import { tr } from "../../lib/i18n";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Toggle, TextInput } from "../ui";
@@ -44,10 +46,10 @@ export function DesktopSettings() {
   if (!desktop.ready)
     return (
       <section className="settings-section" id="settings-desktop">
-        <h2>Desktop and playback</h2>
-        <p role="status">{desktop.error ?? "Loading desktop settings…"}</p>
+        <h2>{tr("Desktop and playback")}</h2>
+        <p role="status">{desktop.error ?? tr("Loading desktop settings…")}</p>
         {desktop.error && (
-          <Button onClick={() => void desktop.reload()}>Retry</Button>
+          <Button onClick={() => void desktop.reload()}>{tr("Retry")}</Button>
         )}
       </section>
     );
@@ -85,10 +87,10 @@ export function DesktopSettings() {
     >
       <div className="settings-section-heading">
         <div>
-          <h2 id="desktop-settings-title">Desktop and playback</h2>
+          <h2 id="desktop-settings-title">{tr("Desktop and playback")}</h2>
         </div>
         <Button onClick={() => void desktop.mini(true)}>
-          Open mini-player
+          {tr("Open mini-player")}
         </Button>
       </div>
       <Toggle
@@ -102,7 +104,7 @@ export function DesktopSettings() {
           })
         }
       >
-        Restore saved playback position
+        {tr("Restore saved playback position")}
       </Toggle>
       <Toggle
         className="desktop-checkbox"
@@ -115,7 +117,7 @@ export function DesktopSettings() {
           })
         }
       >
-        Keep mini-player on top
+        {tr("Keep mini-player on top")}
       </Toggle>
       <Toggle
         className="desktop-checkbox"
@@ -128,7 +130,7 @@ export function DesktopSettings() {
           })
         }
       >
-        Show track notifications
+        {tr("Show track notifications")}
       </Toggle>
       <Toggle
         className="desktop-checkbox"
@@ -141,7 +143,7 @@ export function DesktopSettings() {
           })
         }
       >
-        Minimize to system tray
+        {tr("Minimize to system tray")}
       </Toggle>
       {startup !== null && (
         <Toggle
@@ -157,25 +159,25 @@ export function DesktopSettings() {
               .finally(() => setRegistering(false));
           }}
         >
-          Start Basis at login
+          {tr("Start Basis at login")}
         </Toggle>
       )}
       {registration?.supported && (
         <div className="settings-section-heading">
-          <h3>Open With</h3>
+          <h3>{tr("Open With")}</h3>
           <Button
             disabled={registering}
             onClick={() => void register(!registration.registered)}
           >
             {registration.registered
-              ? "Remove from Open With"
-              : "Add to Open With"}
+              ? tr("Remove from Open With")
+              : tr("Add to Open With")}
           </Button>
         </div>
       )}
       <div className="settings-section-heading">
         <div>
-          <h3>Keyboard shortcuts</h3>
+          <h3>{tr("Keyboard shortcuts")}</h3>
         </div>
         <Button
           disabled={desktop.busy}
@@ -187,7 +189,7 @@ export function DesktopSettings() {
             });
           }}
         >
-          Reset shortcuts
+          {tr("Reset shortcuts")}
         </Button>
       </div>
       <div className="desktop-shortcuts">
@@ -198,7 +200,7 @@ export function DesktopSettings() {
             </label>
             <TextInput
               id={`shortcut-${b.action}`}
-              aria-label={`${SHORTCUT_LABELS[b.action]} shortcut`}
+              aria-label={message("{0} shortcut", SHORTCUT_LABELS[b.action])}
               readOnly
               value={displayChord(b.chord)}
               disabled={desktop.busy}
@@ -216,8 +218,11 @@ export function DesktopSettings() {
               }}
             />
             <Button
-              title="Clear shortcut"
-              aria-label={`Clear ${SHORTCUT_LABELS[b.action]} shortcut`}
+              title={tr("Clear shortcut")}
+              aria-label={message(
+                "Clear {0} shortcut",
+                SHORTCUT_LABELS[b.action],
+              )}
               disabled={desktop.busy || !b.chord}
               onClick={() => bind(b.action, "")}
             >

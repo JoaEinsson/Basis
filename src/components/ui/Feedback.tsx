@@ -1,4 +1,5 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import { tr } from "../../lib/i18n";
+import type { ReactNode, ComponentPropsWithRef } from "react";
 import { Button } from "./Button";
 import { cx } from "./utils";
 
@@ -9,13 +10,13 @@ export function Divider() {
 export function ScrollRegion({
   className,
   ...props
-}: HTMLAttributes<HTMLDivElement>) {
+}: ComponentPropsWithRef<"div">) {
   return <div className={cx("ui-scroll-region", className)} {...props} />;
 }
 
 export function Skeleton({
   className,
-  label = "Loading",
+  label = tr("Loading"),
 }: {
   className?: string;
   label?: string;
@@ -101,7 +102,7 @@ export function EmptyState({
 export function LocalErrorState({
   children,
   onRetry,
-  title = "Something went wrong",
+  title = tr("Something went wrong"),
 }: {
   children: ReactNode;
   onRetry?: () => void;
@@ -113,7 +114,7 @@ export function LocalErrorState({
       <div>{children}</div>
       {onRetry && (
         <Button variant="text" onClick={onRetry}>
-          Try again
+          {tr("Try again")}
         </Button>
       )}
     </section>

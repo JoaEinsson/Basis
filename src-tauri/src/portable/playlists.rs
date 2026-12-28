@@ -4,9 +4,12 @@ use uuid::Uuid;
 
 use crate::domain::playlist::{Playlist, PlaylistCatalog, PlaylistDraft};
 
-use super::{manifest::MUSICLIB_DIRECTORY, workspace::write_atomic_json};
+use super::{
+    manifest::MUSICLIB_DIRECTORY,
+    workspace::{read_json, write_bounded_json},
+};
 
-const MAX_PLAYLIST_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_PLAYLIST_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub fn load_playlists(root: &Path) -> Result<PlaylistCatalog, String> {
     let directory = playlist_directory(root);
@@ -32,23 +35,7 @@ pub fn load_playlists(root: &Path) -> Result<PlaylistCatalog, String> {
                 .and_then(|name| name.to_str())
                 .unwrap_or("<invalid filename>")
         );
-        let result = (|| -> Result<Playlist, String> {
-            let metadata = fs::metadata(&path)
-                .map_err(|error| format!("Could not inspect {relative}: {error}"))?;
-            if metadata.len() > MAX_PLAYLIST_FILE_BYTES {
-                return Err(format!("{relative} exceeds the safety limit"));
-            }
-            let contents = fs::read_to_string(&path)
-                .map_err(|error| format!("Could not read {relative}: {error}"))?;
-            let mut playlist: Playlist = serde_json::from_str(&contents)
-                .map_err(|error| format!("{relative} is invalid: {error}"))?;
-            playlist.normalize_and_validate()?;
-            let expected = playlist.id().to_string();
-            if path.file_stem().and_then(|stem| stem.to_str()) != Some(expected.as_str()) {
-                return Err(format!("{relative} filename does not match its ID"));
-            }
-            Ok(playlist)
-        })();
+        let result = read_playlist(&path, &relative);
         match result {
             Ok(playlist) => playlists.push(playlist),
             Err(error) => warnings.push(error),
@@ -66,6 +53,18 @@ pub fn load_playlists(root: &Path) -> Result<PlaylistCatalog, String> {
     })
 }
 
+fn read_playlist(path: &Path, name: &str) -> Result<Playlist, String> {
+    let mut playlist: Playlist = read_json(path, name, MAX_PLAYLIST_FILE_BYTES)?;
+    playlist
+        .normalize_and_validate()
+        .map_err(|e| format!("{name}: {e}"))?;
+    let expected = playlist.id().to_string();
+    if path.file_stem().and_then(|stem| stem.to_str()) != Some(expected.as_str()) {
+        return Err(format!("{name} filename does not match its ID"));
+    }
+    Ok(playlist)
+}
+
 pub fn create_playlist(root: &Path, draft: PlaylistDraft) -> Result<Playlist, String> {
     let mut playlist = Playlist::from_draft(Uuid::new_v4(), draft);
     playlist.normalize_and_validate()?;
@@ -74,13 +73,18 @@ pub fn create_playlist(root: &Path, draft: PlaylistDraft) -> Result<Playlist, St
 
 pub fn save_playlist(root: &Path, mut playlist: Playlist) -> Result<Playlist, String> {
     playlist.normalize_and_validate()?;
-    write_atomic_json(&playlist_path(root, playlist.id()), &playlist)?;
+    let path = playlist_path(root, playlist.id());
+    if path.try_exists().map_err(|e| e.to_string())? {
+        read_playlist(&path, "playlist")?;
+    }
+    write_bounded_json(&path, &playlist, MAX_PLAYLIST_FILE_BYTES)?;
     Ok(playlist)
 }
 
 pub fn delete_playlist(root: &Path, id: Uuid) -> Result<(), String> {
     let path = playlist_path(root, id);
-    if path.exists() {
+    if path.try_exists().map_err(|e| e.to_string())? {
+        read_playlist(&path, "playlist")?;
         fs::remove_file(&path)
             .map_err(|error| format!("Could not delete playlist {id}: {error}"))?;
     }
@@ -88,12 +92,7 @@ pub fn delete_playlist(root: &Path, id: Uuid) -> Result<(), String> {
 }
 
 pub fn find_playlist(root: &Path, id: Uuid) -> Result<Playlist, String> {
-    let catalog = load_playlists(root)?;
-    catalog
-        .playlists
-        .into_iter()
-        .find(|playlist| playlist.id() == id)
-        .ok_or_else(|| format!("Playlist {id} does not exist or is unavailable"))
+    read_playlist(&playlist_path(root, id), "playlist")
 }
 
 fn playlist_directory(root: &Path) -> std::path::PathBuf {
@@ -119,6 +118,35 @@ mod tests {
     use super::{create_playlist, delete_playlist, load_playlists, save_playlist};
 
     #[test]
+    fn maximum_playlist_can_be_reopened_after_saving() {
+        let d = tempfile::tempdir().unwrap();
+        let item = StaticPlaylistItem {
+            cue_ms: None,
+            path: "Artist/Album/01 - Song.m4a".into(),
+            hint: hint(),
+        };
+        let playlist = create_playlist(
+            d.path(),
+            PlaylistDraft::Static {
+                name: "Long".into(),
+                items: vec![item; 50_000],
+            },
+        )
+        .unwrap();
+        let path = super::playlist_path(d.path(), playlist.id());
+        assert!(fs::metadata(&path).unwrap().len() > 8 * 1024 * 1024);
+        let Playlist::Static { items, .. } = super::find_playlist(d.path(), playlist.id()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(items.len(), 50_000);
+        fs::write(&path, "{}").unwrap();
+        assert!(delete_playlist(d.path(), playlist.id()).is_err());
+        assert!(save_playlist(d.path(), playlist).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"{}");
+    }
+
+    #[test]
     fn static_and_smart_playlists_roundtrip_with_only_portable_paths() {
         let root = std::env::temp_dir().join(format!("basis-playlists-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
@@ -129,6 +157,7 @@ mod tests {
             PlaylistDraft::Static {
                 name: "Night Driving".to_owned(),
                 items: vec![StaticPlaylistItem {
+                    cue_ms: None,
                     path: "Artist\\Album\\01 - Song.m4a".to_owned(),
                     hint: hint(),
                 }],

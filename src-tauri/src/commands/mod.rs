@@ -1,8 +1,10 @@
 pub mod app;
 pub mod desktop;
+pub mod enrichment;
 pub mod library;
 pub mod listening;
 pub mod lyrics;
+pub mod metadata;
 pub mod player;
 pub mod playlists;
 pub mod query;

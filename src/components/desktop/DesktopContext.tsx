@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import {
   createContext,
   useCallback,
@@ -103,7 +104,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
   const perform = useCallback(
     async (action: () => Promise<DesktopState>) => {
       if (!ready) {
-        setError("Desktop settings are still loading.");
+        setError(tr("Desktop settings are still loading."));
         return false;
       }
       setBusy(true);
@@ -302,5 +303,5 @@ export function useDesktop() {
 function message(e: unknown) {
   return e instanceof Error
     ? e.message
-    : "Desktop action could not be completed.";
+    : tr("Desktop action could not be completed.");
 }

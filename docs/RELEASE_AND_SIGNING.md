@@ -48,6 +48,7 @@ src-tauri/tauri.conf.json                 # Basis ID, updater, public key, endpo
 src-tauri/capabilities/default.json       # minimum plugin permissions
 src-tauri/src/updater/...                 # local policy/state when needed
 src/components/settings/UpdatePanel.tsx  # check/consent/progress/error
+.github/workflows/quality.yml             # branch pushes, PRs and release prerequisite
 .github/workflows/release.yml             # NSIS/AppImage matrix + signing/release
 scripts/ or package scripts               # repeatable local validation
 ```
@@ -139,12 +140,13 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 After reviewing the diff, commit and create exactly the matching stable tag:
 
 ```powershell
+$version = (Get-Content -Raw package.json | ConvertFrom-Json).version
 git add .
 git diff --cached --stat
-git commit -m "feat: add desktop tools and prepare v0.5.0"
+git commit -m "feat: prepare Basis v$version"
 git push origin main
-git tag -a v0.5.0 -m "Basis v0.5.0"
-git push origin v0.5.0
+git tag -a "v$version" -m "Basis v$version"
+git push origin "v$version"
 ```
 
 The tag is the only release trigger. `release:validate` rejects a tag whose
@@ -251,3 +253,19 @@ Record only IDs/versions/results, never key material.
 - update failure was tested during playback and did not interrupt audio;
 - Maintainer documentation covers secret names and release steps. Public notes
   contain only changes relevant to users.
+
+## Linux distribution review for 0.16.0
+
+Keep the signed x86-64 AppImage and opt-in XDG integration. On Arch/KDE,
+test install, replacement, relaunch and removal with an unrelated desktop
+entry present. Check startup and Open With registrations, user data, icons
+and the stable executable path. The repack step drops nested Wayland/EGL
+client libraries before signing. Run the AppImage validator on that output.
+
+Defer Flatpak distribution. A prototype must demonstrate persistent access
+to the chosen music folder, writes under `.musiclib/`, recursive watching
+after restart, audio output, MPRIS, Secret Service and optional Discord IPC.
+Use the [Flatpak sandbox and portal guidance](https://docs.flatpak.org/en/latest/sandbox-permissions.html)
+when scoping permissions. Test these against a confined build without broad
+host access. A Flatpak would need package-managed updates and its own release
+pipeline. Keep it separate from the AppImage updater manifest.

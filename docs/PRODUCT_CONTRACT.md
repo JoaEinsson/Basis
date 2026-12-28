@@ -31,6 +31,10 @@ here before implementation; listing it in the roadmap does not silently change i
 - Validate paths and all external metadata, artwork, lyrics, playlists, and
   themes. Reject traversal and unsupported schemas safely. Do not overwrite
   invalid/newer portable data. Portable writes are validated and atomic.
+- From 0.10, explicit edits are portable, reversible display overrides. A batch
+  applies to the selected paths, including when correcting a common album.
+  The underlying tags and recording identity used by saved lyrics and notes
+  stay intact. Imported artwork is decoded and re-encoded before storage.
 - Preserve original track credits. Album grouping prefers album-artist metadata;
   the narrow, corroborated featured-credit normalization in D89 changes identity
   projection only. Do not split arbitrary `/` or `&` credits or merge ambiguous releases.
@@ -40,6 +44,17 @@ here before implementation; listing it in the roadmap does not silently change i
 - No telemetry, cloud-account requirement, or Syncthing-specific conflict policy.
   Any future online metadata enrichment is opt-in, outside the scanner, and
   requires explicit acceptance of suggestions. No silent network-driven identity changes.
+
+### Optional listening integrations (0.13)
+
+- Last.fm, ListenBrainz and Discord are device-local and disconnected by
+  default. Only explicit per-service connections enable sharing. Store API
+  secrets and account tokens only in the operating-system credential store.
+- Private listening pauses external sharing and retries, leaving local listening
+  history intact. Never submit past library events on connection. Exclusions
+  apply to artist names and folder prefixes. Never transmit local paths.
+- Disconnect clears the service's unsent activity and local credentials.
+  Favorite mirroring is separately opt-in and applies to new actions only.
 
 ## Playback, lyrics, and interface
 
@@ -69,6 +84,10 @@ here before implementation; listing it in the roadmap does not silently change i
   independently where appropriate. Manual hiding centers artwork; explicit
   instrumental results temporarily do so without overwriting the preference.
   Missing/error lyrics are not instrumental.
+- From 0.12, user edits and saved selections still take priority. The device
+  can reorder or disable local sources and disable LRCLIB network requests.
+  Remote lookup remains a fallback after local sources. A requested search of
+  stored lyrics stays offline and ignores provider caches.
 - LRCLIB retrieval, semantic evaluation, and selection remain separate. Prefer
   valid synchronized lyrics for the correct recording, not merely the first
   result. Live/remix/acoustic mismatches must not win on availability. Keep safe
@@ -86,7 +105,7 @@ here before implementation; listing it in the roadmap does not silently change i
 ## Identity and distribution
 
 - Basis; executable `basis`; application ID `io.github.joaeinsson.basis`;
-  repository `JoaEinsson/Basis`; Apache-2.0. The interface remains English-only.
+  repository `JoaEinsson/Basis`; Apache-2.0. Starting with 0.16, the interface supports English and Brazilian Portuguese. Follow the system language by default, with a device-local preference and English fallback. Preserve authored names, paths, lyrics, query syntax and portable data across languages.
 - Supported release targets are Windows x86_64 and Linux x86_64. AMD64 also
   supports Intel x86-64 processors; it is not an AMD-only build.
 - Preserve signed stable-channel updates, strictly newer stable SemVer checks,
@@ -98,6 +117,14 @@ here before implementation; listing it in the roadmap does not silently change i
   side effect of launching an AppImage. Preserve its stable path through updates.
 - Follow [RELEASE_AND_SIGNING.md](RELEASE_AND_SIGNING.md) for supported bundles,
   validation, signing, publication, and native smoke tests.
+
+## 0.14 playback decisions
+
+Audio settings are device-local. Gapless is the default. An overlap replaces
+the handoff for two eligible tracks with known durations. Speed changes also
+change pitch. Bypass restores unity speed and disables processing without
+forgetting settings or changing volume, mute or output. Changing the output
+pauses the player. Recovering from output loss requires explicit Play.
 
 ## V1.2 scoped decisions (2026-09-07)
 

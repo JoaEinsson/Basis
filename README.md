@@ -34,16 +34,19 @@ index keeps those operations fast while user-authored state remains portable.
 - **One flexible View Engine.** Combine free text, structured filters, sorting,
   grouping, columns, density, and Grid/List/Table representations, then save the
   result as a custom view.
-- **Real desktop playback.** Queue, play/pause, seek, volume, next/previous,
-  shuffle, repeat, session restore, media keys, and gapless priming when the
-  audio path supports it.
-- **Desktop tools.** Mini-player, sleep timer, configurable shortcuts, listening
-  history, optional track notifications, and explicit Open With registration.
-- **Static and smart playlists.** Playlist definitions use portable relative
-  paths or queries; the playback queue remains a separate transient concept.
-- **Synchronized lyrics.** Resolve lyrics through LRCLIB with conservative
-  matching, synchronized seeking, offline sidecars, and explicit review for
-  ambiguous candidates.
+- **Playback.** Select an output, set ReplayGain, adjust a ten-band EQ and
+  choose gapless playback or crossfade. Speed changes also change pitch.
+  Save up to three local queue sessions and restore them paused.
+- **Desktop tools.** Mini-player, sleep timer, media keys, optional notifications,
+  custom shortcuts, tray controls and Open With registration.
+- **Organization.** Rate and label tracks, compare duplicates and review listening
+  reports. Import UTF-8 M3U/M3U8 or CUE files for tracks in your library.
+  Export playlists as M3U8. CUE chapters play through the rest of the recording.
+- **Metadata.** Edit tracks or albums, apply batch changes and undo edits.
+  Review MusicBrainz and Cover Art Archive suggestions before applying them.
+  Edits and artwork live in the portable library alongside your originals.
+- **Lyrics.** Choose sources, search local text, import and export LRC,
+  adjust line and word timing, edit translations or open floating lyrics.
 - **Data-driven themes.** Paper, Nocturne, and artwork-adaptive Chromatic share
   the same versioned token system. Custom themes can be edited, imported,
   exported, and carried with the library.
@@ -51,8 +54,13 @@ index keeps those operations fast while user-authored state remains portable.
   per-device events that can rebuild the local projection.
 - **Live library updates.** A recursive watcher incrementally reflects added,
   changed, or removed music and externally synchronized portable data.
-- **No telemetry.** Browsing and playback work offline. Network access is
-  limited to requested LRCLIB resolution and signed update checks.
+- **Languages.** Follow your system or choose English or Brazilian Portuguese
+  in Settings → Appearance.
+- **Optional connections.** Share plays with Last.fm or ListenBrainz and
+  show your current track on Discord. Browsing and playback work offline.
+
+[Home](assets/screenshots/home.png) · [Now Playing](assets/screenshots/now-playing.png) · [Audio settings](assets/screenshots/audio.png)
+— Brazilian Portuguese previews with a synthetic library.
 
 ## Supported platforms and audio
 
@@ -62,8 +70,8 @@ index keeps those operations fast while user-authored state remains portable.
 | Linux x86-64 | AppImage |
 
 The tested codec targets are MP3, FLAC, AAC/M4A, ALAC/M4A, Ogg Vorbis, WAV,
-and Opus. Basis currently uses the system default audio output device. macOS is
-not an initial release target.
+and Opus. In Settings → Audio, follow the system default or choose a specific
+output device.
 
 ## Install
 
@@ -155,8 +163,16 @@ In-app playback and desktop shortcuts can be changed in Settings.
   untrusted input and pass through bounded Rust-side parsing and validation.
 - The webview has a restrictive content security policy and a minimal Tauri
   capability set.
-- LRCLIB is contacted when lyrics are requested, or for the next queued track
-  if optional prefetch is enabled. Resolved lyrics can be reused offline.
+- LRCLIB uses track information to find lyrics. Disable online lyrics in
+  Settings → Lyrics. Prefetch for the next queued track is optional.
+- MusicBrainz receives search terms when you look up metadata. Artwork
+  requests use the selected release ID. Local editing works offline.
+- In Settings → Connections, use a personal Last.fm application key and
+  secret, a ListenBrainz user token or a Discord application ID. Account
+  secrets stay in the device credential store. Connected services may receive
+  track details and timestamps. Private listening stops new submissions and
+  pauses retries. It does not erase earlier activity or local history.
+  See [account setup and exclusions](docs/ARCHITECTURE.md#device-connections-013).
 - Update checks use the signed stable channel on this repository. Signature
   verification is never bypassed after a network failure.
 
@@ -247,15 +263,10 @@ The main engineering references are:
 
 ## Project status and scope
 
-The MVP and P0–P8 are historical baselines. Published `0.4.0` adds desktop media
-controls, queue actions, manual LRCLIB selection, per-track lyric timing, and
-optional next-track prefetch. The `0.5.0` source release candidate adds everyday
-desktop tools; full packaged native checks remain open. See the
-[release notes](docs/releases/0.5.0.md) and [current evidence](docs/STATUS.md).
-Current non-goals
-include EQ/DSP, exclusive or verified bit-perfect output, manual output-device
-selection, cloud accounts, automatic metadata enrichment, word-by-word lyrics,
-and recommendation radio.
+The current source targets 0.16.0. See the [roadmap](docs/ROADMAP.md),
+[verification status](docs/STATUS.md) and [release notes](docs/releases/0.16.0.md).
+The [latest published build](https://github.com/JoaEinsson/Basis/releases/latest)
+may differ from the source tree.
 
 ## Contributing
 

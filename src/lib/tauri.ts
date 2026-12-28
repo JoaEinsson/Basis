@@ -1,3 +1,4 @@
+import { tr as translateError } from "./i18n";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { libraryCache, queryGroup } from "./libraryCache";
 import { commands, events } from "./bindings";
@@ -148,6 +149,10 @@ export async function chooseLibraryRoot(): Promise<LibrarySummary | null> {
   const result = unwrapResult(await commands.libraryChooseRoot());
   if (result) libraryCache.invalidate();
   return result;
+}
+
+export async function rebuildLibrary() {
+  unwrapResult(await commands.libraryRebuild());
 }
 
 export async function getLibraryStatus(): Promise<LibrarySummary | null> {
@@ -392,9 +397,15 @@ export async function playCollection(
   trackIds: string[],
   startTrackId: string,
   mode: QueueInsertMode = "replace",
+  startIndex: number | null = null,
+  cueMs: number | null = null,
 ): Promise<PlayerSnapshot> {
   return unwrapResult(
-    await commands.playerPlayCollection(trackIds, startTrackId, mode),
+    await commands.playerPlayCollection(
+      trackIds,
+      { trackId: startTrackId, index: startIndex, cueMs },
+      mode,
+    ),
   );
 }
 
@@ -420,10 +431,8 @@ export async function previousTrack(): Promise<PlayerSnapshot> {
   return unwrapResult(await commands.playerPrevious());
 }
 
-export async function setPlaybackVolume(
-  volume: number,
-): Promise<PlayerSnapshot> {
-  return unwrapResult(await commands.playerSetVolume(volume));
+export async function setPlaybackVolume(volume: number): Promise<void> {
+  unwrapResult(await commands.playerSetVolume(volume));
 }
 
 export async function setPlaybackShuffle(
@@ -552,7 +561,73 @@ function unwrapResult<T>(
       },
 ): T {
   if (result.status === "error") {
-    throw new Error(result.error);
+    throw new Error(translateError(result.error));
   }
   return result.data;
+}
+
+export const metadataApi = {
+  lookup: async (query: import("./bindings").MetadataQuery, refresh = false) =>
+    unwrapResult(await commands.metadataLookup(query, refresh)),
+  lookupCover: async (release: string) =>
+    unwrapResult(await commands.metadataLookupCover(release)),
+  read: async (ids: string[]) => unwrapResult(await commands.metadataRead(ids)),
+  cover: async () => unwrapResult(await commands.metadataCover()),
+  save: async (
+    rows: import("./bindings").EditedTrack[],
+    revision: string | null,
+    undo = false,
+  ) => {
+    const result = unwrapResult(
+      await commands.metadataApply(
+        rows.map(({ id, changes }) => ({ id, changes })),
+        revision,
+        undo,
+      ),
+    );
+    libraryCache.invalidate();
+    return result;
+  },
+};
+
+export async function setLyricSources(
+  sources: import("./bindings").LyricSources,
+) {
+  return unwrapResult(await commands.lyricsSources(sources));
+}
+export async function findLocalLyrics(
+  query: string,
+  after: string | null,
+  embedded: boolean,
+) {
+  return unwrapResult(await commands.lyricsFindLocal(query, after, embedded));
+}
+export async function previewLyrics(id: number) {
+  return unwrapResult(await commands.lyricsPreview(id));
+}
+
+export async function integrationAction(
+  request: import("./bindings").IntegrationAction,
+) {
+  return unwrapResult(await commands.integrationsAction(request));
+}
+
+export async function playerSound(settings: import("./bindings").Sound | null) {
+  return unwrapResult(await commands.playerSound(settings));
+}
+
+export async function exchangePlaylist(id: string | null) {
+  const result = unwrapResult(await commands.playlistExchange(id));
+  if (result && !id) libraryCache.invalidate(["search"]);
+  return result;
+}
+export async function choosePlaylistTrack() {
+  return unwrapResult(await commands.playlistRelink());
+}
+export async function changeQueue(action: import("./bindings").QueueAction) {
+  return unwrapResult(await commands.playerQueueAction(action));
+}
+
+export async function openDropTarget() {
+  return unwrapResult(await commands.desktopDropTarget());
 }

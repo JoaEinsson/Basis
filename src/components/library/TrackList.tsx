@@ -1,3 +1,5 @@
+import { message } from "../../lib/i18n";
+import { tr } from "../../lib/i18n";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AudioLines, MoreHorizontal } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -115,7 +117,7 @@ export function TrackList({
       ref={scrollRef}
       role="listbox"
       aria-multiselectable={Boolean(onSelectionChange)}
-      aria-label="Tracks"
+      aria-label={tr("Tracks")}
     >
       <div
         className="track-list-virtual"
@@ -134,7 +136,7 @@ export function TrackList({
                   transform: "translateY(" + virtualRow.start + "px)",
                 }}
               >
-                Disc {-index}
+                {tr("Disc")} {-index}
               </h3>
             );
           const track = tracks[index];
@@ -143,7 +145,7 @@ export function TrackList({
           const subtitle = [
             visibleFields.includes("artist") &&
               track.artist !== albumArtist &&
-              (track.artist ?? "Unknown artist"),
+              (track.artist ?? tr("Unknown artist")),
             visibleFields.includes("year") && track.year,
             visibleFields.includes("genre") && track.genres.join(", "),
             visibleFields.includes("codec") && track.codec?.toUpperCase(),
@@ -226,7 +228,7 @@ export function TrackList({
               >
                 <span className="track-index">
                   {isPlaying ? (
-                    <AudioLines aria-label="Now playing" size={16} />
+                    <AudioLines aria-label={tr("Now playing")} size={16} />
                   ) : albumArtist === undefined &&
                     density !== "compact" &&
                     track.artworkKey ? (
@@ -255,7 +257,7 @@ export function TrackList({
                 {albumArtist === undefined &&
                   visibleFields.includes("album") && (
                     <span className="track-album">
-                      {track.album ?? "Unknown album"}
+                      {track.album ?? tr("Unknown album")}
                     </span>
                   )}
                 {visibleFields.includes("duration") && (
@@ -272,7 +274,10 @@ export function TrackList({
                 <button
                   className="track-row-actions"
                   type="button"
-                  aria-label={`Actions for ${displayTrackTitle(track.title, track.relPath)}`}
+                  aria-label={message(
+                    "Actions for {0}",
+                    displayTrackTitle(track.title, track.relPath),
+                  )}
                   onClick={(event) => {
                     const bounds = event.currentTarget.getBoundingClientRect();
                     setContextMenu({

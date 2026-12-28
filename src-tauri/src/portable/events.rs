@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 
@@ -19,7 +19,75 @@ const MAX_EVENT_LINE_BYTES: usize = 256 * 1024;
 const MAX_EVENT_FILES: usize = 1_024;
 const MAX_EVENTS: usize = 2_000_000;
 
+// Keep every old segment immutable. UUID names remain readable by older Basis versions.
+fn writable_segment(root: &Path, device: Uuid, limit: u64) -> Result<Uuid, String> {
+    let directory = event_directory(root);
+    for index in 0..MAX_EVENT_FILES {
+        let id = if index == 0 {
+            device
+        } else {
+            Uuid::new_v5(&device, format!("basis-history-{index}").as_bytes())
+        };
+        let path = directory.join(format!("{id}.jsonl"));
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if directory.try_exists().map_err(|e| e.to_string())?
+                    && fs::read_dir(&directory)
+                        .map_err(|e| e.to_string())?
+                        .filter(|e| {
+                            e.as_ref().map_or(true, |e| {
+                                e.path().extension().is_some_and(|x| x == "jsonl")
+                            })
+                        })
+                        .take(MAX_EVENT_FILES)
+                        .count()
+                        >= MAX_EVENT_FILES
+                {
+                    return Err("History log limit reached".into());
+                }
+                return Ok(id);
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if !meta.is_file() {
+            return Err("Invalid history log".into());
+        }
+        if meta.len() >= limit {
+            continue;
+        }
+        if meta.len() == 0 {
+            return Ok(id);
+        }
+        let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut byte = [0];
+        f.seek(SeekFrom::End(-1))
+            .and_then(|_| f.read_exact(&mut byte))
+            .map_err(|e| e.to_string())?;
+        if byte[0] == b'\n' {
+            return Ok(id);
+        }
+    }
+    Err("History log limit reached".into())
+}
+
+fn next_segment(root: &Path, device: Uuid) -> Result<Uuid, String> {
+    writable_segment(
+        root,
+        device,
+        MAX_EVENT_FILE_BYTES - MAX_EVENT_LINE_BYTES as u64,
+    )
+}
+
 pub fn append_event(
+    root: &Path,
+    device_id: Uuid,
+    event: HistoryEvent,
+) -> Result<HistoryEvent, String> {
+    append_to(root, next_segment(root, device_id)?, event)
+}
+
+fn append_to(
     root: &Path,
     device_id: Uuid,
     mut event: HistoryEvent,
@@ -56,7 +124,9 @@ fn visit_events(
         .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
     let mut paths = fs::read_dir(&directory)
         .map_err(|error| format!("Could not read {}: {error}", directory.display()))?
-        .filter_map(Result::ok)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("Could not enumerate history: {e}"))?
+        .into_iter()
         .map(|entry| entry.path())
         .filter(|path| {
             path.extension()
@@ -87,38 +157,51 @@ fn visit_events(
             warnings.push(format!("Skipped {relative}: filename is not a device UUID"));
             continue;
         }
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                warnings.push(format!("Skipped {relative}: {error}"));
-                continue;
-            }
-        };
-        if metadata.len() > MAX_EVENT_FILE_BYTES {
-            warnings.push(format!("Skipped {relative}: file exceeds the safety limit"));
+        let metadata = fs::symlink_metadata(&path).map_err(|e| format!("{relative}: {e}"))?;
+        if !metadata.is_file() {
+            warnings.push(format!("Skipped {relative}: invalid file"));
             continue;
         }
-        let file = match fs::File::open(&path) {
-            Ok(file) => file,
-            Err(error) => {
-                warnings.push(format!("Skipped {relative}: {error}"));
-                continue;
+        // Recover pre-rotation logs without allocating an entire file or unbounded line.
+        if metadata.len() > 2 * MAX_EVENT_FILE_BYTES {
+            return Err(format!("{relative} exceeds the recovery limit"));
+        }
+        let file = fs::File::open(&path).map_err(|e| format!("{relative}: {e}"))?;
+        let mut reader = BufReader::new(file);
+        let mut line = Vec::new();
+        let mut line_number = 0;
+        loop {
+            line.clear();
+            let n = reader
+                .by_ref()
+                .take(MAX_EVENT_LINE_BYTES as u64 + 1)
+                .read_until(b'\n', &mut line)
+                .map_err(|e| format!("{relative}: {e}"))?;
+            if n == 0 {
+                break;
             }
-        };
-        for (line_index, line) in BufReader::new(file).split(b'\n').enumerate() {
+            line_number += 1;
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            } else if line.len() > MAX_EVENT_LINE_BYTES {
+                while !reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+                    let bytes = reader.fill_buf().map_err(|e| e.to_string())?;
+                    let end = bytes.iter().position(|&b| b == b'\n');
+                    let size = end.map_or(bytes.len(), |p| p + 1);
+                    reader.consume(size);
+                    if end.is_some() {
+                        break;
+                    }
+                }
+            }
+            if warnings.len() >= 1024 {
+                return Err("Too many invalid history entries".into());
+            }
             if count >= MAX_EVENTS {
                 return Err(format!(
                     "Portable history contains more than {MAX_EVENTS} events"
                 ));
             }
-            let line_number = line_index + 1;
-            let line = match line {
-                Ok(line) => line,
-                Err(error) => {
-                    warnings.push(format!("Skipped {relative}:{line_number}: {error}"));
-                    continue;
-                }
-            };
             if line.is_empty() {
                 continue;
             }
@@ -180,10 +263,14 @@ pub fn append_and_project(
     event: HistoryEvent,
 ) -> Result<HistoryEvent, String> {
     let mut sync = lock_history(database)?;
+    if sync.events >= MAX_EVENTS {
+        return Err("History event limit reached".into());
+    }
+    let device = next_segment(root, device)?;
     let path = event_directory(root).join(format!("{device}.jsonl"));
     let before = stamp(&path);
     let known = sync.own_log.take();
-    let event = append_event(root, device, event)?;
+    let event = append_to(root, device, event)?;
     let after = stamp(&path);
     let expected = before
         .map_or(0, |v| v.0)
@@ -209,16 +296,16 @@ pub fn append_and_project(
         let mut connection = database.connect()?;
         let ms = (order.0 / 1_000_000) as i64;
         let updated = match event.payload {
-            HistoryPayload::Seconds { .. } if event.event_type == HistoryEventType::Played => {
+            HistoryPayload::Seconds { seconds } if matches!(event.event_type,HistoryEventType::Played|HistoryEventType::Skipped) => { let skipped=event.event_type==HistoryEventType::Skipped;
                 let tx = connection.transaction().map_err(|e| e.to_string())?;
                 let added = tx
                     .execute(
-                        "INSERT OR IGNORE INTO indexed_plays(event_id,rel_path,played_at)
-                     VALUES(?1,?2,?3)",
-                        rusqlite::params![event.id.to_string(), relative, ms],
+                        "INSERT OR IGNORE INTO indexed_plays(event_id,rel_path,played_at,seconds,skipped)
+                     VALUES(?1,?2,?3,?4,?5)",
+                        rusqlite::params![event.id.to_string(),relative,ms,seconds,skipped],
                     )
                     .map_err(|e| e.to_string())?;
-                let n = if added == 1 {
+                let n=if added==1 && skipped{ if event.marks_recent(){ tx.execute("UPDATE tracks SET last_recent=MAX(COALESCE(last_recent,?1),?1) WHERE rel_path=?2",rusqlite::params![ms,relative]).map_err(|e|e.to_string())? }else{1} }else if added == 1 {
                     tx.execute("UPDATE tracks SET play_count=MIN(play_count+1,4294967295),
                         last_played=MAX(COALESCE(last_played,?1),?1),
                         last_recent=MAX(COALESCE(last_recent,?1),?1) WHERE rel_path=?2",
@@ -327,9 +414,9 @@ fn rebuild_locked(
             projection.last_recent = Some(projection.last_recent.unwrap_or(millis).max(millis));
         }
         match (event.event_type, event.payload) {
-            (HistoryEventType::Played, HistoryPayload::Seconds { .. }) => {
+            (HistoryEventType::Played, HistoryPayload::Seconds { seconds }) => {
                 projection.play_count = projection.play_count.saturating_add(1);
-                plays.insert(event.id, (path, millis));
+                plays.insert(event.id, (path, millis, seconds, false));
                 projection.last_played = Some(
                     projection
                         .last_played
@@ -347,10 +434,10 @@ fn rebuild_locked(
                     projection.favorite = value;
                 }
             }
-            (
-                HistoryEventType::Skipped | HistoryEventType::Recent,
-                HistoryPayload::Seconds { .. },
-            ) => {}
+            (HistoryEventType::Skipped, HistoryPayload::Seconds { seconds }) => {
+                plays.insert(event.id, (path, millis, seconds, true));
+            }
+            (HistoryEventType::Recent, HistoryPayload::Seconds { .. }) => {}
             _ => unreachable!("validated history event payload"),
         }
         Ok(())
@@ -385,6 +472,29 @@ mod tests {
     };
 
     use super::{append_event, rebuild_projection, visit_events};
+
+    #[test]
+    fn rotation_preserves_complete_lines_and_never_joins_a_torn_record() {
+        let root = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let event = event_at(
+            "2026-08-30T22:00:00Z",
+            HistoryEventType::Played,
+            HistoryPayload::Seconds { seconds: 150. },
+        );
+        append_event(root.path(), id, event.clone()).unwrap();
+        let p = super::event_directory(root.path()).join(format!("{id}.jsonl"));
+        let mut bytes = fs::read(&p).unwrap();
+        let second = super::writable_segment(root.path(), id, bytes.len() as u64).unwrap();
+        assert_ne!(second, id);
+        bytes.extend_from_slice(b"{bad");
+        fs::write(&p, &bytes).unwrap();
+        assert_eq!(super::next_segment(root.path(), id).unwrap(), second);
+        append_event(root.path(), id, event).unwrap();
+        assert_eq!(fs::read(p).unwrap(), bytes);
+        let (n, w) = visit_events(root.path(), |_, _| Ok(())).unwrap();
+        assert_eq!((n, w.len()), (2, 1));
+    }
 
     #[test]
     fn device_logs_are_append_only_and_rebuild_local_projection() {
@@ -646,6 +756,15 @@ mod tests {
         assert_eq!(recent()[0].last_recent, recent()[0].last_played);
         assert_eq!(report(ReportKind::History).total, 1);
         assert_eq!(report(ReportKind::Rankings).albums.len(), 1);
+        for _ in 0..2 {
+            let summary = report(ReportKind::Rankings).summary.unwrap();
+            assert_eq!(
+                (summary.plays, summary.skips, summary.discoveries),
+                (1, 2, 1)
+            );
+            assert!((summary.seconds - 102.999).abs() < 0.001);
+            rebuild_projection(root, &db).unwrap();
+        }
     }
 
     #[test]
@@ -751,6 +870,10 @@ mod tests {
 
     fn track(library_id: Uuid) -> IndexedTrack {
         IndexedTrack {
+            rating: None,
+            labels: None,
+            original_credit: None,
+            edit_stamp: None,
             id: Uuid::new_v5(&library_id, b"Artist/Album/01.flac"),
             album_key: album_key(
                 library_id,

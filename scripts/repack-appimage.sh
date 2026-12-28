@@ -32,18 +32,18 @@ trap 'rm -rf -- "$work_dir"' EXIT
 )
 appdir="$work_dir/squashfs-root"
 
-mapfile -d '' wayland_libraries < <(
-  find "$appdir/usr/lib" -maxdepth 1 \( -type f -o -type l \) \
-    -name 'libwayland-*.so*' -print0
+mapfile -d '' graphics_libraries < <(
+  find "$appdir" \( -type f -o -type l \) \
+    \( -name 'libwayland-*.so*' -o -name 'libEGL.so*' -o -name 'libGLES*.so*' \) -print0
 )
-if [[ ${#wayland_libraries[@]} -eq 0 ]]; then
-  echo "The AppImage does not bundle Wayland ABI libraries; no repack was needed."
+if [[ ${#graphics_libraries[@]} -eq 0 ]]; then
+  echo "The AppImage does not bundle host graphics libraries; no repack was needed."
   exit 0
 fi
 
-echo "Removing bundled Wayland ABI libraries:"
-printf '  %s\n' "${wayland_libraries[@]##*/}"
-rm -f -- "${wayland_libraries[@]}"
+echo "Removing bundled host graphics libraries:"
+printf '  %s\n' "${graphics_libraries[@]##*/}"
+rm -f -- "${graphics_libraries[@]}"
 
 # Preserve the runtime Tauri selected while replacing only the SquashFS
 # payload. This avoids a second unpinned runtime download during repacking.
@@ -69,4 +69,4 @@ ARCH=x86_64 "$appimagetool" --appimage-extract-and-run \
 mv -- "$output" "$appimage"
 chmod +x "$appimage"
 
-echo "Repacked $(basename "$appimage") without bundled Wayland ABI libraries."
+echo "Repacked $(basename "$appimage") without bundled host graphics libraries."

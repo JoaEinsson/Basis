@@ -39,6 +39,9 @@ pub struct ReportRow {
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub summary: Option<ListeningSummary>,
     pub total: u32,
     pub rows: Vec<ReportRow>,
     pub albums: Vec<Ranking>,
@@ -48,7 +51,7 @@ pub struct LibraryReport {
 }
 
 const PLAYS: &str = "FROM indexed_plays p JOIN tracks t ON t.rel_path=p.rel_path";
-const PERIOD: &str = "WHERE p.played_at>=?1 AND p.played_at<?2";
+const PERIOD: &str = "WHERE p.skipped=0 AND p.played_at>=?1 AND p.played_at<?2";
 
 // Compare adjacent durations within each credit instead of an all-pairs join.
 const DUPLICATES: &str = "
@@ -129,6 +132,7 @@ impl IndexDatabase {
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(sql_error)?;
         let mut report = LibraryReport {
+            summary: None,
             total: 0,
             rows: vec![],
             albums: vec![],
@@ -138,6 +142,7 @@ impl IndexDatabase {
         };
         let (source, order) = match kind {
             ReportKind::Rankings => {
+                report.summary = Some(summary(&tx, from, until).map_err(sql_error)?);
                 report.albums = ranking(&tx, library, from, until, false).map_err(sql_error)?;
                 report.artists = ranking(&tx, library, from, until, true).map_err(sql_error)?;
                 return Ok(report);
@@ -229,4 +234,66 @@ impl IndexDatabase {
         }
         Ok(report)
     }
+}
+
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningSummary {
+    pub seconds: f64,
+    pub previous_seconds: Option<f64>,
+    pub plays: u32,
+    pub skips: u32,
+    pub discoveries: u32,
+    pub complete_albums: u32,
+    pub genres: Vec<(String, u32)>,
+    pub months: Vec<(String, u32)>,
+    pub hours: Vec<(String, u32)>,
+}
+fn summary(db: &Connection, from: i64, until: i64) -> rusqlite::Result<ListeningSummary> {
+    let range = [from, until];
+    let totals="SELECT COALESCE(SUM(MIN(p.seconds,86400)),0),COUNT(*) FILTER(WHERE p.skipped=0),COUNT(*) FILTER(WHERE p.skipped=1) FROM indexed_plays p WHERE p.played_at>=?1 AND p.played_at<?2";
+    let (seconds, plays, skips) =
+        db.query_row(totals, range, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let previous_seconds = if let Some(before) = until
+        .checked_sub(from)
+        .and_then(|length| from.checked_sub(length))
+    {
+        Some(db.query_row(totals, [before, from], |r| r.get(0))?)
+    } else {
+        None
+    };
+    let discoveries=db.query_row("SELECT COUNT(*) FROM (SELECT rel_path FROM indexed_plays WHERE skipped=0 GROUP BY rel_path HAVING MIN(played_at)>=?1 AND MIN(played_at)<?2)",range,|r|r.get(0))?;
+    let complete_albums=db.query_row("WITH played AS (SELECT DISTINCT rel_path FROM indexed_plays WHERE skipped=0 AND played_at>=?1 AND played_at<?2) SELECT COUNT(*) FROM (SELECT t.album_key FROM tracks t LEFT JOIN played p ON t.rel_path=p.rel_path WHERE TRIM(t.album)<>'' GROUP BY t.album_key HAVING COUNT(*)>1 AND COUNT(*)=COUNT(p.rel_path))",range,|r|r.get(0))?;
+    let groups = |expr: &str, join: &str, order: &str| -> rusqlite::Result<Vec<(String, u32)>> {
+        let mut stmt = db.prepare(&format!(
+            "SELECT {expr}, COUNT(*) n {PLAYS} {join} {PERIOD} GROUP BY 1 ORDER BY {order}"
+        ))?;
+        let result = stmt
+            .query_map(range, |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect();
+        result
+    };
+    Ok(ListeningSummary {
+        seconds,
+        previous_seconds,
+        plays,
+        skips,
+        discoveries,
+        complete_albums,
+        genres: groups(
+            "g.genre",
+            "JOIN track_genres g ON g.track_id=t.id AND g.position=0",
+            "n DESC,1 LIMIT 6",
+        )?,
+        months: groups(
+            "COALESCE(strftime('%Y-%m',p.played_at/1000,'unixepoch','localtime'),'?')",
+            "",
+            "1 DESC LIMIT 12",
+        )?,
+        hours: groups(
+            "COALESCE(strftime('%H',p.played_at/1000,'unixepoch','localtime'),'?')",
+            "",
+            "n DESC,1 LIMIT 3",
+        )?,
+    })
 }

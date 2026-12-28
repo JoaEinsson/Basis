@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Fullscreen, X } from "lucide-react";
@@ -52,7 +53,7 @@ function Canvas({ floating }: { floating: boolean }) {
   const index = useProgress(true, (ms) => lineIndex(lines ?? [], ms - offset));
   const title = track
     ? displayTrackTitle(track.title, track.relPath)
-    : "Nothing playing";
+    : tr("Nothing playing");
   const toggle = async () => {
     const win = getCurrentWindow();
     try {
@@ -115,7 +116,7 @@ function Canvas({ floating }: { floating: boolean }) {
     ? title
     : message ||
       lyrics?.document?.plainText ||
-      (lyrics ? "Lyrics unavailable" : title);
+      (lyrics ? tr("Lyrics unavailable") : title);
   return (
     <main
       className={floating ? "float-lyrics" : "presentation"}
@@ -181,7 +182,7 @@ function Canvas({ floating }: { floating: boolean }) {
         {!floating && (
           <IconButton
             variant="text"
-            aria-label="Toggle full screen"
+            aria-label={tr("Toggle full screen")}
             onClick={() => void toggle()}
           >
             <Fullscreen size={17} />
@@ -189,7 +190,7 @@ function Canvas({ floating }: { floating: boolean }) {
         )}
         <IconButton
           variant="text"
-          aria-label="Close window"
+          aria-label={tr("Close window")}
           onClick={() => void getCurrentWindow().close()}
         >
           <X size={17} />

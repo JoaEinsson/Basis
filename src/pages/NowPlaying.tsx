@@ -1,3 +1,5 @@
+import { tr } from "../lib/i18n";
+import { LyricPreview } from "../components/listening/LyricSearch";
 import {
   useMemo,
   type CSSProperties,
@@ -483,10 +485,10 @@ export function NowPlaying() {
   if (!snapshot || !track) {
     return (
       <section className="page quiet-state">
-        <h1>Nothing playing</h1>
-        <p>Start a track from an album, search result, or View.</p>
+        <h1>{tr("Nothing playing")}</h1>
+        <p>{tr("Start a track from an album, search result, or View.")}</p>
         <button type="button" onClick={() => navigate(-1)}>
-          <ArrowLeft aria-hidden="true" size={17} /> Back
+          <ArrowLeft aria-hidden="true" size={17} /> {tr("Back")}
         </button>
       </section>
     );
@@ -579,11 +581,14 @@ export function NowPlaying() {
       {zoom && (
         <Dialog
           className="stage-dialog cover-zoom"
-          ariaLabel="Album artwork"
+          ariaLabel={tr("Album artwork")}
           origin="center"
           onClose={() => setZoom(false)}
         >
-          <button aria-label="Close artwork" onClick={() => setZoom(false)}>
+          <button
+            aria-label={tr("Close artwork")}
+            onClick={() => setZoom(false)}
+          >
             <ArtworkPlaceholder
               priority
               title={title}
@@ -623,7 +628,7 @@ export function NowPlaying() {
             variant="text"
             onClick={() => navigate(-1)}
           >
-            <ArrowLeft aria-hidden="true" size={17} /> Back
+            <ArrowLeft aria-hidden="true" size={17} /> {tr("Back")}
           </Button>
         )}
         <NextHint />
@@ -636,16 +641,16 @@ export function NowPlaying() {
           </InlineStatus>
         )}
         {!player.error && !snapshot.error && snapshot.status === "loading" && (
-          <InlineStatus>Loading track…</InlineStatus>
+          <InlineStatus>{tr("Loading track…")}</InlineStatus>
         )}
         <div className="stage-actions">
           {instrumental ? (
             <Button
               className="lyrics-visibility-toggle"
               disabled
-              aria-label="Lyrics unavailable for instrumental track"
+              aria-label={tr("Lyrics unavailable for instrumental track")}
             >
-              <Music2 aria-hidden="true" size={16} /> Instrumental
+              <Music2 aria-hidden="true" size={16} /> {tr("Instrumental")}
             </Button>
           ) : (
             !showLyrics && (
@@ -653,8 +658,8 @@ export function NowPlaying() {
                 className="lyrics-visibility-toggle"
                 variant="text"
                 ref={visibilityControl}
-                title="Show lyrics"
-                aria-label="Show lyrics"
+                title={tr("Show lyrics")}
+                aria-label={tr("Show lyrics")}
                 aria-expanded={false}
                 onClick={() => {
                   setFollowing(true);
@@ -668,16 +673,18 @@ export function NowPlaying() {
           <TrackInfo track={track} device={snapshot.outputDevice} />
           <IconButton
             variant="text"
-            aria-label="Now Playing options"
-            title="Now Playing options"
+            aria-label={tr("Now Playing options")}
+            title={tr("Now Playing options")}
             onClick={() => setPanel("View")}
           >
             <SlidersHorizontal size={18} />
           </IconButton>
           <IconButton
             variant="text"
-            aria-label={immersion.full ? "Exit full screen" : "Full screen"}
-            title={immersion.full ? "Exit full screen" : "Full screen"}
+            aria-label={
+              immersion.full ? tr("Exit full screen") : tr("Full screen")
+            }
+            title={immersion.full ? tr("Exit full screen") : tr("Full screen")}
             onClick={() => void immersion.toggle()}
           >
             {immersion.full ? <Minimize size={19} /> : <Fullscreen size={19} />}
@@ -708,7 +715,7 @@ export function NowPlaying() {
             >
               <button
                 className="stage-cover"
-                aria-label="Enlarge artwork"
+                aria-label={tr("Enlarge artwork")}
                 onClick={() => setZoom(true)}
                 disabled={!item.artworkKey}
               >
@@ -731,8 +738,8 @@ export function NowPlaying() {
                 >
                   {caption}
                 </h1>
-                <p>{item.artist ?? "Unknown artist"}</p>
-                <p>{item.album ?? "Unknown album"}</p>
+                <p>{item.artist ?? tr("Unknown artist")}</p>
+                <p>{item.album ?? tr("Unknown album")}</p>
                 {!outgoing && visible && !centered && <Visualizer />}
               </div>
             </section>
@@ -760,31 +767,31 @@ export function NowPlaying() {
             aria-labelledby="lyrics-title"
           >
             <h2 className="sr-only" id="lyrics-title">
-              Lyrics
+              {tr("Lyrics")}
             </h2>
             <div className="lyrics-tools">
               <IconButton
-                aria-label="Hide lyrics"
+                aria-label={tr("Hide lyrics")}
                 aria-expanded={true}
                 aria-controls="now-playing-lyrics"
                 ref={visibilityControl}
-                title="Hide lyrics"
+                title={tr("Hide lyrics")}
                 onClick={() => setManualLyricsVisibility(false)}
               >
                 <EyeOff size={18} />
               </IconButton>
               {resolution?.document && !instrumental && (
                 <IconButton
-                  aria-label="Search within lyrics"
-                  title="Search within lyrics"
+                  aria-label={tr("Search within lyrics")}
+                  title={tr("Search within lyrics")}
                   onClick={() => setPanel("Search")}
                 >
                   <TextSearch size={18} />
                 </IconButton>
               )}
               <IconButton
-                aria-label="Sync lyrics"
-                title="Sync lyrics"
+                aria-label={tr("Sync lyrics")}
+                title={tr("Sync lyrics")}
                 disabled={!sheet.data || loadingLyrics}
                 onClick={() => setPanel("Editor")}
               >
@@ -792,8 +799,8 @@ export function NowPlaying() {
               </IconButton>
               {!sheet.data?.notes.edited && (
                 <IconButton
-                  aria-label="Find lyrics"
-                  title="Find lyrics"
+                  aria-label={tr("Find lyrics")}
+                  title={tr("Find lyrics")}
                   aria-haspopup="dialog"
                   onClick={() => {
                     setSearchOpen(true);
@@ -806,8 +813,8 @@ export function NowPlaying() {
               )}
               {!following && resolution?.document?.synced && (
                 <IconButton
-                  aria-label="Resume follow"
-                  title="Resume follow"
+                  aria-label={tr("Resume follow")}
+                  title={tr("Resume follow")}
                   onClick={() => setFollowing(true)}
                 >
                   <LocateFixed size={18} />
@@ -815,8 +822,8 @@ export function NowPlaying() {
               )}
               {resolution?.selection && !sheet.data?.notes.edited && (
                 <IconButton
-                  aria-label="Use automatic match"
-                  title="Use automatic match"
+                  aria-label={tr("Use automatic match")}
+                  title={tr("Use automatic match")}
                   disabled={lyricsActionBusy}
                   onClick={() => void resetSelection()}
                 >
@@ -833,13 +840,13 @@ export function NowPlaying() {
             </div>
             {resolution?.selection && !sheet.data?.notes.edited && (
               <span className="sr-only">
-                Selected LRCLIB match: {resolution.selection.trackName} ·{" "}
-                {resolution.selection.artistName}
+                {tr("Selected LRCLIB match:")} {resolution.selection.trackName}{" "}
+                · {resolution.selection.artistName}
               </span>
             )}
             {searchOpen && (
               <Dialog
-                ariaLabel="Find lyrics"
+                ariaLabel={tr("Find lyrics")}
                 className="lyrics-search-dialog"
                 origin="center"
                 onClose={() => {
@@ -848,9 +855,9 @@ export function NowPlaying() {
                 }}
               >
                 <div className="section-heading">
-                  <h2>Find lyrics</h2>
+                  <h2>{tr("Find lyrics")}</h2>
                   <IconButton
-                    aria-label="Close lyrics search"
+                    aria-label={tr("Close lyrics search")}
                     onClick={() => {
                       setSearchOpen(false);
                       setLyricsActionError(null);
@@ -896,7 +903,9 @@ export function NowPlaying() {
                       />
                     ) : (
                       <LyricsQuietState
-                        message={manualResults.message ?? "No results found"}
+                        message={
+                          manualResults.message ?? tr("No results found")
+                        }
                       />
                     )}
                   </div>
@@ -939,7 +948,7 @@ export function NowPlaying() {
               }}
             >
               {loadingLyrics ? (
-                <LyricsQuietState message="Fetching lyrics..." />
+                <LyricsQuietState message={tr("Fetching lyrics...")} />
               ) : lyricsError ? (
                 <LyricsQuietState
                   message={lyricsError}
@@ -952,7 +961,7 @@ export function NowPlaying() {
                       variant="text"
                       onClick={() => browsePage(pageNumber - 1)}
                     >
-                      Earlier lines
+                      {tr("Earlier lines")}
                     </Button>
                   )}
                   {resolution.document.lines
@@ -1010,7 +1019,7 @@ export function NowPlaying() {
                       variant="text"
                       onClick={() => browsePage(pageNumber + 1)}
                     >
-                      Later lines
+                      {tr("Later lines")}
                     </Button>
                   )}
                 </div>
@@ -1039,7 +1048,7 @@ export function NowPlaying() {
                 />
               ) : (
                 <LyricsQuietState
-                  message={resolution?.message ?? "Lyrics unavailable"}
+                  message={resolution?.message ?? tr("Lyrics unavailable")}
                   retry={() => setRequestVersion((current) => current + 1)}
                 />
               )}
@@ -1070,13 +1079,13 @@ function LyricsOffsetControls({
   return (
     <div className="lyrics-offset-controls">
       <span className="sr-only" role="status">
-        Timing: {formatOffset(offsetMs)}
+        {tr("Timing:")} {formatOffset(offsetMs)}
       </span>
-      <div role="group" aria-label="Lyrics synchronization timing">
+      <div role="group" aria-label={tr("Lyrics synchronization timing")}>
         <button
           type="button"
-          title="Earlier (−0.5 s)"
-          aria-label="Show lyrics half a second earlier"
+          title={tr("Earlier (−0.5 s)")}
+          aria-label={tr("Show lyrics half a second earlier")}
           disabled={busy || offsetMs <= -15_000}
           onClick={() => onChange(Math.max(-15_000, offsetMs - 500))}
         >
@@ -1084,8 +1093,8 @@ function LyricsOffsetControls({
         </button>
         <button
           type="button"
-          aria-label="Reset lyrics timing"
-          title={offsetMs ? "Reset timing" : "On time"}
+          aria-label={tr("Reset lyrics timing")}
+          title={offsetMs ? tr("Reset timing") : tr("On time")}
           disabled={busy || offsetMs === 0}
           onClick={() => onChange(0)}
         >
@@ -1100,8 +1109,8 @@ function LyricsOffsetControls({
         </button>
         <button
           type="button"
-          title="Later (+0.5 s)"
-          aria-label="Show lyrics half a second later"
+          title={tr("Later (+0.5 s)")}
+          aria-label={tr("Show lyrics half a second later")}
           disabled={busy || offsetMs >= 15_000}
           onClick={() => onChange(Math.min(15_000, offsetMs + 500))}
         >
@@ -1151,7 +1160,7 @@ function LyricsSearchForm({
       }}
     >
       <label>
-        Track title
+        {tr("Track title")}
         <input
           value={title}
           maxLength={256}
@@ -1160,7 +1169,7 @@ function LyricsSearchForm({
         />
       </label>
       <label>
-        Artist
+        {tr("Artist")}
         <input
           value={artist}
           maxLength={256}
@@ -1169,7 +1178,7 @@ function LyricsSearchForm({
         />
       </label>
       <label>
-        Album (optional)
+        {tr("Album (optional)")}
         <input
           value={album}
           maxLength={256}
@@ -1177,7 +1186,7 @@ function LyricsSearchForm({
         />
       </label>
       <label>
-        Duration (seconds)
+        {tr("Duration (seconds)")}
         <input
           type="number"
           min={0}
@@ -1189,7 +1198,7 @@ function LyricsSearchForm({
       </label>
       <button type="submit" disabled={busy || !title.trim() || !artist.trim()}>
         <Search aria-hidden="true" size={16} />
-        {busy ? "Searching…" : "Search LRCLIB"}
+        {busy ? tr("Searching…") : tr("Search LRCLIB")}
       </button>
     </form>
   );
@@ -1209,45 +1218,50 @@ function LyricsCandidates({
   return (
     <div className="lyrics-candidates">
       {message && <p>{message}</p>}
+      <strong>LRCLIB</strong>
       {candidates.map((candidate) => (
-        <button
-          type="button"
-          key={candidate.id}
-          disabled={disabled}
-          onClick={() => onChoose(candidate.id)}
-        >
-          <span className="lyrics-candidate-heading">
-            <strong>{candidate.trackName}</strong>
-            <span data-confidence={candidate.confidence}>
-              {candidate.confidence === "high"
-                ? "High confidence"
-                : "Review match"}
+        <div key={candidate.id}>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onChoose(candidate.id)}
+          >
+            <span className="lyrics-candidate-heading">
+              <strong>{candidate.trackName}</strong>
+              <span data-confidence={candidate.confidence}>
+                {candidate.confidence === "high"
+                  ? tr("High confidence")
+                  : tr("Review match")}
+              </span>
             </span>
-          </span>
-          <span>
-            {candidate.artistName} · {candidate.albumName}
-            {candidate.instrumental
-              ? " · Instrumental"
-              : candidate.hasSyncedLyrics
-                ? " · Synced"
-                : " · Plain"}
-            {Number.isFinite(candidate.durationSeconds) && (
-              <> · {formatDuration(candidate.durationSeconds ?? 0)}</>
-            )}
-          </span>
-          <span className="lyrics-candidate-reasons">
-            {candidate.reasons.join(" · ")}
-          </span>
-        </button>
+            <span>
+              {candidate.artistName} · {candidate.albumName}
+              {candidate.instrumental
+                ? " · Instrumental"
+                : candidate.hasSyncedLyrics
+                  ? " · Synced"
+                  : " · Plain"}
+              {Number.isFinite(candidate.durationSeconds) && (
+                <> · {formatDuration(candidate.durationSeconds ?? 0)}</>
+              )}
+            </span>
+            <span className="lyrics-candidate-reasons">
+              {candidate.reasons.join(" · ")}
+            </span>
+          </button>
+          <LyricPreview id={candidate.id} />
+        </div>
       ))}
     </div>
   );
 }
 
 function formatOffset(offsetMs: number) {
-  if (offsetMs === 0) return "On time";
+  if (offsetMs === 0) return tr("On time");
   const seconds = Math.abs(offsetMs / 1000).toFixed(1);
-  return offsetMs > 0 ? `+${seconds} s (later)` : `-${seconds} s (earlier)`;
+  return offsetMs > 0
+    ? `+${seconds} s (${tr("later")})`
+    : `-${seconds} s (${tr("earlier")})`;
 }
 
 function formatDuration(seconds: number) {
@@ -1268,7 +1282,7 @@ function LyricsQuietState({
       <p>{message}</p>
       {retry && (
         <button type="button" onClick={retry}>
-          <RefreshCw aria-hidden="true" size={16} /> Retry
+          <RefreshCw aria-hidden="true" size={16} /> {tr("Retry")}
         </button>
       )}
     </div>
@@ -1276,7 +1290,7 @@ function LyricsQuietState({
 }
 
 function messageFrom(cause: unknown) {
-  return cause instanceof Error ? cause.message : "Lyrics are unavailable.";
+  return cause instanceof Error ? cause.message : tr("Lyrics are unavailable.");
 }
 
 const LYRICS_VISIBILITY_KEY = "basis.now-playing.lyrics-visible";

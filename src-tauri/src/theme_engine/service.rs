@@ -196,11 +196,12 @@ pub fn export_theme(root: &Path, id: &str) -> Result<String, String> {
 }
 
 pub fn delete_theme(root: &Path, id: &str) -> Result<ThemeSelectionDto, String> {
+    let mut workspace = ensure_workspace(root)?;
     let path = theme_path(root, id)?;
     if path.exists() {
+        read_custom_theme(&path)?;
         fs::remove_file(&path).map_err(|error| format!("Could not delete theme {id}: {error}"))?;
     }
-    let mut workspace = ensure_workspace(root)?;
     if workspace.theme.light_selection == id {
         workspace.theme.light_selection = PAPER_ID.to_owned();
     }
@@ -366,15 +367,8 @@ fn load_custom_themes(root: &Path) -> Result<(Vec<ThemeDocument>, Vec<String>), 
 }
 
 fn read_custom_theme(path: &Path) -> Result<ThemeDocument, String> {
-    let metadata =
-        fs::metadata(path).map_err(|error| format!("Could not inspect theme file: {error}"))?;
-    if metadata.len() > MAX_THEME_BYTES {
-        return Err("Theme file exceeds the safety limit".to_owned());
-    }
-    let source =
-        fs::read_to_string(path).map_err(|error| format!("Could not read theme file: {error}"))?;
     let mut document: ThemeDocument =
-        serde_json::from_str(&source).map_err(|error| format!("Theme JSON is invalid: {error}"))?;
+        crate::portable::workspace::read_json(path, "Theme", MAX_THEME_BYTES)?;
     migrate_theme(&mut document)?;
     validate_loaded_theme(&document)?;
     let expected = custom_theme_uuid(&document.id)?;
@@ -388,6 +382,7 @@ fn write_custom_theme(root: &Path, document: &ThemeDocument) -> Result<(), Strin
     validate_theme(document, false)?;
     let path = theme_path(root, &document.id)?;
     if path.exists() {
+        read_custom_theme(&path)?;
         let existing = fs::read_to_string(&path)
             .map_err(|error| format!("Could not inspect existing theme: {error}"))?;
         if serde_json::from_str::<ThemeDocument>(&existing)

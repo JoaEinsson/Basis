@@ -1,3 +1,4 @@
+import { tr } from "../lib/i18n";
 import {
   Link,
   Navigate,
@@ -19,12 +20,12 @@ function RouteErrorPage() {
   return (
     <main className="fatal-error" role="alert">
       <p className="eyebrow">Basis</p>
-      <h1>Could not open this view.</h1>
-      <p>Return to the library or reload this view.</p>
+      <h1>{tr("Could not open this view.")}</h1>
+      <p>{tr("Return to the library or reload this view.")}</p>
       <div className="fatal-error-actions">
-        <Link to="/home">Go to library</Link>
+        <Link to="/home">{tr("Go to library")}</Link>
         <button type="button" onClick={() => window.location.reload()}>
-          Reload
+          {tr("Reload")}
         </button>
       </div>
     </main>

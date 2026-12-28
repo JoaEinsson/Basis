@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import {
   check,
   type DownloadEvent,
@@ -161,5 +162,5 @@ export function useUpdater() {
 }
 
 function messageFrom() {
-  return "Could not complete the update operation.";
+  return tr("Could not complete the update operation.");
 }

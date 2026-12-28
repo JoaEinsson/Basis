@@ -55,6 +55,9 @@ impl TrackHint {
 
 #[derive(Debug, Clone, Deserialize, Serialize, Type, PartialEq)]
 pub struct StaticPlaylistItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub cue_ms: Option<u32>,
     pub path: String,
     pub hint: TrackHint,
 }
@@ -63,12 +66,18 @@ pub struct StaticPlaylistItem {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Playlist {
     Static {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[specta(optional)]
+        folder: Option<String>,
         schema_version: u32,
         id: Uuid,
         name: String,
         items: Vec<StaticPlaylistItem>,
     },
     Smart {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[specta(optional)]
+        folder: Option<String>,
         schema_version: u32,
         id: Uuid,
         name: String,
@@ -116,12 +125,14 @@ impl Playlist {
     pub fn from_draft(id: Uuid, draft: PlaylistDraft) -> Self {
         match draft {
             PlaylistDraft::Static { name, items } => Self::Static {
+                folder: None,
                 schema_version: PLAYLIST_SCHEMA_VERSION,
                 id,
                 name,
                 items,
             },
             PlaylistDraft::Smart { name, query, sort } => Self::Smart {
+                folder: None,
                 schema_version: PLAYLIST_SCHEMA_VERSION,
                 id,
                 name,
@@ -144,6 +155,13 @@ impl Playlist {
     }
 
     pub fn normalize_and_validate(&mut self) -> Result<(), String> {
+        let (Self::Static { folder, .. } | Self::Smart { folder, .. }) = self;
+        if let Some(value) = folder {
+            if value.trim().is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
+                return Err("Invalid playlist folder".into());
+            }
+            *value = value.trim().to_string();
+        }
         let (schema_version, name) = match self {
             Self::Static {
                 schema_version,

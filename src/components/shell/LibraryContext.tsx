@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { createContext, useContext } from "react";
 import type {
   LibraryScanEvent,
@@ -14,11 +15,12 @@ export type LibraryContextValue = {
   chooseLibrary: () => Promise<void>;
   refreshViews: () => Promise<void>;
   pinned: string[];
+  viewWarnings?: string[];
 };
 
 export const destinations = [
-  { id: "builtin:playlists", name: "Playlists", path: "/playlists" },
-  { id: "builtin:insights", name: "Insights", path: "/insights" },
+  { id: "builtin:playlists", name: tr("Playlists"), path: "/playlists" },
+  { id: "builtin:insights", name: tr("Insights"), path: "/insights" },
 ] as const;
 
 export type NavigationItem =

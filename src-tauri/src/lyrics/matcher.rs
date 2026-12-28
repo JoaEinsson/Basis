@@ -532,6 +532,9 @@ mod tests {
 
     fn track() -> TrackDto {
         TrackDto {
+            rating: None,
+            labels: None,
+            original_credit: None,
             id: Uuid::new_v4(),
             rel_path: "Artist/Album/Track.flac".to_owned(),
             title: Some("Café Song".to_owned()),

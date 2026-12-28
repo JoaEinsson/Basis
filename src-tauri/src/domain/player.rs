@@ -5,6 +5,14 @@ use uuid::Uuid;
 
 use super::query::TrackDto;
 
+#[derive(Debug, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionStart {
+    pub track_id: Uuid,
+    pub index: Option<u32>,
+    pub cue_ms: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum PlaybackStatus {
@@ -41,6 +49,12 @@ pub struct PlayerQueueItem {
 #[derive(Debug, Clone, Deserialize, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub stop_after: Option<Uuid>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub can_undo: Option<bool>,
     pub status: PlaybackStatus,
     pub queue: Vec<PlayerQueueItem>,
     pub play_order: Vec<Uuid>,
@@ -62,6 +76,12 @@ pub struct PlayerSnapshot {
 #[serde(rename_all = "camelCase")]
 #[tauri_specta(event_name = "player://state")]
 pub struct PlayerStateEvent {
+    #[serde(default)]
+    #[specta(optional)]
+    pub stop_after: Option<Uuid>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub can_undo: Option<bool>,
     pub status: PlaybackStatus,
     pub position_ms: f64,
     pub duration_ms: f64,

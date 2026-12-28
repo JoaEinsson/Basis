@@ -30,7 +30,7 @@ use crate::{
     portable::{
         events::{append_and_project, append_event},
         paths::resolve_inside_root,
-        workspace::write_atomic_json,
+        workspace::{read_json, write_bounded_json},
     },
 };
 
@@ -38,26 +38,34 @@ use super::audio_engine::{
     AudioEngine, AudioEngineEvent, AudioEngineState, EngineEndReason, EngineStartReason,
     VoxioEngine,
 };
+use super::sound::{Sound, SoundState};
 
+const MAX_SESSION_BYTES: u64 = 64 * 1024 * 1024;
 const SESSION_SCHEMA_VERSION: u32 = 1;
 pub(crate) const MAX_QUEUE_ITEMS: usize = 10_000;
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
 const SESSION_WRITE_INTERVAL: Duration = Duration::from_secs(5);
 
 pub struct PlayerService {
+    sound: Mutex<Sound>,
+    sound_path: PathBuf,
     core: Mutex<PlayerCore>,
     engine: Mutex<Option<Arc<dyn AudioEngine>>>,
     engine_generation: AtomicU64,
     library_root: Mutex<Option<PathBuf>>,
     library_database: Mutex<Option<IndexDatabase>>,
-    device_id: Uuid,
+    device_id: Result<Uuid, String>,
     sessions_dir: PathBuf,
+    volume_write: Mutex<Option<Instant>>,
     saved: Mutex<Option<Checkpoint>>,
     restore_position: AtomicBool,
 }
 
 #[derive(Debug)]
 struct PlayerCore {
+    stop_after: Option<Uuid>,
+    undo: Option<RemovedQueue>,
+    play_id: Uuid,
     queue_revision: Uuid,
     library_id: Option<Uuid>,
     root_instance_hash: Option<String>,
@@ -121,13 +129,17 @@ struct Checkpoint {
 
 impl PlayerService {
     pub fn load(app_data_dir: &Path) -> Result<Arc<Self>, String> {
+        let sound_path = app_data_dir.join("basis/sound-v1.json");
         Ok(Arc::new(Self {
+            sound: Mutex::new(Sound::read(&sound_path).unwrap_or_default()),
+            sound_path,
             core: Mutex::new(PlayerCore::default()),
             engine: Mutex::new(None),
             engine_generation: AtomicU64::new(0),
             library_root: Mutex::new(None),
             library_database: Mutex::new(None),
-            device_id: device_id(app_data_dir)?,
+            device_id: device_id(app_data_dir),
+            volume_write: Mutex::new(None),
             saved: Mutex::new(None),
             sessions_dir: app_data_dir.join("basis").join("sessions"),
             restore_position: AtomicBool::new(true),
@@ -165,7 +177,16 @@ impl PlayerService {
         let mut core = self.core()?;
         if !same_library {
             let path = self.session_path(library_id, &root_instance_hash);
-            let mut restored = load_session(&path).unwrap_or_default();
+            let mut restored = match load_session(&path) {
+                Ok(session) => session,
+                Err(reason) => {
+                    // Keep an unreadable or newer session intact before starting a fresh queue.
+                    let backup = path.with_extension(format!("{}.preserved", Uuid::new_v4()));
+                    fs::rename(&path, &backup)
+                        .map_err(|e| format!("{reason}. Could not preserve player session: {e}"))?;
+                    PlayerCore::default()
+                }
+            };
             let belongs_to_library = restored.library_id == Some(library_id)
                 && restored.root_instance_hash.as_deref() == Some(&root_instance_hash);
             if !belongs_to_library {
@@ -209,6 +230,9 @@ impl PlayerService {
         Ok(self.core()?.snapshot())
     }
 
+    pub fn display_snapshot(&self) -> Result<PlayerSnapshot, String> {
+        Ok(self.core()?.snapshot_with_queue(false))
+    }
     pub fn current_id(&self) -> Result<Option<Uuid>, String> {
         Ok(self.core()?.current_item().map(|i| i.track.id))
     }
@@ -271,6 +295,7 @@ impl PlayerService {
         self.engine()?.take();
         let mut core = self.core()?;
         core.loop_range = None;
+        core.stop_after = None;
         core.status = PlaybackStatus::Idle;
         core.position_ms = 0.0;
         core.primed_queue_id = None;
@@ -284,8 +309,9 @@ impl PlayerService {
         self: &Arc<Self>,
         app: &AppHandle,
         tracks: Vec<TrackDto>,
-        start_track_id: Uuid,
+        start: usize,
         mode: QueueInsertMode,
+        cue_ms: u32,
     ) -> Result<PlayerSnapshot, String> {
         if tracks.is_empty() {
             return Err("Cannot play an empty track collection".to_owned());
@@ -294,22 +320,33 @@ impl PlayerService {
             return Err("The requested queue exceeds the safety limit".to_owned());
         }
         let should_start = mode == QueueInsertMode::Replace;
+        let position_ms = f64::from(cue_ms);
+        if cue_ms > 0
+            && (!should_start
+                || tracks.get(start).map_or(true, |track| {
+                    track
+                        .duration_ms
+                        .is_some_and(|duration| duration > 0. && position_ms >= duration)
+                }))
+        {
+            return Err("Invalid chapter position".into());
+        }
         if should_start {
             self.record_skipped(app);
         }
         {
             let mut core = self.core()?;
-            core.insert_tracks(tracks, start_track_id, mode)?;
+            core.insert_at(tracks, start, mode)?;
             core.error = None;
             if should_start {
                 core.status = PlaybackStatus::Loading;
-                core.position_ms = 0.0;
+                core.position_ms = position_ms;
             }
         }
         self.persist()?;
         self.emit_queue(app);
         if should_start {
-            self.start_current(app, 0.0, false)?;
+            self.start_current(app, position_ms, false)?;
         }
         self.emit_state(app);
         self.snapshot()
@@ -437,15 +474,52 @@ impl PlayerService {
         self.snapshot()
     }
 
-    pub fn set_volume(&self, app: &AppHandle, volume: u8) -> Result<PlayerSnapshot, String> {
+    pub fn set_volume(self: &Arc<Self>, app: &AppHandle, volume: u8) -> Result<(), String> {
         let volume = volume.min(100);
-        self.core()?.volume = volume;
+        {
+            let mut core = self.core()?;
+            if core.volume == volume {
+                return Ok(());
+            }
+            core.volume = volume;
+        }
         if let Some(engine) = self.engine()?.as_ref() {
             engine.set_volume(self.core()?.effective_gain())?;
         }
-        self.persist()?;
         self.emit_state(app);
-        self.snapshot()
+        self.schedule_volume_save(app.clone())
+    }
+
+    // At most one pending writer, including during sustained slider drags.
+    fn schedule_volume_save(self: &Arc<Self>, app: AppHandle) -> Result<(), String> {
+        let mut pending = self
+            .volume_write
+            .lock()
+            .map_err(|_| "Volume storage unavailable")?;
+        let delay = Duration::from_millis(180);
+        if pending.replace(Instant::now() + delay).is_some() {
+            return Ok(());
+        }
+        let weak = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            let mut wait = delay;
+            loop {
+                std::thread::sleep(wait);
+                let Some(player) = weak.upgrade() else { return };
+                let Ok(mut pending) = player.volume_write.lock() else {
+                    return;
+                };
+                let Some(end) = *pending else { return };
+                wait = end.saturating_duration_since(Instant::now());
+                if wait.is_zero() {
+                    *pending = None;
+                    drop(pending);
+                    player.save_progress(&app);
+                    return;
+                }
+            }
+        });
+        Ok(())
     }
 
     pub fn set_muted(&self, app: &AppHandle, muted: bool) -> Result<PlayerSnapshot, String> {
@@ -459,7 +533,11 @@ impl PlayerService {
     }
 
     pub fn clear_upcoming(&self, app: &AppHandle) -> Result<PlayerSnapshot, String> {
-        self.core()?.clear_upcoming();
+        {
+            let mut core = self.core()?;
+            core.remember();
+            core.clear_upcoming();
+        }
         self.reprime(app);
         self.persist()?;
         self.emit_queue(app);
@@ -522,12 +600,9 @@ impl PlayerService {
             )
         };
         engine.set_volume(volume)?;
-        if let Err(error) = engine.load_and_play(&path) {
+        if let Err(error) = engine.load_and_play(&path, position_ms / 1000.0) {
             self.fail(app, error.clone(), true);
             return Err(error);
-        }
-        if position_ms > 0.0 {
-            engine.seek(position_ms / 1000.0)?;
         }
         {
             let mut core = self.core()?;
@@ -588,6 +663,7 @@ impl PlayerService {
         }
         let mut core = self.core()?;
         core.loop_range = None;
+        core.stop_after = None;
         core.status = PlaybackStatus::Idle;
         core.position_ms = core.duration_ms;
         core.primed_queue_id = None;
@@ -596,19 +672,91 @@ impl PlayerService {
         Ok(())
     }
 
+    pub fn sound(&self, app: &AppHandle, request: Option<Sound>) -> Result<SoundState, String> {
+        let outputs = VoxioEngine::outputs()?;
+        let mut slot = self.engine()?;
+        let mut current = self
+            .sound
+            .lock()
+            .map_err(|_| "Audio settings unavailable")?;
+        if let Some(next) = request {
+            next.validate()?;
+            if next
+                .output
+                .as_ref()
+                .is_some_and(|id| !outputs.iter().any(|(k, _)| k == id))
+            {
+                return Err("Select an available output".into());
+            }
+            let switch = current.output != next.output;
+            next.write(&self.sound_path)?;
+            if switch {
+                self.engine_generation.fetch_add(1, Ordering::SeqCst);
+                if let Some(old) = slot.take() {
+                    let mut core = self.core()?;
+                    if let Ok(state) = old.state() {
+                        core.apply_engine_state(state)
+                    }
+                    if core.current_item().is_some() {
+                        core.status = PlaybackStatus::Paused;
+                        core.manual_play_required = true;
+                    }
+                    core.primed_queue_id = None;
+                    drop(core);
+                    let _ = old.stop();
+                }
+                self.core()?.output_device = outputs
+                    .iter()
+                    .find(|(id, _)| Some(id) == next.output.as_ref())
+                    .map(|(_, name)| name.clone());
+            } else if let Some(e) = slot.as_ref() {
+                if let Err(err) = e.configure(&next) {
+                    current.write(&self.sound_path)?;
+                    return Err(err);
+                }
+            }
+            *current = next;
+            let settings = current.clone();
+            drop(current);
+            drop(slot);
+            if switch {
+                self.save_progress(app);
+                self.emit_state(app)
+            }
+            return Ok(SoundState { settings, outputs });
+        }
+        Ok(SoundState {
+            settings: current.clone(),
+            outputs,
+        })
+    }
+
     fn ensure_engine(self: &Arc<Self>, app: &AppHandle) -> Result<Arc<dyn AudioEngine>, String> {
         let mut engine_slot = self.engine()?;
         if let Some(engine) = engine_slot.as_ref() {
             return Ok(Arc::clone(engine));
         }
-        let engine: Arc<dyn AudioEngine> = match VoxioEngine::open() {
+        let mut options = self
+            .sound
+            .lock()
+            .map_err(|_| "Audio settings unavailable")?;
+        let engine: Arc<dyn AudioEngine> = match VoxioEngine::with_sound(&options) {
             Ok(engine) => Arc::new(engine),
             Err(error) => {
+                if options.output.take().is_some() {
+                    let _ = options.write(&self.sound_path);
+                    drop(options);
+                    drop(engine_slot);
+                    self.pause_for_device_change(app);
+                    return Err("Output unavailable. Press Play to use the default device.".into());
+                }
+                drop(options);
                 drop(engine_slot);
                 self.fail(app, error.clone(), true);
                 return Err(error);
             }
         };
+        drop(options);
         let volume = self.core()?.effective_gain();
         engine.set_volume(volume)?;
         *engine_slot = Some(Arc::clone(&engine));
@@ -643,6 +791,14 @@ impl PlayerService {
                 duration_ms,
                 reason,
             } => {
+                let started_at = if reason == EngineStartReason::Gapless {
+                    self.engine()
+                        .ok()
+                        .and_then(|engine| engine.as_ref()?.state().ok())
+                        .map_or(0., |s| s.position_ms)
+                } else {
+                    0.
+                };
                 let changed = if let Ok(mut core) = self.core() {
                     let changed = if reason == EngineStartReason::Gapless {
                         let changed = core.accept_primed();
@@ -653,7 +809,7 @@ impl PlayerService {
                     };
                     core.status = PlaybackStatus::Playing;
                     if reason == EngineStartReason::Gapless || core.position_ms <= 0.0 {
-                        core.position_ms = 0.0;
+                        core.position_ms = started_at;
                     }
                     core.duration_ms = duration_ms;
                     core.error = None;
@@ -665,7 +821,7 @@ impl PlayerService {
                 if changed {
                     self.emit_track_changed(app);
                 }
-                let _ = self.persist();
+                self.save_progress(app);
             }
             AudioEngineEvent::TrackEnded { reason } => match reason {
                 EngineEndReason::EndOfStream => {
@@ -726,6 +882,18 @@ impl PlayerService {
             }
             AudioEngineEvent::DeviceLost { name, error } => {
                 eprintln!("Audio output lost ({name}): {error}");
+                let lost = self
+                    .engine()
+                    .ok()
+                    .and_then(|e| e.as_ref().and_then(|e| e.endpoint()))
+                    .is_none();
+                if lost {
+                    if let Ok(mut options) = self.sound.lock() {
+                        if options.output.take().is_some() {
+                            let _ = options.write(&self.sound_path);
+                        }
+                    }
+                }
                 self.pause_for_device_change(app);
                 if let Ok(mut core) = self.core() {
                     core.output_device = None;
@@ -763,7 +931,7 @@ impl PlayerService {
                 self.fail(app, error, true);
             }
         }
-        let _ = self.persist();
+        self.save_progress(app);
     }
 
     fn check_loop(&self, engine: &dyn AudioEngine, app: &AppHandle) {
@@ -800,6 +968,16 @@ impl PlayerService {
 
     fn account_listened(&self, app: &AppHandle, elapsed: Duration) {
         let event = self.core().ok().and_then(|mut core| {
+            if core.status == PlaybackStatus::Playing {
+                if let Some(item) = core.current_item() {
+                    app.state::<crate::integrations::Hub>().tick(
+                        core.play_id,
+                        &item.track,
+                        core.duration_ms,
+                        elapsed,
+                    );
+                }
+            }
             if core.status != PlaybackStatus::Playing || core.history_closed {
                 return None;
             }
@@ -847,7 +1025,7 @@ impl PlayerService {
             .ok_or_else(|| "No library is attached to the player".to_owned())?;
         let database = self.database()?.clone();
         if let Some(database) = database {
-            let saved = append_and_project(&root, &database, self.device_id, event?)?;
+            let saved = append_and_project(&root, &database, self.device_id.clone()?, event?)?;
             // A scan can still be running before the filesystem watcher starts.
             if saved.marks_recent() {
                 if let Some(active) = app
@@ -865,7 +1043,7 @@ impl PlayerService {
                 }
             }
         } else {
-            append_event(&root, self.device_id, event?)?;
+            append_event(&root, self.device_id.clone()?, event?)?;
         }
         Ok(())
     }
@@ -888,6 +1066,9 @@ impl PlayerService {
     pub(crate) fn emit_state(&self, app: &AppHandle) {
         if let Ok(core) = self.core() {
             let event = core.state_event();
+            if event.status != PlaybackStatus::Playing {
+                app.state::<crate::integrations::Hub>().pause();
+            }
             let available = core.current_item().is_some();
             drop(core);
             crate::desktop::shell::update(app, available, event.status == PlaybackStatus::Playing);
@@ -903,6 +1084,26 @@ impl PlayerService {
         let _ = PlayerTrackChangedEvent { current_track }.emit(app);
     }
 
+    pub fn refresh_metadata(&self, app: &AppHandle, tracks: Vec<TrackDto>) -> Result<(), String> {
+        let tracks: HashMap<_, _> = tracks.into_iter().map(|t| (t.id, t)).collect();
+        let mut core = self.core()?;
+        let mut changed = false;
+        for item in &mut core.queue {
+            if let Some(track) = tracks.get(&item.track.id) {
+                item.track = track.clone();
+                changed = true;
+            }
+        }
+        if changed {
+            core.queue_revision = Uuid::new_v4();
+            drop(core);
+            self.emit_track_changed(app);
+            self.emit_queue(app);
+            self.persist()?;
+        }
+        Ok(())
+    }
+
     fn emit_queue(&self, app: &AppHandle) {
         if let Ok(snapshot) = self.snapshot() {
             let _ = PlayerQueueChangedEvent {
@@ -910,7 +1111,7 @@ impl PlayerService {
                 play_order: snapshot.play_order,
                 current_index: snapshot.current_index,
             }
-            .emit(app);
+            .emit_to(app, "main");
         }
     }
 
@@ -920,6 +1121,19 @@ impl PlayerService {
             .clone()
             .ok_or_else(|| "No library is attached to the player".to_owned())?;
         resolve_inside_root(&root, relative_path)
+    }
+
+    pub(crate) fn save_progress(&self, app: &AppHandle) {
+        if self.persist().is_err() {
+            let message =
+                "Could not save playback progress. Check free space and folder permissions.";
+            if self
+                .core()
+                .is_ok_and(|c| c.error.as_deref() != Some(message))
+            {
+                self.fail(app, message.into(), true);
+            }
+        }
     }
 
     fn persist(&self) -> Result<(), String> {
@@ -943,11 +1157,11 @@ impl PlayerService {
             .is_some_and(|old| old.queue_revision == next.queue_revision)
         {
             drop(core);
-            write_atomic_json(&path.with_extension("progress.json"), &next)?;
+            write_bounded_json(&path.with_extension("progress.json"), &next, 4096)?;
         } else {
             let session = core.persisted();
             drop(core);
-            write_atomic_json(&path, &session)?;
+            write_bounded_json(&path, &session, MAX_SESSION_BYTES)?;
         }
         *saved = Some(next);
         Ok(())
@@ -1008,10 +1222,17 @@ impl PlayerCore {
                 return Err("Choose a section of at least half a second within this track".into());
             }
         }
+        if range.is_some() {
+            self.stop_after = None;
+        }
         self.loop_range = range;
         Ok(range.map(|[a, _]| a as f64))
     }
     fn reset_listening(&mut self) {
+        if !self.stopping() {
+            self.stop_after = None;
+        }
+        self.play_id = Uuid::new_v4();
         self.loop_range = None;
         self.listened_ms = 0.0;
         self.history_closed = false;
@@ -1045,10 +1266,21 @@ impl PlayerCore {
         Some((track, self.listened_ms / 1_000.0))
     }
 
+    #[cfg(test)]
     fn insert_tracks(
         &mut self,
         tracks: Vec<TrackDto>,
-        start_track_id: Uuid,
+        id: Uuid,
+        mode: QueueInsertMode,
+    ) -> Result<(), String> {
+        let start = tracks.iter().position(|t| t.id == id).unwrap();
+        self.insert_at(tracks, start, mode)
+    }
+
+    fn insert_at(
+        &mut self,
+        tracks: Vec<TrackDto>,
+        start: usize,
         mode: QueueInsertMode,
     ) -> Result<(), String> {
         let resulting_len = if mode == QueueInsertMode::Replace {
@@ -1060,6 +1292,7 @@ impl PlayerCore {
             return Err("The queue exceeds the safety limit".to_owned());
         }
         self.queue_revision = Uuid::new_v4();
+        self.undo = None;
         let mut items = tracks
             .into_iter()
             .map(|track| PlayerQueueItem {
@@ -1070,11 +1303,11 @@ impl PlayerCore {
         match mode {
             QueueInsertMode::Replace => {
                 let start_queue_id = items
-                    .iter()
-                    .find(|item| item.track.id == start_track_id)
-                    .or_else(|| items.first())
-                    .map(|item| item.queue_id)
-                    .ok_or_else(|| "Cannot start an empty queue".to_owned())?;
+                    .get(start)
+                    .ok_or("Selected queue position is unavailable")?
+                    .queue_id;
+                self.stop_after = None;
+                self.undo = None;
                 self.queue = items;
                 self.play_order = self.queue.iter().map(|item| item.queue_id).collect();
                 self.cursor = self.play_order.iter().position(|id| *id == start_queue_id);
@@ -1133,6 +1366,7 @@ impl PlayerCore {
         }
         let current = self.current_item().map(|item| item.queue_id);
         self.queue_revision = Uuid::new_v4();
+        self.undo = None;
         let moved = self.play_order.remove(source_index);
         self.play_order.insert(target_index, moved);
         self.cursor = current.and_then(|id| self.play_order.iter().position(|item| *item == id));
@@ -1153,6 +1387,7 @@ impl PlayerCore {
             return;
         }
         self.queue_revision = Uuid::new_v4();
+        self.undo = None;
         let Some(current) = self.current_item().map(|item| item.queue_id) else {
             self.shuffle = enabled;
             return;
@@ -1178,13 +1413,26 @@ impl PlayerCore {
             .copied()
             .chain([current])
             .collect::<HashSet<_>>();
+        let recent = self
+            .queue
+            .iter()
+            .filter_map(|item| item.track.last_recent.map(|t| (t as i64, item.queue_id)))
+            .collect::<Vec<_>>();
+        let mut recent = recent;
+        recent.sort_unstable_by(|a, b| b.cmp(a));
+        let recent = recent
+            .into_iter()
+            .take((self.queue.len() / 3).min(20))
+            .map(|(_, id)| id)
+            .collect::<HashSet<_>>();
         let mut remaining = self
             .queue
             .iter()
             .map(|item| item.queue_id)
             .filter(|id| !excluded.contains(id))
             .collect::<Vec<_>>();
-        remaining.sort_by_key(|id| shuffle_rank(self.shuffle_seed, *id));
+        remaining
+            .sort_by_cached_key(|id| (recent.contains(id), shuffle_rank(self.shuffle_seed, *id)));
         self.play_order = history;
         self.play_order.push(current);
         self.cursor = Some(self.play_order.len() - 1);
@@ -1238,6 +1486,9 @@ impl PlayerCore {
     }
 
     fn automatic_next_item(&self) -> Option<&PlayerQueueItem> {
+        if self.stopping() {
+            return None;
+        }
         if self.loop_range.is_some() {
             return None;
         }
@@ -1315,6 +1566,8 @@ impl PlayerCore {
 
     fn state_event(&self) -> PlayerStateEvent {
         PlayerStateEvent {
+            stop_after: self.stop_after,
+            can_undo: Some(self.undo.is_some()),
             status: self.status,
             position_ms: finite_nonnegative(self.position_ms),
             duration_ms: finite_nonnegative(self.duration_ms),
@@ -1329,11 +1582,27 @@ impl PlayerCore {
     }
 
     fn snapshot(&self) -> PlayerSnapshot {
+        self.snapshot_with_queue(true)
+    }
+    fn snapshot_with_queue(&self, include_queue: bool) -> PlayerSnapshot {
         PlayerSnapshot {
+            stop_after: self.stop_after,
+            can_undo: Some(self.undo.is_some()),
             status: self.status,
-            queue: self.queue.clone(),
-            play_order: self.play_order.clone(),
-            current_index: self.cursor.and_then(|index| u32::try_from(index).ok()),
+            queue: if include_queue {
+                self.queue.clone()
+            } else {
+                Vec::new()
+            },
+            play_order: if include_queue {
+                self.play_order.clone()
+            } else {
+                Vec::new()
+            },
+            current_index: self
+                .cursor
+                .filter(|_| include_queue)
+                .and_then(|index| u32::try_from(index).ok()),
             current_track: self.current_item().cloned(),
             position_ms: finite_nonnegative(self.position_ms),
             duration_ms: finite_nonnegative(self.duration_ms),
@@ -1386,6 +1655,7 @@ impl PlayerCore {
 impl Default for PlayerCore {
     fn default() -> Self {
         Self {
+            play_id: Uuid::new_v4(),
             queue_revision: Uuid::new_v4(),
             library_id: None,
             root_instance_hash: None,
@@ -1407,6 +1677,8 @@ impl Default for PlayerCore {
             history_closed: false,
             manual_play_required: false,
             loop_range: None,
+            stop_after: None,
+            undo: None,
         }
     }
 }
@@ -1455,6 +1727,7 @@ impl TryFrom<PersistedPlayerSession> for PlayerCore {
                 .unwrap_or(0.0)
         };
         Ok(Self {
+            play_id: Uuid::new_v4(),
             queue_revision: session.queue_revision,
             library_id: session.library_id,
             root_instance_hash: session.root_instance_hash,
@@ -1480,29 +1753,21 @@ impl TryFrom<PersistedPlayerSession> for PlayerCore {
             history_closed: session.history_closed,
             manual_play_required: false,
             loop_range: None,
+            stop_after: None,
+            undo: None,
         })
     }
 }
 
 fn load_session(path: &Path) -> Result<PlayerCore, String> {
-    if !path.exists() {
+    if !path.try_exists().map_err(|e| e.to_string())? {
         return Ok(PlayerCore::default());
     }
-    let metadata = fs::metadata(path)
-        .map_err(|error| format!("Could not inspect the local player session: {error}"))?;
-    if metadata.len() > 8 * 1024 * 1024 {
-        return Err("The local player session exceeds its safety limit".to_owned());
-    }
-    let source = fs::read_to_string(path)
-        .map_err(|error| format!("Could not read the local player session: {error}"))?;
-    let mut session = serde_json::from_str::<PersistedPlayerSession>(&source)
-        .map_err(|error| format!("The local player session is invalid JSON: {error}"))?;
+    let mut session: PersistedPlayerSession = read_json(path, "Player session", MAX_SESSION_BYTES)?;
     let checkpoint = path.with_extension("progress.json");
-    if !session.queue_revision.is_nil() && fs::metadata(&checkpoint).is_ok_and(|m| m.len() <= 4096)
-    {
-        if let Some(p) = fs::read(checkpoint)
+    if !session.queue_revision.is_nil() {
+        if let Some(p) = read_json::<Checkpoint>(&checkpoint, "Playback progress", 4096)
             .ok()
-            .and_then(|b| serde_json::from_slice::<Checkpoint>(&b).ok())
             .filter(|p| {
                 p.queue_revision == session.queue_revision
                     && p.cursor
@@ -1575,7 +1840,7 @@ fn spawn_engine_events(
                 }
             }
             if playing && last_write.elapsed() >= SESSION_WRITE_INTERVAL {
-                let _ = service.persist();
+                service.save_progress(&app);
                 last_write = Instant::now();
             }
         }
@@ -1974,6 +2239,39 @@ mod tests {
     }
 
     #[test]
+    fn long_queue_restores_selected_duplicate_and_position() {
+        let d = tempfile::tempdir().unwrap();
+        let service = PlayerService::load(d.path()).unwrap();
+        let id = Uuid::new_v4();
+        service
+            .attach_library(d.path().into(), id, "root".into(), None)
+            .unwrap();
+        let mut item = track(1);
+        item.title = Some("long".repeat(130));
+        let last = super::MAX_QUEUE_ITEMS - 1;
+        let selected = {
+            let mut core = service.core().unwrap();
+            core.insert_at(vec![item; last + 1], last, QueueInsertMode::Replace)
+                .unwrap();
+            core.position_ms = 9876.;
+            core.queue[last].queue_id
+        };
+        service.persist().unwrap();
+        let path = service.session_path(id, "root");
+        assert!(std::fs::metadata(&path).unwrap().len() > 8 * 1024 * 1024);
+        let loaded = super::load_session(&path).unwrap();
+        assert_eq!(loaded.current_item().unwrap().queue_id, selected);
+        let display = service.display_snapshot().unwrap();
+        assert_eq!(display.current_track.unwrap().queue_id, selected);
+        assert!(
+            display.queue.is_empty()
+                && display.play_order.is_empty()
+                && display.current_index.is_none()
+        );
+        assert_eq!(loaded.position_ms, 9876.);
+    }
+
+    #[test]
     fn checkpoint_does_not_rewrite_queue_or_apply_to_another_order() {
         let temp = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
@@ -2012,8 +2310,31 @@ mod tests {
         assert_eq!(super::load_session(&path).unwrap().position_ms, 0.);
     }
 
+    #[test]
+    fn removal_undo_and_stop_after_preserve_current() {
+        let mut c = PlayerCore::default();
+        c.insert_at(
+            vec![track(1), track(2), track(2)],
+            0,
+            QueueInsertMode::Replace,
+        )
+        .unwrap();
+        let order = c.play_order.clone();
+        c.position_ms = 2500.;
+        assert!(c.remove_upcoming(order[0]).is_err());
+        c.remove_upcoming(order[1]).unwrap();
+        assert_eq!(c.automatic_next_item().unwrap().queue_id, order[2]);
+        c.undo_remove().unwrap();
+        assert_eq!(c.play_order, order);
+        assert_eq!(c.position_ms, 2500.);
+        c.stop_after = Some(order[0]);
+        assert!(c.automatic_next_item().is_none());
+    }
     fn track(index: usize) -> TrackDto {
         TrackDto {
+            rating: None,
+            labels: None,
+            original_credit: None,
             id: Uuid::new_v4(),
             rel_path: format!("Album/{index}.flac"),
             title: Some(format!("Track {index}")),
@@ -2040,5 +2361,152 @@ mod tests {
             play_count: 0,
             favorite: false,
         }
+    }
+}
+
+#[derive(Debug)]
+struct RemovedQueue {
+    items: Vec<PlayerQueueItem>,
+    order: Vec<Uuid>,
+    shuffle: bool,
+}
+
+#[derive(Deserialize, Serialize, specta::Type)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum QueueAction {
+    Remove { id: Uuid },
+    Undo,
+    StopAfter,
+    Save { slot: u8 },
+    Restore { slot: u8 },
+}
+
+impl PlayerCore {
+    fn stopping(&self) -> bool {
+        self.stop_after
+            .is_some_and(|id| self.current_item().is_some_and(|i| i.queue_id == id))
+    }
+    fn remember(&mut self) {
+        self.undo = Some(RemovedQueue {
+            items: self.queue.clone(),
+            order: self.play_order.clone(),
+            shuffle: self.shuffle,
+        });
+    }
+    fn remove_upcoming(&mut self, id: Uuid) -> Result<(), String> {
+        if !self
+            .play_order
+            .iter()
+            .skip(self.cursor.map_or(0, |n| n + 1))
+            .any(|v| *v == id)
+        {
+            return Err("Select an upcoming track".into());
+        }
+        self.remember();
+        self.queue.retain(|item| item.queue_id != id);
+        self.play_order.retain(|v| *v != id);
+        self.queue_revision = Uuid::new_v4();
+        Ok(())
+    }
+    fn undo_remove(&mut self) -> Result<(), String> {
+        let current = self.current_item().map(|i| i.queue_id);
+        let removed = self.undo.take().ok_or("Nothing to restore")?;
+        self.queue = removed.items;
+        self.play_order = removed.order;
+        self.shuffle = removed.shuffle;
+        self.cursor = current.and_then(|id| self.play_order.iter().position(|v| *v == id));
+        self.queue_revision = Uuid::new_v4();
+        Ok(())
+    }
+}
+
+impl PlayerService {
+    pub fn queue_action(
+        &self,
+        app: &AppHandle,
+        action: QueueAction,
+    ) -> Result<PlayerSnapshot, String> {
+        match action {
+            QueueAction::Remove { id } => self.core()?.remove_upcoming(id)?,
+            QueueAction::Undo => self.core()?.undo_remove()?,
+            QueueAction::StopAfter => {
+                let mut core = self.core()?;
+                core.stop_after = if core.stopping() {
+                    None
+                } else {
+                    core.loop_range = None;
+                    Some(core.current_item().ok_or("No current track")?.queue_id)
+                };
+            }
+            QueueAction::Save { slot } | QueueAction::Restore { slot } => {
+                if !(1..=3).contains(&slot) {
+                    return Err("Invalid session slot".into());
+                }
+                let core = self.core()?;
+                let id = core.library_id.ok_or("No library")?;
+                let hash = core.root_instance_hash.clone().ok_or("No library")?;
+                let path = self
+                    .session_path(id, &hash)
+                    .with_extension(format!("slot-{slot}.json"));
+                if matches!(action, QueueAction::Save { .. }) {
+                    if core.current_item().is_none() {
+                        return Err("Empty queue".into());
+                    }
+                    let saved = core.persisted();
+                    drop(core);
+                    if path.exists() {
+                        let _: PlayerCore = load_session(&path)?;
+                    }
+                    write_bounded_json(&path, &saved, MAX_SESSION_BYTES)?;
+                    return self.snapshot();
+                }
+                drop(core);
+                if !path.exists() {
+                    return Err("This session is empty".into());
+                }
+                let mut restored = load_session(&path)?;
+                if restored.library_id != Some(id)
+                    || restored.root_instance_hash.as_ref() != Some(&hash)
+                    || restored.current_item().is_none()
+                {
+                    return Err("Invalid saved session".into());
+                }
+                let paths = restored
+                    .queue
+                    .iter()
+                    .map(|q| q.track.rel_path.clone())
+                    .collect::<Vec<_>>();
+                let tracks = self
+                    .database()?
+                    .as_ref()
+                    .ok_or("Library unavailable")?
+                    .tracks_by_paths(&paths)?;
+                for (item, track) in restored.queue.iter_mut().zip(tracks) {
+                    item.track = track.ok_or("Session contains unavailable tracks")?;
+                }
+                let mut engine = self.engine()?;
+                let mut core = self.core()?;
+                if core.library_id != Some(id) || core.root_instance_hash.as_ref() != Some(&hash) {
+                    return Err("Music folder changed".into());
+                }
+                if let Some(output) = engine.take() {
+                    self.engine_generation.fetch_add(1, Ordering::SeqCst);
+                    output.stop()?;
+                }
+                restored.volume = core.volume;
+                restored.muted = core.muted;
+                restored.status = PlaybackStatus::Paused;
+                restored.queue_revision = Uuid::new_v4();
+                *core = restored;
+                drop(core);
+                drop(engine);
+                self.emit_track_changed(app);
+            }
+        }
+        self.reprime(app);
+        self.persist()?;
+        self.emit_queue(app);
+        self.emit_state(app);
+        self.snapshot()
     }
 }

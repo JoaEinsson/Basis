@@ -1,3 +1,4 @@
+mod exchange;
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
@@ -90,12 +91,15 @@ pub async fn favorite_set(
             .into_iter()
             .next()
             .ok_or_else(|| format!("Track {track_id} is no longer in the local index"))?;
-        append_and_project(
+        let event = append_and_project(
             &library.root,
             &library.database,
             device_id(&app_data_dir)?,
             HistoryEvent::favorite(&track, value)?,
-        )
+        )?;
+        app.state::<crate::integrations::Hub>()
+            .favorite(&track, value);
+        Ok(event)
     })
     .await
     .map_err(|error| format!("Favorite worker failed: {error}"))?
@@ -184,6 +188,7 @@ fn resolve_playlist(
                 .into_iter()
                 .map(|track| ResolvedPlaylistItem {
                     item: StaticPlaylistItem {
+                        cue_ms: None,
                         path: track.rel_path.clone(),
                         hint: TrackHint::from_track(&track),
                     },
@@ -205,4 +210,109 @@ fn active_library(state: &State<'_, AppState>) -> Result<ActiveLibrary, String> 
     state
         .active_library()?
         .ok_or_else(|| "Choose a music folder before using playlists".to_owned())
+}
+
+async fn pick_list(
+    app: AppHandle,
+    export: bool,
+    audio: bool,
+) -> Result<Option<std::path::PathBuf>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = app.dialog().file();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let done = move |file| {
+        let _ = tx.send(file);
+    };
+    if export {
+        dialog
+            .add_filter("M3U", &["m3u8", "m3u"])
+            .set_file_name("Playlist.m3u8")
+            .save_file(done)
+    } else if audio {
+        dialog.pick_file(done)
+    } else {
+        dialog
+            .add_filter("Playlists", &["m3u", "m3u8", "cue"])
+            .pick_file(done)
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = rx.recv().map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        let path = std::path::PathBuf::try_from(file).map_err(|e| e.to_string())?;
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if path.is_symlink()
+            || (path.exists() && !path.is_file())
+            || (!audio && !matches!(ext.as_str(), "m3u" | "m3u8") && (export || ext != "cue"))
+        {
+            return Err("Choose a valid file".into());
+        }
+        Ok(Some(path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn playlist_exchange(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    export_id: Option<Uuid>,
+) -> Result<Option<(Uuid, u32)>, String> {
+    let library = active_library(&state)?;
+    let Some(path) = pick_list(app, export_id.is_some(), false).await? else {
+        return Ok(None);
+    };
+    if active_library(&state)?.root != library.root {
+        return Err("Music folder changed".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(id) = export_id {
+            exchange::export(&library, &path, id)?;
+            Ok(Some((id, 0)))
+        } else {
+            exchange::import(&library, &path).map(|(p, n)| Some((p.id(), n)))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn playlist_relink(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<StaticPlaylistItem>, String> {
+    let library = active_library(&state)?;
+    let Some(path) = pick_list(app, false, true).await? else {
+        return Ok(None);
+    };
+    if active_library(&state)?.root != library.root {
+        return Err("Music folder changed".into());
+    }
+    let path = path.canonicalize().map_err(|_| "Choose an indexed track")?;
+    let relative = path
+        .strip_prefix(&library.root)
+        .ok()
+        .and_then(|p| p.to_str())
+        .ok_or("Choose a track in this library")?;
+    let key = crate::portable::paths::normalize_relative_path(relative)?;
+    let track = library
+        .database
+        .tracks_by_paths(&[key])?
+        .into_iter()
+        .flatten()
+        .next()
+        .ok_or("Choose an indexed track")?;
+    Ok(Some(StaticPlaylistItem {
+        hint: TrackHint::from_track(&track),
+        path: track.rel_path,
+        cue_ms: None,
+    }))
 }

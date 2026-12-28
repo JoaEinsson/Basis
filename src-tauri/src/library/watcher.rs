@@ -162,6 +162,9 @@ fn collect_paths(root: &Path, event: &Event, paths: &mut BTreeSet<PathBuf>) -> b
         } else {
             root.join(path)
         };
+        if absolute == root.join(".musiclib/overrides/tracks/catalog.json") {
+            overflowed = true;
+        }
         if absolute.starts_with(root) {
             paths.insert(absolute);
         }
@@ -330,6 +333,9 @@ fn process_paths(
 fn classify_path(root: &Path, path: &Path) -> Option<LibraryChangeKind> {
     let relative = normalize_from_absolute(root, path).ok()?;
     let normalized = relative.to_ascii_lowercase();
+    if normalized.starts_with(".musiclib/overrides/") {
+        return None;
+    }
     if normalized == ".musiclib/workspace.json" {
         return Some(LibraryChangeKind::Workspace);
     }

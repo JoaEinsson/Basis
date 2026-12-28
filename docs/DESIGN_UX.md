@@ -662,7 +662,7 @@ rules.
 
 ### Interface copy
 
-Use concise English labels without explanatory subtext on settings checkboxes
+Keep labels concise in both English and Brazilian Portuguese. Omit explanatory subtext on settings checkboxes
 or toggles. Do not announce normal readiness, describe implementation details,
 or restate what an adjacent control already says. This applies to new and
 existing surfaces, including desktop controls, navigation, themes, and lyrics.

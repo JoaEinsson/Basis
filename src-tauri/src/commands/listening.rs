@@ -345,7 +345,9 @@ fn waveform(path: &Path, cache: &Path, duration: Option<f64>) -> Result<Vec<u8>,
         .iter()
         .map(|amp| ((amp / peak).sqrt() * 255.) as u8)
         .collect();
-    let _ = write_atomic_bytes(&target, &data);
+    if write_atomic_bytes(&target, &data).is_ok() {
+        crate::library::cache::Cache::Waveform.maintain(cache);
+    }
     Ok(data)
 }
 

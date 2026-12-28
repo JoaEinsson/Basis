@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import type {
@@ -85,7 +86,7 @@ export function errorText(e: unknown) {
     ? e.message
     : typeof e === "string"
       ? e
-      : "Could not complete this action.";
+      : tr("Could not complete this action.");
 }
 export function useSheet(trackId?: string) {
   const current = useRef(trackId);
@@ -134,7 +135,7 @@ export function useSheet(trackId?: string) {
   const save = useCallback(
     async (patch: Partial<ListeningNotes>) => {
       if (!data || !trackId)
-        throw new Error("Reopen the track to load your notes.");
+        throw new Error(tr("Reopen the track to load your notes."));
       const next = await listening.notes(trackId, { ...data.notes, ...patch });
       if (current.current === trackId) {
         setResult({ id: trackId, data: next });

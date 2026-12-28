@@ -6,6 +6,15 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	appHealth: () => __TAURI_INVOKE<AppHealth>("app_health"),
+	integrationsAction: (request: IntegrationAction) => typedError<IntegrationStatus, string>(__TAURI_INVOKE("integrations_action", { request })),
+	metadataLookup: (query: MetadataQuery, refresh: boolean) => typedError<Suggestions, string>(__TAURI_INVOKE("metadata_lookup", { query, refresh })),
+	metadataLookupCover: (release: string) => typedError<CoverPreview, string>(__TAURI_INVOKE("metadata_lookup_cover", { release })),
+	metadataRead: (ids: string[]) => typedError<Sheet, string>(__TAURI_INVOKE("metadata_read", { ids })),
+	metadataApply: (edits: EditedTrack[], revision: string | null, undo: boolean) => typedError<Sheet, string>(__TAURI_INVOKE("metadata_apply", { edits, revision, undo })),
+	metadataCover: () => typedError<{
+	digest: string,
+	image: string,
+} | null, string>(__TAURI_INVOKE("metadata_cover")),
 	listeningNotes: (trackId: string, changes: {
 	revision: string | null,
 	edited: string | null,
@@ -24,7 +33,8 @@ export const commands = {
 	desktopSetPreferences: (preferences: DesktopPreferences) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_set_preferences", { preferences })),
 	desktopSetMini: (mini: boolean) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_set_mini", { mini })),
 	desktopSleepTimer: (minutes: number | null) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_sleep_timer", { minutes })),
-	desktopOpenFiles: (choose: boolean) => typedError<OpenFilesReview, string>(__TAURI_INVOKE("desktop_open_files", { choose })),
+	desktopOpenFiles: (choose: boolean) => typedError<OpenFilesReview_Serialize, string>(__TAURI_INVOKE("desktop_open_files", { choose })),
+	desktopDropTarget: () => typedError<null, string>(__TAURI_INVOKE("desktop_drop_target")),
 	desktopDismissFiles: () => typedError<null, string>(__TAURI_INVOKE("desktop_dismiss_files")),
 	desktopFileRegistration: (enabled: boolean | null) => typedError<FileRegistration, string>(__TAURI_INVOKE("desktop_file_registration", { enabled })),
 	desktopRevealTrack: (trackId: string) => typedError<null, string>(__TAURI_INVOKE("desktop_reveal_track", { trackId })),
@@ -49,9 +59,13 @@ export const commands = {
 	trackCount: number,
 	status: LibraryStatus,
 } | null, string>(__TAURI_INVOKE("library_status")),
+	libraryRebuild: () => typedError<null, string>(__TAURI_INVOKE("library_rebuild")),
 	artworkThumbnail: (artworkKey: string, dimension: number) => typedError<string | null, string>(__TAURI_INVOKE("artwork_thumbnail", { artworkKey, dimension })),
 	lyricsResolve: (trackId: string, allowNetwork: boolean, requestId: number) => typedError<LyricsResolution_Serialize, string>(__TAURI_INVOKE("lyrics_resolve", { trackId, allowNetwork, requestId })),
 	lyricsCancel: (requestId: number) => __TAURI_INVOKE<void>("lyrics_cancel", { requestId }),
+	lyricsSources: (sources: LyricSources) => typedError<LyricsPrefetchPolicy, string>(__TAURI_INVOKE("lyrics_sources", { sources })),
+	lyricsPreview: (candidateId: number) => typedError<LyricsDocument_Serialize, string>(__TAURI_INVOKE("lyrics_preview", { candidateId })),
+	lyricsFindLocal: (query: string, after: string | null, embedded: boolean) => typedError<LyricPage, string>(__TAURI_INVOKE("lyrics_find_local", { query, after, embedded })),
 	lyricsSearch: (trackId: string, query: LyricsSearchQuery) => typedError<LyricsResolution_Serialize, string>(__TAURI_INVOKE("lyrics_search", { trackId, query })),
 	lyricsChooseCandidate: (trackId: string, candidateId: number) => typedError<LyricsResolution_Serialize, string>(__TAURI_INVOKE("lyrics_choose_candidate", { trackId, candidateId })),
 	lyricsSetOffset: (trackId: string, offsetMs: number) => typedError<LyricsPreferenceState, string>(__TAURI_INVOKE("lyrics_set_offset", { trackId, offsetMs })),
@@ -62,10 +76,10 @@ export const commands = {
 	libraryInsights: (kind: ReportKind, from: number | null, until: number | null, page: number, cursor: {
 	at: number | null,
 	id: string,
-} | null) => typedError<LibraryReport, string>(__TAURI_INVOKE("library_insights", { kind, from, until, page, cursor })),
+} | null) => typedError<LibraryReport_Serialize, string>(__TAURI_INVOKE("library_insights", { kind, from, until, page, cursor })),
 	queryParse: (input: string) => typedError<Expr, string>(__TAURI_INVOKE("query_parse", { input })),
-	queryExecute: (request: QueryRequest) => typedError<QueryPage, string>(__TAURI_INVOKE("query_execute", { request })),
-	searchGlobal: (request: SearchRequest, palette: boolean) => typedError<GlobalSearchResults, string>(__TAURI_INVOKE("search_global", { request, palette })),
+	queryExecute: (request: QueryRequest) => typedError<QueryPage_Serialize, string>(__TAURI_INVOKE("query_execute", { request })),
+	searchGlobal: (request: SearchRequest, palette: boolean) => typedError<GlobalSearchResults_Serialize, string>(__TAURI_INVOKE("search_global", { request, palette })),
 	viewsList: () => typedError<NavigationCatalog, string>(__TAURI_INVOKE("views_list")),
 	viewsSave: (view: ViewDefinition) => typedError<ViewDefinition, string>(__TAURI_INVOKE("views_save", { view })),
 	viewsDuplicate: (sourceId: string, name: string) => typedError<ViewDefinition, string>(__TAURI_INVOKE("views_duplicate", { sourceId, name })),
@@ -73,31 +87,47 @@ export const commands = {
 	viewsSetPinned: (ids: string[]) => typedError<string[], string>(__TAURI_INVOKE("views_set_pinned", { ids })),
 	albumDetail: (albumKey: string) => typedError<{
 	album: AlbumDto,
-	tracks: TrackDto[],
+	tracks: TrackDto_Serialize[],
 } | null, string>(__TAURI_INVOKE("album_detail", { albumKey })),
 	artistDetail: (artistKey: string) => typedError<{
 	artist: ArtistDto,
 	albums: AlbumDto[],
-	tracks: TrackDto[],
+	tracks: TrackDto_Serialize[],
 } | null, string>(__TAURI_INVOKE("artist_detail", { artistKey })),
-	playerPlayCollection: (trackIds: string[], startTrackId: string, mode: QueueInsertMode) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_play_collection", { trackIds, startTrackId, mode })),
+	playerPlayCollection: (trackIds: string[], selection: CollectionStart, mode: QueueInsertMode) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_play_collection", { trackIds, selection, mode })),
 	playerGetState: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_get_state")),
+	playerSound: (settings: {
+	output: string | null,
+	replayGain: Level,
+	equalizer: [number, number, number, number, number, number, number, number, number, number],
+	speed: number,
+	crossfadeMs: number,
+	fadeMs: number,
+	bypass: boolean,
+} | null) => typedError<SoundState, string>(__TAURI_INVOKE("player_sound", { settings })),
 	playerPause: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_pause")),
 	playerResume: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_resume")),
 	playerSeek: (positionMs: number | null) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_seek", { positionMs })),
 	playerNext: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_next")),
 	playerPrevious: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_previous")),
-	playerSetVolume: (volume: number) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_set_volume", { volume })),
+	playerSetVolume: (volume: number) => typedError<null, string>(__TAURI_INVOKE("player_set_volume", { volume })),
 	playerSetMuted: (muted: boolean) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_set_muted", { muted })),
 	playerClearUpcoming: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_clear_upcoming")),
 	playerSetShuffle: (enabled: boolean) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_set_shuffle", { enabled })),
 	playerSetRepeat: (repeat: RepeatMode) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_set_repeat", { repeat })),
 	playerReorderQueue: (queueId: string, targetIndex: number) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_reorder_queue", { queueId, targetIndex })),
-	playlistsList: () => typedError<PlaylistCatalog, string>(__TAURI_INVOKE("playlists_list")),
-	playlistsCreate: (draft: PlaylistDraft) => typedError<Playlist, string>(__TAURI_INVOKE("playlists_create", { draft })),
-	playlistsUpdate: (playlist: Playlist) => typedError<Playlist, string>(__TAURI_INVOKE("playlists_update", { playlist })),
+	playerQueueAction: (action: QueueAction) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_queue_action", { action })),
+	playlistsList: () => typedError<PlaylistCatalog_Serialize, string>(__TAURI_INVOKE("playlists_list")),
+	playlistExchange: (exportId: string | null) => typedError<[string, number] | null, string>(__TAURI_INVOKE("playlist_exchange", { exportId })),
+	playlistRelink: () => typedError<{
+	cue_ms?: number | null,
+	path: string,
+	hint: TrackHint,
+} | null, string>(__TAURI_INVOKE("playlist_relink")),
+	playlistsCreate: (draft: PlaylistDraft_Deserialize) => typedError<Playlist_Serialize, string>(__TAURI_INVOKE("playlists_create", { draft })),
+	playlistsUpdate: (playlist: Playlist_Deserialize) => typedError<Playlist_Serialize, string>(__TAURI_INVOKE("playlists_update", { playlist })),
 	playlistsDelete: (id: string) => typedError<null, string>(__TAURI_INVOKE("playlists_delete", { id })),
-	playlistsResolve: (id: string, page: number) => typedError<ResolvedPlaylist, string>(__TAURI_INVOKE("playlists_resolve", { id, page })),
+	playlistsResolve: (id: string, page: number) => typedError<ResolvedPlaylist_Serialize, string>(__TAURI_INVOKE("playlists_resolve", { id, page })),
 	smartPlaylistIds: (id: string) => typedError<string[], string>(__TAURI_INVOKE("smart_playlist_ids", { id })),
 	favoriteSet: (trackId: string, value: boolean) => typedError<HistoryEvent, string>(__TAURI_INVOKE("favorite_set", { trackId, value })),
 	themesList: () => typedError<ThemeCatalog, string>(__TAURI_INVOKE("themes_list")),
@@ -119,15 +149,22 @@ export const events = {
 	libraryChanged: makeEvent<LibraryChangedEvent>("library://changed"),
 	libraryScanProgress: makeEvent<LibraryScanEvent>("library://scan-progress"),
 	playerError: makeEvent<PlayerErrorEvent>("player://error"),
-	playerQueueChanged: makeEvent<PlayerQueueChangedEvent>("player://queue-changed"),
+	playerQueueChanged: makeEvent<PlayerQueueChangedEvent_Deserialize>("player://queue-changed"),
 	playerState: makeEvent<PlayerStateEvent_Deserialize>("player://state"),
-	playerTrackChanged: makeEvent<PlayerTrackChangedEvent>("player://track-changed"),
+	playerTrackChanged: makeEvent<PlayerTrackChangedEvent_Deserialize>("player://track-changed"),
 };
 
 /* Types */
-export type AlbumDetailDto = {
+export type AlbumDetailDto = AlbumDetailDto_Serialize | AlbumDetailDto_Deserialize;
+
+export type AlbumDetailDto_Deserialize = {
 	album: AlbumDto,
-	tracks: TrackDto[],
+	tracks: TrackDto_Deserialize[],
+};
+
+export type AlbumDetailDto_Serialize = {
+	album: AlbumDto,
+	tracks: TrackDto_Serialize[],
 };
 
 export type AlbumDto = {
@@ -147,10 +184,18 @@ export type AppHealth = {
 	status: string,
 };
 
-export type ArtistDetailDto = {
+export type ArtistDetailDto = ArtistDetailDto_Serialize | ArtistDetailDto_Deserialize;
+
+export type ArtistDetailDto_Deserialize = {
 	artist: ArtistDto,
 	albums: AlbumDto[],
-	tracks: TrackDto[],
+	tracks: TrackDto_Deserialize[],
+};
+
+export type ArtistDetailDto_Serialize = {
+	artist: ArtistDto,
+	albums: AlbumDto[],
+	tracks: TrackDto_Serialize[],
 };
 
 export type ArtistDto = {
@@ -164,6 +209,17 @@ export type Bookmark = {
 	positionMs: number,
 	label: string,
 	lyric: boolean,
+};
+
+export type CollectionStart = {
+	trackId: string,
+	index: number | null,
+	cueMs: number | null,
+};
+
+export type CoverPreview = {
+	digest: string,
+	image: string,
 };
 
 export type DesktopPreferences = {
@@ -184,6 +240,15 @@ export type DesktopState = {
 	error: string | null,
 };
 
+export type Details = {
+	id: string,
+	path: string,
+	original: { [key in string]: string },
+	changes: { [key in string]: string },
+	durationMs: number | null,
+	artworkKey: string | null,
+};
+
 export type DisplayAction = "open" | "close" | "lock" | "unlock" | "status";
 
 export type EditableTheme = {
@@ -193,6 +258,11 @@ export type EditableTheme = {
 	basedOn: string | null,
 	builtIn: boolean,
 	tokens: { [key in string]: ThemeTokenValue },
+};
+
+export type EditedTrack = {
+	id: string,
+	changes: { [key in string]: string },
 };
 
 export type EntityKind = "track" | "album" | "artist" | "folder" | "genre";
@@ -220,11 +290,24 @@ export type GenreDto = {
 	trackCount: number,
 };
 
-export type GlobalSearchResults = {
+export type GlobalSearchResults = GlobalSearchResults_Serialize | GlobalSearchResults_Deserialize;
+
+export type GlobalSearchResults_Deserialize = {
 	query: Expr,
 	artists: ArtistDto[],
 	albums: AlbumDto[],
-	tracks: TrackDto[],
+	tracks: TrackDto_Deserialize[],
+	folders: FolderDto[],
+	genres: GenreDto[],
+	playlists: NamedSearchResult[],
+	views: NamedSearchResult[],
+};
+
+export type GlobalSearchResults_Serialize = {
+	query: Expr,
+	artists: ArtistDto[],
+	albums: AlbumDto[],
+	tracks: TrackDto_Serialize[],
 	folders: FolderDto[],
 	genres: GenreDto[],
 	playlists: NamedSearchResult[],
@@ -248,7 +331,21 @@ export type HistoryEventType = "recent" | "played" | "skipped" | "favorite_set";
 
 export type HistoryPayload = ({ seconds: number | null }) & { value?: never } | ({ value: boolean }) & { seconds?: never };
 
+export type IntegrationAction = { action: "status" } | { action: "begin"; key: string; secret: string } | { action: "finish" } | { action: "cancel" } | { action: "listenBrainz"; token: string } | { action: "discord"; application: string } | { action: "disconnect"; service: Service } | { action: "profile"; service: Service } | { action: "configure"; sharing: Sharing } | { action: "retry" } | { action: "clear" };
+
+export type IntegrationStatus = {
+	sharing: Sharing,
+	lastFm: string | null,
+	listenBrainz: string | null,
+	discord: string | null,
+	pending: number,
+	authorizing: boolean,
+	issue: string | null,
+};
+
 export type LayoutKind = "grid" | "list" | "table";
+
+export type Level = "off" | "track" | "album";
 
 export type LibraryChangeKind = "audio" | "views" | "playlists" | "events" | "themes" | "workspace" | "lyrics";
 
@@ -259,9 +356,22 @@ export type LibraryChangedEvent = {
 	error: string | null,
 };
 
-export type LibraryReport = {
+export type LibraryReport = LibraryReport_Serialize | LibraryReport_Deserialize;
+
+export type LibraryReport_Deserialize = {
+	summary?: ListeningSummary | null,
 	total: number,
-	rows: ReportRow[],
+	rows: ReportRow_Deserialize[],
+	albums: Ranking[],
+	artists: Ranking[],
+	hasMore: boolean,
+	cursor: HistoryCursor | null,
+};
+
+export type LibraryReport_Serialize = {
+	summary?: ListeningSummary | null,
+	total: number,
+	rows: ReportRow_Serialize[],
 	albums: Ranking[],
 	artists: Ranking[],
 	hasMore: boolean,
@@ -313,6 +423,35 @@ export type ListeningSheet_Serialize = {
 	notes: ListeningNotes,
 	lines: LyricsLine_Serialize[],
 	translations: LyricsLine_Serialize[],
+};
+
+export type ListeningSummary = {
+	seconds: number | null,
+	previousSeconds: number | null,
+	plays: number,
+	skips: number,
+	discoveries: number,
+	completeAlbums: number,
+	genres: ([string, number])[],
+	months: ([string, number])[],
+	hours: ([string, number])[],
+};
+
+export type LyricHit = {
+	id: string,
+	title: string,
+	artist: string,
+	excerpt: string,
+};
+
+export type LyricPage = {
+	items: LyricHit[],
+	cursor: string | null,
+};
+
+export type LyricSources = {
+	order: LyricsSource[],
+	online: boolean,
 };
 
 export type LyricsCandidate = {
@@ -368,6 +507,7 @@ export type LyricsPreferenceState = {
 };
 
 export type LyricsPrefetchPolicy = {
+	sources?: LyricSources | null,
 	enabled: boolean,
 	cacheEntryLimit: number,
 	cacheBytesLimit: number,
@@ -409,6 +549,13 @@ export type LyricsSelection = {
 
 export type LyricsSource = "sidecar" | "embedded" | "portable" | "lrclib";
 
+export type MetadataQuery = {
+	title: string,
+	artist: string,
+	album: string,
+	durationMs: number | null,
+};
+
 export type NamedSearchResult = {
 	id: string,
 	name: string,
@@ -418,10 +565,18 @@ export type NamedSearchResult = {
 export type NavigationCatalog = {
 	views: ViewDefinition[],
 	pinned: string[],
+	warnings: string[],
 };
 
-export type OpenFilesReview = {
-	tracks: TrackDto[],
+export type OpenFilesReview = OpenFilesReview_Serialize | OpenFilesReview_Deserialize;
+
+export type OpenFilesReview_Deserialize = {
+	tracks: TrackDto_Deserialize[],
+	unavailable: string[],
+};
+
+export type OpenFilesReview_Serialize = {
+	tracks: TrackDto_Serialize[],
 	unavailable: string[],
 };
 
@@ -432,25 +587,42 @@ export type PlayerErrorEvent = {
 	recoverable: boolean,
 };
 
-export type PlayerQueueChangedEvent = {
-	queue: PlayerQueueItem[],
+export type PlayerQueueChangedEvent = PlayerQueueChangedEvent_Serialize | PlayerQueueChangedEvent_Deserialize;
+
+export type PlayerQueueChangedEvent_Deserialize = {
+	queue: PlayerQueueItem_Deserialize[],
 	playOrder: string[],
 	currentIndex: number | null,
 };
 
-export type PlayerQueueItem = {
+export type PlayerQueueChangedEvent_Serialize = {
+	queue: PlayerQueueItem_Serialize[],
+	playOrder: string[],
+	currentIndex: number | null,
+};
+
+export type PlayerQueueItem = PlayerQueueItem_Serialize | PlayerQueueItem_Deserialize;
+
+export type PlayerQueueItem_Deserialize = {
 	queueId: string,
-	track: TrackDto,
+	track: TrackDto_Deserialize,
+};
+
+export type PlayerQueueItem_Serialize = {
+	queueId: string,
+	track: TrackDto_Serialize,
 };
 
 export type PlayerSnapshot = PlayerSnapshot_Serialize | PlayerSnapshot_Deserialize;
 
 export type PlayerSnapshot_Deserialize = {
+	stopAfter?: string | null,
+	canUndo?: boolean | null,
 	status: PlaybackStatus,
-	queue: PlayerQueueItem[],
+	queue: PlayerQueueItem_Deserialize[],
 	playOrder: string[],
 	currentIndex: number | null,
-	currentTrack: PlayerQueueItem | null,
+	currentTrack: PlayerQueueItem_Deserialize | null,
 	positionMs: number | null,
 	durationMs: number | null,
 	volume: number,
@@ -463,11 +635,13 @@ export type PlayerSnapshot_Deserialize = {
 };
 
 export type PlayerSnapshot_Serialize = {
+	stopAfter?: string | null,
+	canUndo?: boolean | null,
 	status: PlaybackStatus,
-	queue: PlayerQueueItem[],
+	queue: PlayerQueueItem_Serialize[],
 	playOrder: string[],
 	currentIndex: number | null,
-	currentTrack: PlayerQueueItem | null,
+	currentTrack: PlayerQueueItem_Serialize | null,
 	positionMs: number | null,
 	durationMs: number | null,
 	volume: number,
@@ -482,6 +656,8 @@ export type PlayerSnapshot_Serialize = {
 export type PlayerStateEvent = PlayerStateEvent_Serialize | PlayerStateEvent_Deserialize;
 
 export type PlayerStateEvent_Deserialize = {
+	stopAfter?: string | null,
+	canUndo?: boolean | null,
 	status: PlaybackStatus,
 	positionMs: number | null,
 	durationMs: number | null,
@@ -495,6 +671,8 @@ export type PlayerStateEvent_Deserialize = {
 };
 
 export type PlayerStateEvent_Serialize = {
+	stopAfter?: string | null,
+	canUndo?: boolean | null,
 	status: PlaybackStatus,
 	positionMs: number | null,
 	durationMs: number | null,
@@ -507,31 +685,66 @@ export type PlayerStateEvent_Serialize = {
 	loopRange?: [number, number] | null,
 };
 
-export type PlayerTrackChangedEvent = {
-	currentTrack: PlayerQueueItem | null,
+export type PlayerTrackChangedEvent = PlayerTrackChangedEvent_Serialize | PlayerTrackChangedEvent_Deserialize;
+
+export type PlayerTrackChangedEvent_Deserialize = {
+	currentTrack: PlayerQueueItem_Deserialize | null,
 };
 
-export type Playlist = { type: "static"; schema_version: number; id: string; name: string; items: StaticPlaylistItem[] } | { type: "smart"; schema_version: number; id: string; name: string; query: Expr; sort: QuerySort[] };
+export type PlayerTrackChangedEvent_Serialize = {
+	currentTrack: PlayerQueueItem_Serialize | null,
+};
 
-export type PlaylistCatalog = {
-	playlists: Playlist[],
+export type Playlist = Playlist_Serialize | Playlist_Deserialize;
+
+export type PlaylistCatalog = PlaylistCatalog_Serialize | PlaylistCatalog_Deserialize;
+
+export type PlaylistCatalog_Deserialize = {
+	playlists: Playlist_Deserialize[],
 	warnings: string[],
 };
 
-export type PlaylistDraft = { type: "static"; name: string; items: StaticPlaylistItem[] } | { type: "smart"; name: string; query: Expr; sort: QuerySort[] };
+export type PlaylistCatalog_Serialize = {
+	playlists: Playlist_Serialize[],
+	warnings: string[],
+};
 
-export type QueryField = "title" | "artist" | "albumArtist" | "album" | "genre" | "composer" | "year" | "track" | "disc" | "duration" | "codec" | "sampleRate" | "bitDepth" | "channels" | "bitrate" | "path" | "addedAt" | "lastPlayed" | "lastRecent" | "playCount" | "favorite";
+export type PlaylistDraft = PlaylistDraft_Serialize | PlaylistDraft_Deserialize;
 
-export type QueryItems = { kind: "tracks"; items: TrackDto[] } | { kind: "albums"; items: AlbumDto[] } | { kind: "artists"; items: ArtistDto[] } | { kind: "folders"; items: FolderDto[] } | { kind: "genres"; items: GenreDto[] };
+export type PlaylistDraft_Deserialize = ({ type: "static"; name: string; items: StaticPlaylistItem_Deserialize[] }) & { query?: never; sort?: never } | ({ type: "smart"; name: string; query: Expr; sort: QuerySort[] }) & { items?: never };
+
+export type PlaylistDraft_Serialize = ({ type: "static"; name: string; items: StaticPlaylistItem_Serialize[] }) & { query?: never; sort?: never } | ({ type: "smart"; name: string; query: Expr; sort: QuerySort[] }) & { items?: never };
+
+export type Playlist_Deserialize = ({ type: "static"; folder?: string | null; schema_version: number; id: string; name: string; items: StaticPlaylistItem_Deserialize[] }) & { query?: never; sort?: never } | ({ type: "smart"; folder?: string | null; schema_version: number; id: string; name: string; query: Expr; sort: QuerySort[] }) & { items?: never };
+
+export type Playlist_Serialize = ({ type: "static"; folder?: string | null; schema_version: number; id: string; name: string; items: StaticPlaylistItem_Serialize[] }) & { query?: never; sort?: never } | ({ type: "smart"; folder?: string | null; schema_version: number; id: string; name: string; query: Expr; sort: QuerySort[] }) & { items?: never };
+
+export type QueryField = "title" | "artist" | "albumArtist" | "album" | "genre" | "rating" | "labels" | "composer" | "year" | "track" | "disc" | "duration" | "codec" | "sampleRate" | "bitDepth" | "channels" | "bitrate" | "path" | "addedAt" | "lastPlayed" | "lastRecent" | "playCount" | "favorite";
+
+export type QueryItems = QueryItems_Serialize | QueryItems_Deserialize;
+
+export type QueryItems_Deserialize = { kind: "tracks"; items: TrackDto_Deserialize[] } | { kind: "albums"; items: AlbumDto[] } | { kind: "artists"; items: ArtistDto[] } | { kind: "folders"; items: FolderDto[] } | { kind: "genres"; items: GenreDto[] };
+
+export type QueryItems_Serialize = { kind: "tracks"; items: TrackDto_Serialize[] } | { kind: "albums"; items: AlbumDto[] } | { kind: "artists"; items: ArtistDto[] } | { kind: "folders"; items: FolderDto[] } | { kind: "genres"; items: GenreDto[] };
 
 export type QueryOperator = "eq" | "neq" | "contains" | "startsWith" | "gt" | "gte" | "lt" | "lte" | "in";
 
-export type QueryPage = {
+export type QueryPage = QueryPage_Serialize | QueryPage_Deserialize;
+
+export type QueryPage_Deserialize = {
 	entity: EntityKind,
 	page: number,
 	pageSize: number,
 	hasMore: boolean,
-	items: QueryItems,
+	items: QueryItems_Deserialize,
+};
+
+export type QueryPage_Serialize = {
+	entity: EntityKind,
+	page: number,
+	pageSize: number,
+	hasMore: boolean,
+	items: QueryItems_Serialize,
 };
 
 export type QueryRequest = {
@@ -549,6 +762,8 @@ export type QuerySort = {
 
 export type QueryValue = string | number | null | boolean | string[] | (number | null)[];
 
+export type QueueAction = { action: "remove"; id: string } | { action: "undo" } | { action: "stop_after" } | { action: "save"; slot: number } | { action: "restore"; slot: number };
+
 export type QueueInsertMode = "replace" | "next" | "append";
 
 export type Ranking = {
@@ -562,24 +777,50 @@ export type RepeatMode = "off" | "track" | "queue";
 
 export type ReportKind = "history" | "rankings" | "duplicates" | "metadata" | "collections";
 
-export type ReportRow = {
-	track: TrackDto,
+export type ReportRow = ReportRow_Serialize | ReportRow_Deserialize;
+
+export type ReportRow_Deserialize = {
+	track: TrackDto_Deserialize,
 	albumKey: string,
 	playedAt: number | null,
 	conflict: boolean,
 };
 
-export type ResolvedPlaylist = {
-	playlist: Playlist,
-	items: ResolvedPlaylistItem[],
+export type ReportRow_Serialize = {
+	track: TrackDto_Serialize,
+	albumKey: string,
+	playedAt: number | null,
+	conflict: boolean,
+};
+
+export type ResolvedPlaylist = ResolvedPlaylist_Serialize | ResolvedPlaylist_Deserialize;
+
+export type ResolvedPlaylistItem = ResolvedPlaylistItem_Serialize | ResolvedPlaylistItem_Deserialize;
+
+export type ResolvedPlaylistItem_Deserialize = {
+	item: StaticPlaylistItem_Deserialize,
+	track: TrackDto_Deserialize | null,
+	suggested_path: string | null,
+};
+
+export type ResolvedPlaylistItem_Serialize = {
+	item: StaticPlaylistItem_Serialize,
+	track: TrackDto_Serialize | null,
+	suggested_path: string | null,
+};
+
+export type ResolvedPlaylist_Deserialize = {
+	playlist: Playlist_Deserialize,
+	items: ResolvedPlaylistItem_Deserialize[],
 	has_more: boolean,
 	page_only: boolean,
 };
 
-export type ResolvedPlaylistItem = {
-	item: StaticPlaylistItem,
-	track: TrackDto | null,
-	suggested_path: string | null,
+export type ResolvedPlaylist_Serialize = {
+	playlist: Playlist_Serialize,
+	items: ResolvedPlaylistItem_Serialize[],
+	has_more: boolean,
+	page_only: boolean,
 };
 
 export type ResolvedTheme = {
@@ -605,6 +846,22 @@ export type SearchRequest = {
 	limitPerSection: number,
 };
 
+export type Service = "lastFm" | "listenBrainz" | "discord";
+
+export type Sharing = {
+	private: boolean,
+	nowPlaying: boolean,
+	mirrorFavorites: boolean,
+	excludedArtists: string[],
+	excludedFolders: string[],
+};
+
+export type Sheet = {
+	revision: string | null,
+	tracks: Details[],
+	canUndo: boolean,
+};
+
 export type ShortcutAction = "playPause" | "next" | "previous" | "mute" | "volumeUp" | "volumeDown" | "seekForward" | "seekBackward" | "toggleMini" | "openFiles" | "history" | "settings";
 
 export type ShortcutBinding = {
@@ -614,9 +871,44 @@ export type ShortcutBinding = {
 
 export type SortDirection = "asc" | "desc";
 
-export type StaticPlaylistItem = {
+export type Sound = {
+	output: string | null,
+	replayGain: Level,
+	equalizer: [number, number, number, number, number, number, number, number, number, number],
+	speed: number,
+	crossfadeMs: number,
+	fadeMs: number,
+	bypass: boolean,
+};
+
+export type SoundState = {
+	settings: Sound,
+	outputs: ([string, string])[],
+};
+
+export type StaticPlaylistItem = StaticPlaylistItem_Serialize | StaticPlaylistItem_Deserialize;
+
+export type StaticPlaylistItem_Deserialize = {
+	cue_ms?: number | null,
 	path: string,
 	hint: TrackHint,
+};
+
+export type StaticPlaylistItem_Serialize = {
+	cue_ms?: number | null,
+	path: string,
+	hint: TrackHint,
+};
+
+export type Suggestion = {
+	fields: { [key in string]: string },
+	edition: string,
+	score: number,
+};
+
+export type Suggestions = {
+	items: Suggestion[],
+	cached: boolean,
 };
 
 export type ThemeAppearance = "light" | "dark";
@@ -665,7 +957,43 @@ export type TrackDestinations = {
 	folder: string,
 };
 
-export type TrackDto = {
+export type TrackDto = TrackDto_Serialize | TrackDto_Deserialize;
+
+export type TrackDto_Deserialize = {
+	rating?: number | null,
+	labels?: string | null,
+	originalCredit?: string | null,
+	id: string,
+	relPath: string,
+	title: string | null,
+	artist: string | null,
+	artists: string[],
+	albumArtist: string | null,
+	album: string | null,
+	year: number | null,
+	trackNo: number | null,
+	discNo: number | null,
+	genres: string[],
+	composer: string | null,
+	durationMs: number | null,
+	codec: string | null,
+	container: string | null,
+	sampleRate: number | null,
+	bitDepth: number | null,
+	channels: number | null,
+	bitrate: number | null,
+	artworkKey: string | null,
+	addedAt: number | null,
+	lastPlayed: number | null,
+	lastRecent: number | null,
+	playCount: number,
+	favorite: boolean,
+};
+
+export type TrackDto_Serialize = {
+	rating?: number | null,
+	labels?: string | null,
+	originalCredit?: string | null,
 	id: string,
 	relPath: string,
 	title: string | null,

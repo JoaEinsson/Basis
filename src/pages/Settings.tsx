@@ -1,3 +1,7 @@
+import { message } from "../lib/i18n";
+import { tr, viewTitle } from "../lib/i18n";
+import { AudioSettings } from "../components/settings/AudioSettings";
+import { Connections } from "../components/settings/Connections";
 import { ArrowDown, ArrowUp, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
@@ -12,14 +16,21 @@ import {
   type NavigationItem,
 } from "../components/shell/LibraryContext";
 import { Button, Dialog, DialogActions, Toggle } from "../components/ui";
-import { deleteView, saveView, setPinnedViews } from "../lib/tauri";
+import {
+  rebuildLibrary,
+  deleteView,
+  saveView,
+  setPinnedViews,
+} from "../lib/tauri";
 import type { ViewDefinition } from "../lib/types";
 
 const sections = [
   "Library",
   "Appearance",
   "Navigation",
+  "Audio",
   "Lyrics",
+  "Connections",
   "Desktop",
   "Updates",
 ];
@@ -41,6 +52,7 @@ export function Settings() {
     libraryError,
     views,
     pinned: pinnedIds,
+    viewWarnings,
     refreshViews,
     chooseLibrary,
     choosingLibrary,
@@ -62,7 +74,7 @@ export function Settings() {
       setError(
         cause instanceof Error
           ? cause.message
-          : "Primary navigation could not be updated.",
+          : tr("Primary navigation could not be updated."),
       );
     } finally {
       setBusy(false);
@@ -99,7 +111,7 @@ export function Settings() {
       setError(
         cause instanceof Error
           ? cause.message
-          : "The View could not be renamed.",
+          : tr("The View could not be renamed."),
       );
     } finally {
       setBusy(false);
@@ -118,7 +130,7 @@ export function Settings() {
       setError(
         cause instanceof Error
           ? cause.message
-          : "The View could not be deleted.",
+          : tr("The View could not be deleted."),
       );
     } finally {
       setBusy(false);
@@ -129,10 +141,10 @@ export function Settings() {
     <section className="page settings-page" aria-labelledby="settings-title">
       <div className="page-heading">
         <div>
-          <h1 id="settings-title">Settings</h1>
+          <h1 id="settings-title">{tr("Settings")}</h1>
         </div>
       </div>
-      <nav className="settings-nav" aria-label="Settings sections">
+      <nav className="settings-nav" aria-label={tr("Settings sections")}>
         {sections.map((name) => (
           <button
             key={name}
@@ -145,7 +157,7 @@ export function Settings() {
               setParams({ section: name.toLowerCase() }, { replace: true });
             }}
           >
-            {name}
+            {tr(name)}
           </button>
         ))}
       </nav>
@@ -157,11 +169,11 @@ export function Settings() {
         >
           <div className="settings-section-heading">
             <div>
-              <h2 id="music-folder-settings">Music folder</h2>
+              <h2 id="music-folder-settings">{tr("Music folder")}</h2>
               <p>
                 {library
                   ? displayPath(library.rootPath)
-                  : "Choose the folder that contains your music."}
+                  : tr("Choose the folder that contains your music.")}
               </p>
             </div>
             <button
@@ -171,16 +183,46 @@ export function Settings() {
             >
               <FolderOpen aria-hidden="true" size={16} />
               {choosingLibrary
-                ? "Opening…"
+                ? tr("Opening…")
                 : library
-                  ? "Change folder…"
-                  : "Add folder…"}
+                  ? tr("Change folder…")
+                  : tr("Add folder…")}
             </button>
           </div>
+          {library && (
+            <Button
+              disabled={
+                busy || library.status === "scanning" || choosingLibrary
+              }
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await rebuildLibrary();
+                } catch (e) {
+                  setError(
+                    e instanceof Error
+                      ? e.message
+                      : tr("Could not rebuild the index."),
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {tr("Rebuild index")}
+            </Button>
+          )}
+          {error && current === "Library" && (
+            <p role="alert" className="inline-error">
+              {error}
+            </p>
+          )}
           {scan && !scan.progress.complete && !scan.error && (
             <div className="settings-scan-status" role="status">
               <span>
-                Indexing {scan.progress.indexed} of {scan.progress.discovered}
+                {tr("Indexing")} {scan.progress.indexed} {tr("of")}{" "}
+                {scan.progress.discovered}
               </span>
               {scan.progress.currentTitle && (
                 <small>{scan.progress.currentTitle}</small>
@@ -208,11 +250,11 @@ export function Settings() {
           aria-labelledby="navigation-settings"
         >
           <div>
-            <h2 id="navigation-settings">Primary navigation</h2>
+            <h2 id="navigation-settings">{tr("Primary navigation")}</h2>
           </div>
           {library === null && (
             <p className="inline-error">
-              Add a music folder to edit navigation.
+              {tr("Add a music folder to edit navigation.")}
             </p>
           )}
           {error && (
@@ -220,6 +262,11 @@ export function Settings() {
               {error}
             </p>
           )}
+          {viewWarnings?.map((message) => (
+            <p className="inline-error" role="alert" key={message}>
+              {message}
+            </p>
+          ))}
           <div className="view-settings-list">
             {navigation.map((view) => {
               const pinnedIndex = pinned.findIndex(
@@ -230,14 +277,17 @@ export function Settings() {
               return (
                 <div className="view-setting-row" key={view.id}>
                   <span>
-                    <span className="entity-title">{view.name}</span>
+                    <span className="entity-title">{viewTitle(view)}</span>
                   </span>
                   <span className="row-actions">
                     {view.pin_to_sidebar && (
                       <>
                         <button
                           type="button"
-                          aria-label={`Move ${view.name} earlier`}
+                          aria-label={message(
+                            "Move {0} earlier",
+                            viewTitle(view),
+                          )}
                           disabled={busy || pinnedIndex === 0}
                           onClick={() => movePinned(view, -1)}
                         >
@@ -245,7 +295,10 @@ export function Settings() {
                         </button>
                         <button
                           type="button"
-                          aria-label={`Move ${view.name} later`}
+                          aria-label={message(
+                            "Move {0} later",
+                            viewTitle(view),
+                          )}
                           disabled={busy || pinnedIndex === pinned.length - 1}
                           onClick={() => movePinned(view, 1)}
                         >
@@ -256,7 +309,7 @@ export function Settings() {
                     {custom && (
                       <button
                         type="button"
-                        aria-label={`Rename ${view.name}`}
+                        aria-label={message("Rename {0}", viewTitle(view))}
                         disabled={busy}
                         onClick={() => setRenaming(view)}
                       >
@@ -266,7 +319,7 @@ export function Settings() {
                     {custom && (
                       <button
                         type="button"
-                        aria-label={`Delete ${view.name}`}
+                        aria-label={message("Delete {0}", viewTitle(view))}
                         disabled={busy}
                         onClick={() => setDeleting(view)}
                       >
@@ -274,12 +327,15 @@ export function Settings() {
                       </button>
                     )}
                     <Toggle
-                      aria-label={`Show ${view.name} in toolbar`}
+                      aria-label={message(
+                        "Show {0} in toolbar",
+                        viewTitle(view),
+                      )}
                       checked={view.pin_to_sidebar}
                       disabled={busy || library === null}
                       onChange={() => togglePinned(view)}
                     >
-                      <span className="sr-only">{view.name}</span>
+                      <span className="sr-only">{viewTitle(view)}</span>
                     </Toggle>
                   </span>
                 </div>
@@ -288,8 +344,14 @@ export function Settings() {
           </div>
         </section>
       </div>
+      <div id="panel-Audio" hidden={current !== "Audio"}>
+        {current === "Audio" && <AudioSettings />}
+      </div>
       <div id="panel-Lyrics" hidden={current !== "Lyrics"}>
         <LyricsSettings />
+      </div>
+      <div id="panel-Connections" hidden={current !== "Connections"}>
+        {current === "Connections" && <Connections />}
       </div>
       <div id="panel-Updates" hidden={current !== "Updates"}>
         <UpdatePanel />
@@ -297,7 +359,7 @@ export function Settings() {
 
       {renaming && (
         <NameDialog
-          title="Rename View"
+          title={tr("Rename View")}
           initialName={renaming.name}
           busy={busy}
           onCancel={() => setRenaming(null)}
@@ -311,15 +373,18 @@ export function Settings() {
           dismissible={!busy}
           onClose={() => setDeleting(null)}
         >
-          <h2 id="delete-view-title">Delete “{deleting.name}”?</h2>
+          <h2 id="delete-view-title">
+            {tr("Delete “")}
+            {deleting.name}”?
+          </h2>
           <DialogActions>
-            <Button onClick={() => setDeleting(null)}>Cancel</Button>
+            <Button onClick={() => setDeleting(null)}>{tr("Cancel")}</Button>
             <Button
               variant="destructive"
               disabled={busy}
               onClick={() => void confirmDelete()}
             >
-              Delete View
+              {tr("Delete View")}
             </Button>
           </DialogActions>
         </Dialog>
@@ -358,7 +423,7 @@ function NameDialog({
       >
         <h2>{title}</h2>
         <label>
-          Name
+          {tr("Name")}
           <input
             autoFocus
             value={name}
@@ -367,10 +432,10 @@ function NameDialog({
         </label>
         <DialogActions>
           <button type="button" onClick={onCancel}>
-            Cancel
+            {tr("Cancel")}
           </button>
           <button type="submit" disabled={busy || !name.trim()}>
-            Save
+            {tr("Save")}
           </button>
         </DialogActions>
       </form>

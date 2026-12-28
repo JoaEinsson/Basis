@@ -1,6 +1,6 @@
 [package]
 name = "basis"
-version = "0.8.0"
+version = "0.16.0"
 description = "A local-first, data-driven music player"
 authors = ["JoaEinsson"]
 license = "Apache-2.0"
@@ -16,6 +16,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+discord-rich-presence = "1.1"
+md-5 = "0.10"
+open = "5"
 base64 = "0.22"
 blake3 = "1.8"
 ignore = "0.4"
@@ -33,9 +36,8 @@ souvlaki = "=0.8.3"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-process = "2"
-tauri-plugin-single-instance = "2"
+tauri-plugin-single-instance = { path = "vendor/tauri-plugin-single-instance" }
 tauri-plugin-notification = "2"
-tauri-plugin-opener = "2"
 # Our signed NSIS and AppImage assets are direct binaries, never ZIP archives.
 tauri-plugin-updater = { version = "=2.10.0", default-features = false, features = ["rustls-tls"] }
 tauri-specta = { version = "2.0.0-rc.25", features = ["derive", "typescript"] }
@@ -43,14 +45,16 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 tempfile = "3.27"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
-voxio = { version = "=0.2.3", features = ["waveform"] }
+voxio = { path = "vendor/voxio", features = ["waveform"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
+dbus-secret-service = { version = "4.2", features = ["crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
 basis-taskbar = { path = "taskbar" }
 winreg = "0.55"
+keyring = { version = "3.6", features = ["windows-native"] }
 
 [dev-dependencies]
 jsonschema = { version = "0.18", default-features = false }

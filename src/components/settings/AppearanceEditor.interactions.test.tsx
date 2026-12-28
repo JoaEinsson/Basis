@@ -108,6 +108,10 @@ it("shows dirty feedback and confirms before discarding theme edits", async () =
   expect(screen.getByText("Saved")).toBeInTheDocument();
   fireEvent.change(name, { target: { value: "Changed Theme" } });
   expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Language"), {
+    target: { value: "pt-BR" },
+  });
+  expect(screen.getByRole("button", { name: "Apply language" })).toBeDisabled();
 
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(

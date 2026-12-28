@@ -10,7 +10,6 @@ use std::{
 };
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
 #[tauri::command]
@@ -142,7 +141,6 @@ pub async fn desktop_file_registration(
 #[tauri::command]
 #[specta::specta]
 pub async fn desktop_reveal_track(
-    app: AppHandle,
     state: State<'_, AppState>,
     track_id: Uuid,
 ) -> Result<(), String> {
@@ -150,11 +148,14 @@ pub async fn desktop_reveal_track(
         .active_library()?
         .ok_or("Choose a music folder first")?;
     tauri::async_runtime::spawn_blocking(move || {
-        let track = library.database.tracks_by_ids(&[track_id])?.remove(0);
+        let track = library
+            .database
+            .tracks_by_ids(&[track_id])?
+            .into_iter()
+            .next()
+            .ok_or("Track unavailable")?;
         let path = resolve_inside_root(&library.root, &track.rel_path)?;
-        app.opener()
-            .reveal_item_in_dir(path)
-            .map_err(|e| e.to_string())
+        files::reveal(&path)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -175,4 +176,26 @@ pub async fn desktop_track_destinations(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn desktop_drop_target(app: AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(window) = app.get_webview_window("file-drop") {
+        return window.set_focus().map_err(|e| e.to_string());
+    }
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "file-drop",
+        tauri::WebviewUrl::App("index.html?display=file-drop".into()),
+    )
+    .title("Basis")
+    .inner_size(360., 160.)
+    .center()
+    .resizable(false)
+    .always_on_top(true)
+    .build()
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }

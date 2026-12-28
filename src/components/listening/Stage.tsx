@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import {
   useEffect,
   useLayoutEffect,
@@ -252,7 +253,7 @@ export function Interlude({
     );
   });
   return gap ? (
-    <span className="interlude" aria-label="Instrumental break">
+    <span className="interlude" aria-label={tr("Instrumental break")}>
       <i />
       <i />
       <i />
@@ -320,7 +321,8 @@ export function Visualizer() {
     };
   }, [running, fps]);
   if (!running) return null;
-  if (failed) return <small role="status">Visualizer unavailable</small>;
+  if (failed)
+    return <small role="status">{tr("Visualizer unavailable")}</small>;
   return (
     <svg
       aria-hidden="true"
@@ -364,6 +366,8 @@ export function NextHint() {
   const next = s.queue.find((i) => i.queueId === id)?.track;
   if (!next) return null;
   return (
-    <small className="stage-next">Up next · {next.title ?? next.relPath}</small>
+    <small className="stage-next">
+      {tr("Up next ·")} {next.title ?? next.relPath}
+    </small>
   );
 }

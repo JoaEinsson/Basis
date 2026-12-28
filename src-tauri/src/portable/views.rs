@@ -23,6 +23,7 @@ const NAVIGATION_CONFIGURED: &str = "toolbar_destinations_configured";
 pub struct NavigationCatalog {
     pub views: Vec<ViewDefinition>,
     pub pinned: Vec<String>,
+    pub warnings: Vec<String>,
 }
 
 pub fn load_views(root: &Path) -> Result<Vec<ViewDefinition>, String> {
@@ -30,10 +31,14 @@ pub fn load_views(root: &Path) -> Result<Vec<ViewDefinition>, String> {
 }
 
 pub fn load_navigation(root: &Path) -> Result<NavigationCatalog, String> {
-    let workspace = ensure_workspace(root)?;
+    let mut warnings = Vec::new();
+    let workspace = ensure_workspace(root).unwrap_or_else(|_| {
+        warnings.push("Could not load .musiclib/workspace.json".into());
+        Workspace::default_portable()
+    });
     let pinned: HashSet<&str> = workspace.sidebar.iter().map(String::as_str).collect();
     let mut views = built_in_views();
-    views.extend(load_custom_views(root)?);
+    views.extend(load_custom_views(root, &mut warnings)?);
     for view in &mut views {
         view.pin_to_sidebar = pinned.contains(view.id.as_str());
     }
@@ -59,13 +64,21 @@ pub fn load_navigation(root: &Path) -> Result<NavigationCatalog, String> {
             }
         }
     }
-    Ok(NavigationCatalog { views, pinned: ids })
+    Ok(NavigationCatalog {
+        views,
+        pinned: ids,
+        warnings,
+    })
 }
 
 pub fn save_view(root: &Path, view: ViewDefinition) -> Result<ViewDefinition, String> {
     view.validate()?;
     custom_view_uuid(&view.id)?;
+    ensure_workspace(root)?;
     let path = view_path(root, &view.id)?;
+    if path.try_exists().map_err(|e| e.to_string())? {
+        read_view(&path)?;
+    }
     write_atomic_json(&path, &view)?;
     update_pin_for_view(root, &view.id, view.pin_to_sidebar)?;
     Ok(view)
@@ -91,8 +104,10 @@ pub fn duplicate_view(
 }
 
 pub fn delete_view(root: &Path, id: &str) -> Result<(), String> {
+    ensure_workspace(root)?;
     let path = view_path(root, id)?;
-    if path.exists() {
+    if path.try_exists().map_err(|e| e.to_string())? {
+        read_view(&path)?;
         fs::remove_file(&path)
             .map_err(|error| format!("Could not delete custom View {id}: {error}"))?;
     }
@@ -133,7 +148,10 @@ pub fn set_pinned_views(root: &Path, ids: Vec<String>) -> Result<Vec<String>, St
     Ok(ids)
 }
 
-fn load_custom_views(root: &Path) -> Result<Vec<ViewDefinition>, String> {
+fn load_custom_views(
+    root: &Path,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<ViewDefinition>, String> {
     let directory = root.join(MUSICLIB_DIRECTORY).join("views");
     fs::create_dir_all(&directory)
         .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
@@ -150,29 +168,30 @@ fn load_custom_views(root: &Path) -> Result<Vec<ViewDefinition>, String> {
 
     let mut views = Vec::with_capacity(paths.len());
     for path in paths {
-        let metadata = fs::metadata(&path)
-            .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
-        if metadata.len() > MAX_VIEW_FILE_BYTES {
-            return Err(format!(
-                "Custom View {} exceeds the safety limit",
-                path.display()
+        if let Ok(view) = read_view(&path) {
+            views.push(view)
+        } else {
+            warnings.push(format!(
+                "Could not load .musiclib/views/{}",
+                path.file_name().unwrap_or_default().to_string_lossy()
             ));
         }
-        let contents = fs::read_to_string(&path)
-            .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-        let view: ViewDefinition = serde_json::from_str(&contents)
-            .map_err(|error| format!("Custom View {} is invalid: {error}", path.display()))?;
-        view.validate()?;
-        let expected = custom_view_uuid(&view.id)?;
-        if path.file_stem().and_then(|stem| stem.to_str()) != Some(&expected.to_string()) {
-            return Err(format!(
-                "Custom View filename does not match its ID: {}",
-                path.display()
-            ));
-        }
-        views.push(view);
     }
     Ok(views)
+}
+
+fn read_view(path: &Path) -> Result<ViewDefinition, String> {
+    let view: ViewDefinition =
+        super::workspace::read_json(path, "Custom View", MAX_VIEW_FILE_BYTES)?;
+    view.validate()?;
+    let expected = custom_view_uuid(&view.id)?;
+    if path.file_stem().and_then(|stem| stem.to_str()) != Some(&expected.to_string()) {
+        return Err(format!(
+            "Custom View filename does not match its ID: {}",
+            path.display()
+        ));
+    }
+    Ok(view)
 }
 
 fn update_pin_for_view(root: &Path, id: &str, pinned: bool) -> Result<(), String> {
@@ -218,6 +237,23 @@ mod tests {
     };
 
     use super::{delete_view, duplicate_view, load_views, save_view, set_pinned_views};
+
+    #[test]
+    fn invalid_view_does_not_hide_other_views_or_allow_overwrites() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        ensure_layout(root).unwrap();
+        let good = duplicate_view(root, "builtin:albums", "Keep").unwrap();
+        let bad = duplicate_view(root, "builtin:albums", "Bad").unwrap();
+        let path = super::view_path(root, &bad.id).unwrap();
+        fs::write(&path, "{").unwrap();
+        let nav = super::load_navigation(root).unwrap();
+        assert_eq!(nav.warnings.len(), 1);
+        assert!(nav.views.iter().any(|v| v.id == good.id));
+        assert!(delete_view(root, &bad.id).is_err());
+        assert!(save_view(root, bad).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "{");
+    }
 
     #[test]
     fn toolbar_links_default_on_and_keep_explicit_order_and_hidden_state() {

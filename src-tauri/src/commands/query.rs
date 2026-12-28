@@ -122,7 +122,11 @@ pub fn views_list(state: State<'_, AppState>) -> Result<NavigationCatalog, Strin
                 .filter(|v| v.pin_to_sidebar)
                 .map(|v| v.id.clone())
                 .collect();
-            NavigationCatalog { views, pinned }
+            NavigationCatalog {
+                views,
+                pinned,
+                warnings: Vec::new(),
+            }
         }
     };
     for view in &catalog.views {

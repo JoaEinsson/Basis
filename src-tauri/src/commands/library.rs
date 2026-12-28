@@ -13,7 +13,7 @@ use tauri_specta::Event;
 use crate::{
     app_state::AppState,
     domain::track::{LibrarySummary, ScanProgress},
-    library::{scanner::scan_while, service::open_library, watcher::start_library_watcher},
+    library::{scanner::scan_index, service::open_library, watcher::start_library_watcher},
     local_settings::remember_library_root,
     player::service::PlayerService,
     portable::events::rebuild_projection,
@@ -85,7 +85,9 @@ pub async fn artwork_thumbnail(
         .active_library()?
         .ok_or_else(|| "Choose a music folder before loading artwork".to_owned())?;
     tauri::async_runtime::spawn_blocking(move || {
-        crate::library::artwork::read_cached_thumbnail(
+        crate::library::scanner::recover_thumbnail(
+            &library.root,
+            &library.database,
             &library.artwork_cache_dir,
             &artwork_key,
             dimension,
@@ -117,12 +119,27 @@ async fn choose_folder(app: &AppHandle) -> Result<Option<PathBuf>, String> {
 }
 
 pub(crate) fn start_scan(app: AppHandle, state: AppState, generation: u64) {
+    launch_scan(app, state, generation, false)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn library_rebuild(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let generation = state.begin_scan()?;
+    launch_scan(app, state.inner().clone(), generation, true);
+    Ok(())
+}
+
+fn launch_scan(app: AppHandle, state: AppState, generation: u64, rebuild: bool) {
     std::thread::spawn(move || {
         let active = match state.active_library() {
             Ok(Some(active)) => active,
             Ok(None) | Err(_) => return,
         };
-        let scan_result = scan_while(
+        if !state.is_generation_current(generation) {
+            return;
+        }
+        let scan_result = scan_index(
             &active.root,
             active.summary.library_id,
             &active.database,
@@ -141,6 +158,7 @@ pub(crate) fn start_scan(app: AppHandle, state: AppState, generation: u64) {
                 }
             },
             || state.is_generation_current(generation),
+            rebuild,
         )
         .and_then(|progress| {
             if !state.is_generation_current(generation) {

@@ -102,9 +102,9 @@ pub(crate) fn notes_at(
         .lock()
         .map_err(|_| "Listening notes unavailable")?;
     resolve_inside_root(root, &track.rel_path)?;
-    let recording =
-        serde_json::to_string(&(&track.title, &track.artist, &track.album, track.duration_ms))
-            .map_err(|e| e.to_string())?;
+    let (title, artist, album) = track.recording_credit();
+    let recording = serde_json::to_string(&(title, artist, album, track.duration_ms))
+        .map_err(|e| e.to_string())?;
     let key = blake3::hash(format!("{}\0{recording}", track.rel_path).as_bytes());
     let mut dir = root.to_path_buf();
     for name in [".musiclib", "lyrics", "listening"] {

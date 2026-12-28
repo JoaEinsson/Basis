@@ -52,6 +52,16 @@ impl Manifest {
 
 pub fn ensure_layout(root: &Path) -> Result<Manifest, String> {
     let musiclib = root.join(MUSICLIB_DIRECTORY);
+    ensure_directory(&musiclib)?;
+    let manifest_path = musiclib.join(MANIFEST_FILE);
+    let manifest = if manifest_path.try_exists().map_err(|e| e.to_string())? {
+        read_manifest(&manifest_path)?
+    } else {
+        let manifest = Manifest::new()?;
+        write_atomic_json(&manifest_path, &manifest)?;
+        manifest
+    };
+    manifest.validate()?;
     for directory in [
         "views",
         "playlists",
@@ -60,29 +70,29 @@ pub fn ensure_layout(root: &Path) -> Result<Manifest, String> {
         "events",
         "overrides",
     ] {
-        fs::create_dir_all(musiclib.join(directory))
-            .map_err(|error| format!("Could not create .musiclib/{directory}: {error}"))?;
+        ensure_directory(&musiclib.join(directory))?;
     }
-
-    let manifest_path = musiclib.join(MANIFEST_FILE);
-    let manifest = if manifest_path.exists() {
-        read_manifest(&manifest_path)?
-    } else {
-        let manifest = Manifest::new()?;
-        write_atomic_json(&manifest_path, &manifest)?;
-        manifest
-    };
-    manifest.validate()?;
     Ok(manifest)
 }
 
-fn read_manifest(path: &Path) -> Result<Manifest, String> {
-    let contents = fs::read_to_string(path)
-        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-    if contents.len() > 256 * 1024 {
-        return Err("manifest.json exceeds the safety limit".to_owned());
+pub(crate) fn ensure_directory(path: &Path) -> Result<(), String> {
+    match fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+            if !meta.is_dir() {
+                return Err(format!("Expected a library directory: {}", path.display()));
+            }
+            #[cfg(windows)]
+            if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
+                return Err("Library state directories cannot be junctions".into());
+            }
+            Ok(())
+        }
+        Err(e) => Err(format!("Could not create {}: {e}", path.display())),
     }
-    let manifest = serde_json::from_str(&contents)
-        .map_err(|error| format!("manifest.json is invalid JSON: {error}"))?;
-    Ok(manifest)
+}
+
+fn read_manifest(path: &Path) -> Result<Manifest, String> {
+    super::workspace::read_json(path, "manifest.json", 256 * 1024)
 }

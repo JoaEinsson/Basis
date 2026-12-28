@@ -1,3 +1,6 @@
+import { message } from "../lib/i18n";
+import { tr } from "../lib/i18n";
+import { openEditor } from "../lib/metadata";
 import { ArrowLeft, Play, Shuffle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -40,7 +43,7 @@ export function AlbumDetail() {
           setError(
             cause instanceof Error
               ? cause.message
-              : "Album could not be loaded.",
+              : tr("Album could not be loaded."),
           );
         }
       })
@@ -54,10 +57,13 @@ export function AlbumDetail() {
 
   if (loading && detail?.album.albumKey !== albumKey) {
     return (
-      <section className="page detail-loading-state" aria-label="Loading album">
-        <Skeleton label="Loading album artwork" />
-        <Skeleton label="Loading album details" />
-        <Skeleton label="Loading album tracks" />
+      <section
+        className="page detail-loading-state"
+        aria-label={tr("Loading album")}
+      >
+        <Skeleton label={tr("Loading album artwork")} />
+        <Skeleton label={tr("Loading album details")} />
+        <Skeleton label={tr("Loading album tracks")} />
       </section>
     );
   }
@@ -65,10 +71,10 @@ export function AlbumDetail() {
     return (
       <section className="page">
         <LocalErrorState
-          title="Album unavailable"
+          title={tr("Album unavailable")}
           onRetry={() => setLibraryRevision((revision) => revision + 1)}
         >
-          <p>{error ?? "This album is no longer in the index."}</p>
+          <p>{error ?? tr("This album is no longer in the index.")}</p>
         </LocalErrorState>
       </section>
     );
@@ -81,7 +87,7 @@ export function AlbumDetail() {
         type="button"
         onClick={() => navigate(-1)}
       >
-        <ArrowLeft aria-hidden="true" size={17} /> Back
+        <ArrowLeft aria-hidden="true" size={17} /> {tr("Back")}
       </button>
       <header className="album-header">
         <ArtworkPlaceholder
@@ -97,7 +103,7 @@ export function AlbumDetail() {
           <p className="detail-metadata">
             {[
               detail.album.year,
-              `${detail.album.trackCount} tracks`,
+              message("{0} tracks", detail.album.trackCount),
               formatDuration(detail.album.durationMs),
             ]
               .filter(Boolean)
@@ -110,14 +116,21 @@ export function AlbumDetail() {
               disabled={detail.tracks.length === 0}
               onClick={() => void startAlbum(detail.tracks[0]?.id)}
             >
-              <Play aria-hidden="true" size={17} /> Play
+              <Play aria-hidden="true" size={17} /> {tr("Play")}
             </button>
             <button
               type="button"
               disabled={detail.tracks.length === 0}
               onClick={() => void startAlbum(detail.tracks[0]?.id, true)}
             >
-              <Shuffle aria-hidden="true" size={17} /> Shuffle
+              <Shuffle aria-hidden="true" size={17} /> {tr("Shuffle")}
+            </button>
+            <button
+              type="button"
+              disabled={!detail.tracks.length}
+              onClick={() => openEditor(detail.tracks.map((t) => t.id))}
+            >
+              {tr("Edit album")}
             </button>
           </div>
           {player.error && (
@@ -128,7 +141,7 @@ export function AlbumDetail() {
         </div>
       </header>
       <section className="detail-section" aria-labelledby="album-tracks">
-        <h2 id="album-tracks">Tracks</h2>
+        <h2 id="album-tracks">{tr("Tracks")}</h2>
         {detail.tracks.length > 0 ? (
           <TrackList
             showDiscs
@@ -146,8 +159,8 @@ export function AlbumDetail() {
             onFavorite={(track, value) => void setFavorite(track.id, value)}
           />
         ) : (
-          <EmptyState title="No tracks">
-            <p>This album has no indexed tracks.</p>
+          <EmptyState title={tr("No tracks")}>
+            <p>{tr("This album has no indexed tracks.")}</p>
           </EmptyState>
         )}
       </section>

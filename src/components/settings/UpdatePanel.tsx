@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { Download, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getAppHealth } from "../../lib/tauri";
@@ -38,15 +39,17 @@ export function UpdatePanel() {
     >
       <div className="settings-section-heading">
         <div>
-          <h2 id="update-settings">About and updates</h2>
-          <p>Version {currentVersion ?? "…"}</p>
+          <h2 id="update-settings">{tr("About and updates")}</h2>
+          <p>
+            {tr("Version")} {currentVersion ?? "…"}
+          </p>
         </div>
         <button
           type="button"
           disabled={busy}
           onClick={() => void updater.checkNow()}
         >
-          <RefreshCw aria-hidden="true" size={16} /> Check for updates
+          <RefreshCw aria-hidden="true" size={16} /> {tr("Check for updates")}
         </button>
       </div>
 
@@ -58,19 +61,19 @@ export function UpdatePanel() {
           void updater.setAutomaticChecks(event.target.checked)
         }
       >
-        Check automatically
+        {tr("Check automatically")}
       </Toggle>
 
       {updater.policy?.lastCheckAt && (
         <p className="update-secondary">
-          Last attempt: {formatDate(updater.policy.lastCheckAt)}
+          {tr("Last attempt:")} {formatDate(updater.policy.lastCheckAt)}
         </p>
       )}
       {updater.status === "checking" && (
-        <p role="status">Checking for updates…</p>
+        <p role="status">{tr("Checking for updates…")}</p>
       )}
       {updater.status === "upToDate" && (
-        <p role="status">Basis is up to date.</p>
+        <p role="status">{tr("Basis is up to date.")}</p>
       )}
       {updater.error && (
         <p className="inline-error" role="alert">
@@ -81,9 +84,11 @@ export function UpdatePanel() {
       {updater.available && (
         <div className="update-available">
           <div>
-            <strong>Basis {updater.available.version} is available</strong>
+            <strong>
+              Basis {updater.available.version} {tr("is available")}
+            </strong>
             <span>
-              Installed: {updater.available.currentVersion}
+              {tr("Installed:")} {updater.available.currentVersion}
               {updater.available.date
                 ? ` · Published ${formatDate(updater.available.date)}`
                 : ""}
@@ -95,29 +100,30 @@ export function UpdatePanel() {
           {updater.status === "downloading" && (
             <div className="update-progress" role="status">
               <Progress
-                label="Downloading update"
+                label={tr("Downloading update")}
                 value={progress ?? undefined}
                 max={1}
               />
               <span>
                 {progress === null
-                  ? "Downloading update…"
+                  ? tr("Downloading update…")
                   : `Downloading ${Math.round(progress * 100)}%`}
               </span>
             </div>
           )}
           {updater.status === "installing" && (
-            <p role="status">Installing update…</p>
+            <p role="status">{tr("Installing update…")}</p>
           )}
           {updater.status === "available" && (
             <button type="button" onClick={() => setConfirming(true)}>
-              <Download aria-hidden="true" size={16} /> Download and install
+              <Download aria-hidden="true" size={16} />{" "}
+              {tr("Download and install")}
             </button>
           )}
         </div>
       )}
       {updater.status === "installed" && (
-        <p role="status">Update installed. Restarting Basis…</p>
+        <p role="status">{tr("Update installed. Restarting Basis…")}</p>
       )}
 
       {confirming && updater.available && (
@@ -127,14 +133,15 @@ export function UpdatePanel() {
           onClose={() => setConfirming(false)}
         >
           <h2 id="install-update-title">
-            Install Basis {updater.available.version}?
+            {tr("Install Basis")} {updater.available.version}?
           </h2>
           <p>
-            Basis will close, install the update, and reopen. Playback will
-            stop.
+            {tr(
+              "Basis will close, install the update, and reopen. Playback will stop.",
+            )}
           </p>
           <DialogActions>
-            <Button onClick={() => setConfirming(false)}>Cancel</Button>
+            <Button onClick={() => setConfirming(false)}>{tr("Cancel")}</Button>
             <Button
               variant="primary"
               onClick={() => {
@@ -142,7 +149,7 @@ export function UpdatePanel() {
                 void updater.installAvailable();
               }}
             >
-              Install and relaunch
+              {tr("Install and relaunch")}
             </Button>
           </DialogActions>
         </Dialog>

@@ -4,6 +4,10 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone)]
 pub struct IndexedTrack {
+    pub rating: Option<u8>,
+    pub labels: Option<String>,
+    pub original_credit: Option<String>,
+    pub edit_stamp: Option<String>,
     pub id: Uuid,
     pub album_key: Uuid,
     pub rel_path: String,

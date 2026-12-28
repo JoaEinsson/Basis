@@ -275,6 +275,7 @@ export function handleFixtureCommand(
           pin_to_sidebar: pinned.includes(view.id),
         })),
         pinned,
+        warnings: [],
       };
     case "views_set_pinned":
       pinned = payload.ids as string[];
@@ -355,6 +356,34 @@ export function handleFixtureCommand(
       return false;
     case "artwork_thumbnail":
       return null;
+    case "integrations_action":
+      return {
+        private: false,
+        lastFm: null,
+        listenBrainz: null,
+        discord: null,
+        pending: 0,
+        sharing: {
+          private: false,
+          mirrorFavorites: false,
+          nowPlaying: true,
+          excludedFolders: [],
+          excludedArtists: [],
+        },
+      };
+    case "player_sound":
+      return {
+        settings: payload.settings ?? {
+          output: null,
+          replayGain: "off",
+          speed: 100,
+          equalizer: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          crossfadeMs: 0,
+          fadeMs: 0,
+          bypass: false,
+        },
+        outputs: [["fixture", "Headphones"]],
+      };
     case "player_get_state":
       return playerSnapshot;
     case "player_play_collection":
@@ -377,7 +406,10 @@ export function handleFixtureCommand(
         ...playerSnapshot,
         volume: Number(payload.volume ?? 72),
       };
-      return playerSnapshot;
+      void import("@tauri-apps/api/event").then(({ emit }) =>
+        emit("player://state", playerSnapshot),
+      );
+      return null;
     case "player_set_shuffle":
       playerSnapshot = { ...playerSnapshot, shuffle: Boolean(payload.enabled) };
       return playerSnapshot;
@@ -436,15 +468,18 @@ export function handleFixtureCommand(
       return lyricsFor(activeMode);
     case "lyrics_set_offset":
       return { offsetMs: Number(payload.offsetMs ?? 0), selection: null };
+    case "lyrics_sources":
     case "lyrics_prefetch_policy":
       return {
         enabled: false,
+        sources: { order: ["sidecar", "embedded", "portable"], online: true },
         cacheEntryLimit: 64,
         cacheBytesLimit: 8 * 1024 * 1024,
       };
     case "lyrics_set_prefetch":
       return {
         enabled: Boolean(payload.enabled),
+        sources: { order: ["sidecar", "embedded", "portable"], online: true },
         cacheEntryLimit: 64,
         cacheBytesLimit: 8 * 1024 * 1024,
       };
@@ -707,7 +742,7 @@ function lyricsFor(mode: FixtureMode): LyricsResolution {
         },
         {
           timestampMs: 118_000,
-          text: "Long lines must wrap naturally instead of creating a horizontal scrollbar inside the lyrics pane",
+          text: "I can hear the last train crossing the river as the morning comes through the station windows",
         },
         { timestampMs: 146_000, text: "Stay near the sound" },
         { timestampMs: 172_000, text: "Stay near the sound" },

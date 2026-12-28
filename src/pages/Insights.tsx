@@ -1,3 +1,6 @@
+import { tr } from "../lib/i18n";
+import { openEditor } from "../lib/metadata";
+import { revealTrack } from "../lib/tauri";
 import { useEffect, useState } from "react";
 import {
   Link,
@@ -23,19 +26,19 @@ import type {
 
 type InsightTab = Exclude<ReportKind, "history">;
 const tabs: Record<InsightTab, string> = {
-  rankings: "Rankings",
-  collections: "Compilations & multi-disc",
-  duplicates: "Possible duplicates",
-  metadata: "Metadata",
+  rankings: tr("Rankings"),
+  collections: tr("Compilations & multi-disc"),
+  duplicates: tr("Possible duplicates"),
+  metadata: tr("Metadata"),
 };
 const empty: Record<ReportKind, string> = {
-  rankings: "No rankings in this period.",
-  history: "No plays in this period.",
-  collections: "No compilations or multi-disc albums.",
-  duplicates: "No possible duplicates.",
-  metadata: "No missing fields or numbering conflicts.",
+  rankings: tr("No rankings in this period."),
+  history: tr("No plays in this period."),
+  collections: tr("No compilations or multi-disc albums."),
+  duplicates: tr("No possible duplicates."),
+  metadata: tr("No missing fields or numbering conflicts."),
 };
-const periods = [7, 30, 90, 0];
+const periods = [7, 30, 90, 365, 0];
 
 function Rankings({
   items,
@@ -47,7 +50,9 @@ function Rankings({
   if (!items.length) return null;
   return (
     <section>
-      <h2>Top {kind}</h2>
+      <h2>
+        {tr("Top")} {tr(kind)}
+      </h2>
       {items.map((item, index) => (
         <Link
           key={item.key}
@@ -76,8 +81,9 @@ export function missingFields({ track: t, conflict }: ReportRow) {
     !t.artworkKey && "cover",
   ].filter(Boolean);
   return [
-    missing.length > 0 && "Missing " + missing.join(", "),
-    conflict && "Conflicting track number",
+    missing.length > 0 &&
+      tr("Missing ") + missing.map((m) => tr(String(m))).join(", "),
+    conflict && tr("Conflicting track number"),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -97,7 +103,7 @@ export function Insights() {
         ? tab
         : "rankings";
   const timed = kind === "history" || kind === "rankings";
-  const title = kind === "history" ? "Listening history" : "Insights";
+  const title = kind === "history" ? tr("Listening history") : tr("Insights");
   const days = periods.find((d) => String(d) === params.get("days")) ?? 30;
   const history = location.state as {
     cursors: LibraryReport["cursor"][];
@@ -184,7 +190,7 @@ export function Insights() {
   if (!library)
     return (
       <section className="page">
-        <Link to="/home">Open library</Link>
+        <Link to="/home">{tr("Open library")}</Link>
       </section>
     );
   return (
@@ -198,20 +204,20 @@ export function Insights() {
         </h1>
         {timed && (
           <select
-            aria-label="Period"
+            aria-label={tr("Period")}
             value={days}
             onChange={(e) => change(kind, Number(e.target.value))}
           >
             {periods.map((d) => (
               <option key={d} value={d}>
-                {d ? "Last " + d + " days" : "All time"}
+                {d ? tr("Last ") + d + " " + tr("days") : tr("All time")}
               </option>
             ))}
           </select>
         )}
       </header>
       {kind !== "history" && (
-        <nav aria-label="Insights">
+        <nav aria-label={tr("Insights")}>
           {(Object.keys(tabs) as InsightTab[]).map((t) => (
             <button key={t} aria-pressed={kind === t} onClick={() => change(t)}>
               {tabs[t]}
@@ -223,8 +229,8 @@ export function Insights() {
         <LocalErrorState
           title={
             kind === "history"
-              ? "Could not load listening history"
-              : "Could not load insights"
+              ? tr("Could not load listening history")
+              : tr("Could not load insights")
           }
           onRetry={() => setRetry((r) => r + 1)}
         >
@@ -234,16 +240,21 @@ export function Insights() {
         <Skeleton
           label={
             kind === "history"
-              ? "Loading listening history"
-              : "Loading insights"
+              ? tr("Loading listening history")
+              : tr("Loading insights")
           }
         />
       ) : kind === "rankings" ? (
-        report.artists.length + report.albums.length > 0 ? (
-          <div className="insight-ranks">
-            <Rankings items={report.artists} kind="artists" />
-            <Rankings items={report.albums} kind="albums" />
-          </div>
+        report.artists.length + report.albums.length > 0 ||
+        report.summary?.plays ||
+        report.summary?.skips ? (
+          <>
+            {report.summary && <ListeningTotals data={report.summary} />}
+            <div className="insight-ranks">
+              <Rankings items={report.artists} kind="artists" />
+              <Rankings items={report.albums} kind="albums" />
+            </div>
+          </>
         ) : (
           <p>{empty.rankings}</p>
         )
@@ -263,20 +274,20 @@ export function Insights() {
                     disabled={!page}
                     onClick={() => change(kind, days, page - 1)}
                   >
-                    Previous
+                    {tr("Previous")}
                   </Button>
                   <Button
                     disabled={!report.hasMore}
                     onClick={() => change(kind, days, page + 1)}
                   >
-                    Next
+                    {tr("Next")}
                   </Button>
                 </div>
               )}
             </div>
           )}
           {!report.rows.length && (
-            <p>{page ? "No more results." : empty[kind]}</p>
+            <p>{page ? tr("No more results.") : empty[kind]}</p>
           )}
           {report.rows.map((row, index) => {
             const t = row.track;
@@ -327,8 +338,27 @@ export function Insights() {
                 {content}
               </Link>
             ) : kind !== "history" ? (
-              <div className="insight-row" key={t.id}>
-                {content}
+              <div className="insight-result" key={t.id}>
+                <div className="insight-row">{content}</div>
+                {kind === "duplicates" && (
+                  <Button
+                    variant="text"
+                    onClick={() => void player.playCollection([t.id], t.id)}
+                  >
+                    {tr("Play")}
+                  </Button>
+                )}
+                <Button variant="text" onClick={() => openEditor([t.id])}>
+                  {tr("Edit details")}
+                </Button>
+                <Button
+                  variant="text"
+                  onClick={() =>
+                    void revealTrack(t.id).catch((e) => window.alert(String(e)))
+                  }
+                >
+                  {tr("Show in folder")}
+                </Button>
               </div>
             ) : (
               <button
@@ -352,5 +382,56 @@ export function Insights() {
         </>
       )}
     </article>
+  );
+}
+
+function ListeningTotals({
+  data: d,
+}: {
+  data: NonNullable<LibraryReport["summary"]>;
+}) {
+  const duration = (s: number) =>
+    Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min";
+  const groups: [string, [string, number][]][] = [
+    [tr("Top genres"), d.genres],
+    [tr("Busiest hours"), d.hours.map(([h, n]) => [h + ":00", n])],
+    [tr("Monthly plays"), d.months],
+  ];
+  return (
+    <section className="listening-totals">
+      <dl>
+        {[
+          [tr("Listening time"), duration(d.seconds ?? 0)],
+          ...(d.previousSeconds != null
+            ? [[tr("Previous period"), duration(d.previousSeconds)]]
+            : []),
+          [tr("Plays"), d.plays],
+          [tr("Skips"), d.skips],
+          [tr("First plays"), d.discoveries],
+          [tr("Albums heard in full"), d.completeAlbums],
+        ].map(([label, n]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{n}</dd>
+          </div>
+        ))}
+      </dl>
+      {groups.map(
+        ([label, rows]) =>
+          rows.length > 0 && (
+            <details key={label}>
+              <summary>{label}</summary>
+              <dl>
+                {rows.map(([name, n]) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>{n}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          ),
+      )}
+    </section>
   );
 }

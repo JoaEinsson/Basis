@@ -1,3 +1,4 @@
+import { tr } from "../lib/i18n";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 interface AppErrorBoundaryProps {
@@ -27,10 +28,14 @@ export class AppErrorBoundary extends Component<
       return (
         <main className="fatal-error" role="alert">
           <p className="eyebrow">Basis</p>
-          <h1>Could not open the app.</h1>
-          <p>Reload Basis to try again. Your library files are not changed.</p>
+          <h1>{tr("Could not open the app.")}</h1>
+          <p>
+            {tr(
+              "Reload Basis to try again. Your library files are not changed.",
+            )}
+          </p>
           <button type="button" onClick={() => window.location.reload()}>
-            Reload
+            {tr("Reload")}
           </button>
         </main>
       );

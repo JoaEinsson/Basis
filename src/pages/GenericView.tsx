@@ -1,3 +1,6 @@
+import { message } from "../lib/i18n";
+import { tr, viewTitle } from "../lib/i18n";
+import { openEditor } from "../lib/metadata";
 import {
   SlidersHorizontal,
   Grid2X2,
@@ -85,10 +88,10 @@ const VISIBLE_TRACK_FIELDS: QueryField[] = [
 ];
 
 function fieldLabel(field: QueryField) {
-  if (field === "addedAt") return "Date added";
-  if (field === "lastRecent") return "Last listened";
+  if (field === "addedAt") return tr("Date added");
+  if (field === "lastRecent") return tr("Last listened");
   const label = field.replace(/[A-Z]/g, (c) => " " + c.toLowerCase());
-  return label.charAt(0).toUpperCase() + label.slice(1);
+  return tr(label.charAt(0).toUpperCase() + label.slice(1));
 }
 
 export function GenericView() {
@@ -197,7 +200,7 @@ export function GenericView() {
           setError(
             cause instanceof Error
               ? cause.message
-              : "The View could not be loaded.",
+              : tr("The View could not be loaded."),
           );
       })
       .finally(() => {
@@ -246,8 +249,8 @@ export function GenericView() {
   if (!view || !entry) {
     return (
       <section className="page quiet-state" role="alert">
-        <h1>View unavailable</h1>
-        <p>This View is missing or no longer available.</p>
+        <h1>{tr("View unavailable")}</h1>
+        <p>{tr("This View is missing or no longer available.")}</p>
       </section>
     );
   }
@@ -297,7 +300,7 @@ export function GenericView() {
       setError(
         cause instanceof Error
           ? cause.message
-          : "More results could not be loaded.",
+          : tr("More results could not be loaded."),
       );
     } finally {
       if (request === generation.current) setLoading(false);
@@ -338,7 +341,9 @@ export function GenericView() {
       setSaveName(null);
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "The View could not be saved.",
+        cause instanceof Error
+          ? cause.message
+          : tr("The View could not be saved."),
       );
     }
   }
@@ -367,11 +372,11 @@ export function GenericView() {
             <h1 id="facet-title">
               {(facetSelection.kind === "folder"
                 ? facetSelection.value.split("/").at(-1)
-                : facetSelection.value) || "Library root"}
+                : facetSelection.value) || tr("Library root")}
             </h1>
             <p className="entity-subtitle">
               {tracks.length}
-              {hasMore ? "+" : ""} tracks
+              {hasMore ? "+" : ""} {tr("tracks")}
             </p>
           </div>
         </div>
@@ -382,14 +387,14 @@ export function GenericView() {
         )}
         {error && tracks.length === 0 && (
           <LocalErrorState
-            title="Tracks could not be loaded"
+            title={tr("Tracks could not be loaded")}
             onRetry={() => setProjectionRevision((revision) => revision + 1)}
           >
             <p>{error}</p>
           </LocalErrorState>
         )}
         {loading && tracks.length === 0 && (
-          <ViewLoadingState label="Loading tracks" />
+          <ViewLoadingState label={tr("Loading tracks")} />
         )}
         {tracks.length > 0 && (
           <PlayableTracks
@@ -403,8 +408,10 @@ export function GenericView() {
           />
         )}
         {!loading && tracks.length === 0 && !error && (
-          <EmptyState title="No tracks">
-            <p>This {facetSelection.kind} has no indexed tracks.</p>
+          <EmptyState title={tr("No tracks")}>
+            <p>
+              {tr("This")} {facetSelection.kind} {tr("has no indexed tracks.")}
+            </p>
           </EmptyState>
         )}
         {hasMore && (
@@ -414,7 +421,7 @@ export function GenericView() {
             disabled={loading}
             onClick={() => void loadMore()}
           >
-            {loading ? "Loading…" : "Load more"}
+            {loading ? tr("Loading…") : tr("Load more")}
           </button>
         )}
       </section>
@@ -422,8 +429,8 @@ export function GenericView() {
   }
 
   const saveLabel = view.id.startsWith("builtin:")
-    ? "Save as View"
-    : "Save changes";
+    ? tr("Save as View")
+    : tr("Save changes");
   return (
     <section
       className="page library-view"
@@ -432,15 +439,18 @@ export function GenericView() {
     >
       <div className="page-heading">
         <div>
-          <h1 id="view-title">{view.name}</h1>
+          <h1 id="view-title">{viewTitle(view)}</h1>
         </div>
       </div>
 
-      <div className="view-toolbar" aria-label={`${view.name} controls`}>
+      <div
+        className="view-toolbar"
+        aria-label={message("{0} controls", viewTitle(view))}
+      >
         <span>
           {itemCount}
           {hasMore ? "+" : ""}{" "}
-          {itemCount === 1 && !hasMore ? "result" : "results"}
+          {itemCount === 1 && !hasMore ? tr("result") : tr("results")}
         </span>
         {filters.map((rule, index) => (
           <FilterChip
@@ -454,39 +464,39 @@ export function GenericView() {
           </FilterChip>
         ))}
         <Popover
-          ariaLabel="Add filter"
+          ariaLabel={tr("Add filter")}
           open={filterOpen}
           onOpenChange={setFilterOpen}
           className="filter-builder"
           trigger={
             <Button>
-              <Plus aria-hidden="true" size={15} /> Add filter
+              <Plus aria-hidden="true" size={15} /> {tr("Add filter")}
             </Button>
           }
         >
           <RuleBuilder
-            action="Apply"
+            action={tr("Apply")}
             onAdd={(rule) => applyFilters([...filters, rule])}
           />
         </Popover>
         <SegmentedControl
-          ariaLabel="Representation"
+          ariaLabel={tr("Representation")}
           className="segmented-control"
           value={entry.layout}
           onChange={(layout) => updateEntry({ layout })}
           options={[
             {
-              label: "Grid",
+              label: tr("Grid"),
               value: "grid",
               content: <Grid2X2 aria-hidden="true" size={16} />,
             },
             {
-              label: "List",
+              label: tr("List"),
               value: "list",
               content: <List aria-hidden="true" size={16} />,
             },
             {
-              label: "Table",
+              label: tr("Table"),
               value: "table",
               content: <TableProperties aria-hidden="true" size={16} />,
             },
@@ -494,15 +504,18 @@ export function GenericView() {
         />
         <Popover
           className="view-options"
-          ariaLabel="View options"
+          ariaLabel={tr("View options")}
           trigger={
-            <IconButton aria-label="View options" title="View options">
+            <IconButton
+              aria-label={tr("View options")}
+              title={tr("View options")}
+            >
               <SlidersHorizontal size={17} />
             </IconButton>
           }
         >
           <label className="compact-control">
-            Sort
+            {tr("Sort")}
             <SelectInput
               value={entry.sort[0]?.field ?? "title"}
               onChange={(event) =>
@@ -519,7 +532,7 @@ export function GenericView() {
             </SelectInput>
           </label>
           <label className="compact-control">
-            Group
+            {tr("Group")}
             <SelectInput
               value={entry.groupBy[0] ?? ""}
               onChange={(event) =>
@@ -530,7 +543,7 @@ export function GenericView() {
                 })
               }
             >
-              <option value="">None</option>
+              <option value="">{tr("None")}</option>
               {sortFieldsFor(view.entity).map((field) => (
                 <option key={field} value={field}>
                   {fieldLabel(field)}
@@ -539,7 +552,7 @@ export function GenericView() {
             </SelectInput>
           </label>
           <label className="compact-control">
-            Density
+            {tr("Density")}
             <SelectInput
               value={entry.density}
               onChange={(event) =>
@@ -548,15 +561,15 @@ export function GenericView() {
                 })
               }
             >
-              <option value="compact">Compact</option>
-              <option value="comfortable">Comfortable</option>
-              <option value="spacious">Spacious</option>
+              <option value="compact">{tr("Compact")}</option>
+              <option value="comfortable">{tr("Comfortable")}</option>
+              <option value="spacious">{tr("Spacious")}</option>
             </SelectInput>
           </label>
           {entry.layout === "grid" &&
             (view.entity === "album" || view.entity === "track") && (
               <label className="cover-size-control">
-                Cover size
+                {tr("Cover size")}
                 <RangeInput
                   min="128"
                   max="280"
@@ -570,7 +583,7 @@ export function GenericView() {
           {view.entity === "track" && entry.layout === "table" && (
             <span
               role="group"
-              aria-label="Track columns"
+              aria-label={tr("Track columns")}
               className="column-picker"
             >
               {VISIBLE_TRACK_FIELDS.map((field) => (
@@ -592,7 +605,7 @@ export function GenericView() {
         <IconButton
           aria-label={saveLabel}
           title={saveLabel}
-          onClick={() => setSaveName(view.name)}
+          onClick={() => setSaveName(viewTitle(view))}
         >
           <Save size={17} />
         </IconButton>
@@ -605,7 +618,7 @@ export function GenericView() {
       )}
       {error && itemCount === 0 && (
         <LocalErrorState
-          title={`${view.name} could not be loaded`}
+          title={message("{0} could not be loaded", viewTitle(view))}
           onRetry={() => setProjectionRevision((revision) => revision + 1)}
         >
           <p>{error}</p>
@@ -624,14 +637,18 @@ export function GenericView() {
         itemCount === 0 &&
         (view.id === "builtin:favorites" && filters.length === 0 ? (
           <EmptyState
-            title="No favorites yet"
-            action={<Link to="/views/builtin%3Atracks">Browse tracks</Link>}
+            title={tr("No favorites yet")}
+            action={
+              <Link to="/views/builtin%3Atracks">{tr("Browse tracks")}</Link>
+            }
           />
         ) : (
-          <EmptyState title="No results" />
+          <EmptyState title={tr("No results")} />
         ))}
       {loading && itemCount === 0 && !error && (
-        <ViewLoadingState label={`Loading ${view.name.toLocaleLowerCase()}`} />
+        <ViewLoadingState
+          label={message("Loading {0}", viewTitle(view).toLocaleLowerCase())}
+        />
       )}
       {hasMore && (
         <button
@@ -640,7 +657,7 @@ export function GenericView() {
           disabled={loading}
           onClick={() => void loadMore()}
         >
-          {loading ? "Loading…" : "Load more"}
+          {loading ? tr("Loading…") : tr("Load more")}
         </button>
       )}
 
@@ -648,7 +665,9 @@ export function GenericView() {
         <Dialog
           className="small-dialog"
           ariaLabel={
-            view.id.startsWith("builtin:") ? "Save a custom View" : "Save View"
+            view.id.startsWith("builtin:")
+              ? tr("Save a custom View")
+              : tr("Save View")
           }
           onClose={() => setSaveName(null)}
         >
@@ -661,11 +680,11 @@ export function GenericView() {
           >
             <h2>
               {view.id.startsWith("builtin:")
-                ? "Save a custom View"
-                : "Save View"}
+                ? tr("Save a custom View")
+                : tr("Save View")}
             </h2>
             <label>
-              Name
+              {tr("Name")}
               <input
                 autoFocus
                 value={saveName}
@@ -674,9 +693,9 @@ export function GenericView() {
             </label>
             <DialogActions>
               <button type="button" onClick={() => setSaveName(null)}>
-                Cancel
+                {tr("Cancel")}
               </button>
-              <button type="submit">Save</button>
+              <button type="submit">{tr("Save")}</button>
             </DialogActions>
           </form>
         </Dialog>
@@ -755,7 +774,8 @@ export function NaturalItems({
                 <span className="entity-subtitle">{album.albumArtist}</span>
               </span>
               <span className="entity-subtitle">
-                {album.year ?? "Unknown year"} · {album.trackCount} tracks
+                {album.year ?? tr("Unknown year")} · {album.trackCount}{" "}
+                {tr("tracks")}
               </span>
             </Link>
           ))}
@@ -779,7 +799,8 @@ export function NaturalItems({
             >
               <span className="entity-title">{artist.name}</span>
               <span className="entity-subtitle">
-                {artist.albumCount} albums · {artist.trackCount} tracks
+                {artist.albumCount} {tr("albums ·")} {artist.trackCount}{" "}
+                {tr("tracks")}
               </span>
             </Link>
           ))}
@@ -814,7 +835,9 @@ export function NaturalItems({
               onClick={() => onOpenFacet("folder", folder.path)}
             >
               {folder.name}
-              <small>{folder.trackCount} tracks</small>
+              <small>
+                {folder.trackCount} {tr("tracks")}
+              </small>
             </button>
           ))}
         </div>
@@ -829,7 +852,7 @@ export function NaturalItems({
             >
               <span className="entity-title">{folder.name}</span>
               <span className="entity-subtitle">
-                {folder.path} · {folder.trackCount} tracks
+                {folder.path} · {folder.trackCount} {tr("tracks")}
               </span>
             </button>
           ))}
@@ -856,7 +879,9 @@ export function NaturalItems({
               onClick={() => onOpenFacet("genre", genre.name)}
             >
               {genre.name}
-              <small>{genre.trackCount} tracks</small>
+              <small>
+                {genre.trackCount} {tr("tracks")}
+              </small>
             </button>
           ))}
         </div>
@@ -870,7 +895,9 @@ export function NaturalItems({
               onClick={() => onOpenFacet("genre", genre.name)}
             >
               <span className="entity-title">{genre.name}</span>
-              <span className="entity-subtitle">{genre.trackCount} tracks</span>
+              <span className="entity-subtitle">
+                {genre.trackCount} {tr("tracks")}
+              </span>
             </button>
           ))}
         </div>
@@ -889,8 +916,14 @@ function AlbumTable({
   return (
     <EntityTable
       density={density}
-      label="Albums"
-      headings={["Album", "Artist", "Year", "Tracks", "Duration"]}
+      label={tr("Albums")}
+      headings={[
+        tr("Album"),
+        tr("Artist"),
+        tr("Year"),
+        tr("Tracks"),
+        tr("Duration"),
+      ]}
     >
       {albums.map((album) => (
         <tr key={album.albumKey}>
@@ -922,8 +955,8 @@ function ArtistTable({
   return (
     <EntityTable
       density={density}
-      label="Artists"
-      headings={["Artist", "Albums", "Tracks"]}
+      label={tr("Artists")}
+      headings={[tr("Artist"), tr("Albums"), tr("Tracks")]}
     >
       {artists.map((artist) => (
         <tr key={artist.artistKey}>
@@ -955,8 +988,8 @@ function FolderTable({
   return (
     <EntityTable
       density={density}
-      label="Folders"
-      headings={["Folder", "Path", "Tracks"]}
+      label={tr("Folders")}
+      headings={[tr("Folder"), tr("Path"), tr("Tracks")]}
     >
       {folders.map((folder) => (
         <tr key={folder.path}>
@@ -989,8 +1022,8 @@ function GenreTable({
   return (
     <EntityTable
       density={density}
-      label="Genres"
-      headings={["Genre", "Tracks"]}
+      label={tr("Genres")}
+      headings={[tr("Genre"), tr("Tracks")]}
     >
       {genres.map((genre) => (
         <tr key={genre.name}>
@@ -1116,22 +1149,27 @@ function PlayableTracks({
     if (selectedTracks.length === 0) return null;
     const ids = selectedTracks.map((track) => track.id);
     return (
-      <div className="selection-actions" aria-label="Selection actions">
-        <span>{selectedTracks.length} selected</span>
+      <div className="selection-actions" aria-label={tr("Selection actions")}>
+        <span>
+          {selectedTracks.length} {tr("selected")}
+        </span>
+        <button type="button" onClick={() => openEditor(ids)}>
+          {tr("Edit details")}
+        </button>
         <button type="button" onClick={() => void playSelection(ids)}>
-          Play selected
+          {tr("Play selected")}
         </button>
         <button
           type="button"
           onClick={() => void player.playCollection(ids, ids[0], "append")}
         >
-          Add to queue
+          {tr("Add to queue")}
         </button>
         <button type="button" onClick={() => setPlaylistTracks(selectedTracks)}>
-          Add to playlist
+          {tr("Add to playlist")}
         </button>
         <button type="button" onClick={() => onSelectionChange([])}>
-          Clear
+          {tr("Clear")}
         </button>
       </div>
     );
@@ -1201,13 +1239,16 @@ function PlayableTracks({
                     {displayTrackTitle(track.title, track.relPath)}
                   </span>
                   <span className="entity-subtitle">
-                    {track.artist ?? "Unknown artist"}
+                    {track.artist ?? tr("Unknown artist")}
                   </span>
                 </button>
                 <button
                   className="track-tile-actions"
                   type="button"
-                  aria-label={`Actions for ${displayTrackTitle(track.title, track.relPath)}`}
+                  aria-label={message(
+                    "Actions for {0}",
+                    displayTrackTitle(track.title, track.relPath),
+                  )}
                   onClick={(event) => {
                     const bounds = event.currentTarget.getBoundingClientRect();
                     setContextMenu({
@@ -1339,8 +1380,8 @@ function GroupedItems({
           fields={fields}
           keyFor={(artist, field) =>
             field === "artist"
-              ? artist.name.slice(0, 1).toLocaleUpperCase() || "Other"
-              : "Other"
+              ? artist.name.slice(0, 1).toLocaleUpperCase() || tr("Other")
+              : tr("Other")
           }
           render={(artists) => (
             <NaturalItems
@@ -1374,7 +1415,9 @@ function GroupedItems({
           items={items.items}
           fields={fields}
           keyFor={(folder, field) =>
-            field === "path" ? folder.path.split("/")[0] || "Root" : "Other"
+            field === "path"
+              ? folder.path.split("/")[0] || tr("Root")
+              : tr("Other")
           }
           render={(folders) => (
             <NaturalItems
@@ -1393,8 +1436,8 @@ function GroupedItems({
           fields={fields}
           keyFor={(genre, field) =>
             field === "genre"
-              ? genre.name.slice(0, 1).toLocaleUpperCase() || "Other"
-              : "Other"
+              ? genre.name.slice(0, 1).toLocaleUpperCase() || tr("Other")
+              : tr("Other")
           }
           render={(genres) => (
             <NaturalItems
@@ -1424,7 +1467,7 @@ function GroupedEntities<T>({
   if (!field) return render(items);
   const groups = new Map<string, T[]>();
   for (const item of items) {
-    const key = keyFor(item, field) || "Other";
+    const key = keyFor(item, field) || tr("Other");
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   return (
@@ -1448,19 +1491,19 @@ function LibraryRequired() {
   const { chooseLibrary, choosingLibrary, libraryError } = useLibraryContext();
   return (
     <section className="page quiet-state">
-      <h1>Library</h1>
-      <h2>No music folder added.</h2>
+      <h1>{tr("Library")}</h1>
+      <h2>{tr("No music folder added.")}</h2>
       <button
         type="button"
         onClick={() => void chooseLibrary()}
         disabled={choosingLibrary}
       >
-        {choosingLibrary ? "Opening…" : "Add folder"}
+        {choosingLibrary ? tr("Opening…") : tr("Add folder")}
       </button>
       <p>
-        Add a folder to index your music library.
+        {tr("Add a folder to index your music library.")}
         <br />
-        Basis does not move or reorganize audio files.
+        {tr("Basis does not move or reorganize audio files.")}
       </p>
       {libraryError && (
         <p className="inline-error" role="alert">
@@ -1485,9 +1528,12 @@ function FacetBreadcrumb({
       ? selection.value.split("/").filter(Boolean)
       : [selection.value];
   return (
-    <nav className="facet-breadcrumb" aria-label={`${selection.kind} path`}>
+    <nav
+      className="facet-breadcrumb"
+      aria-label={message("{0} path", selection.kind)}
+    >
       <button type="button" onClick={onRoot}>
-        {selection.kind === "folder" ? "Folders" : "Genres"}
+        {selection.kind === "folder" ? tr("Folders") : tr("Genres")}
       </button>
       {segments.map((segment, index) => {
         const value = segments.slice(0, index + 1).join("/");
@@ -1501,7 +1547,7 @@ function FacetBreadcrumb({
               disabled={current}
               onClick={() => onOpen(value)}
             >
-              {segment || "Library root"}
+              {segment || tr("Library root")}
             </button>
           </span>
         );
@@ -1644,14 +1690,14 @@ function toggleField(fields: QueryField[], field: QueryField) {
 function albumGroupKey(album: AlbumDto, field: QueryField) {
   switch (field) {
     case "album":
-      return album.title.slice(0, 1).toLocaleUpperCase() || "Other";
+      return album.title.slice(0, 1).toLocaleUpperCase() || tr("Other");
     case "albumArtist":
     case "artist":
-      return album.albumArtist || "Unknown artist";
+      return album.albumArtist || tr("Unknown artist");
     case "year":
-      return album.year?.toString() ?? "Unknown year";
+      return album.year?.toString() ?? tr("Unknown year");
     default:
-      return "Other";
+      return tr("Other");
   }
 }
 
@@ -1662,19 +1708,19 @@ function trackGroupKey(track: TrackDto, field: QueryField) {
         .slice(0, 1)
         .toLocaleUpperCase();
     case "artist":
-      return track.artist ?? "Unknown artist";
+      return track.artist ?? tr("Unknown artist");
     case "album":
-      return track.album ?? "Unknown album";
+      return track.album ?? tr("Unknown album");
     case "albumArtist":
-      return track.albumArtist ?? "Unknown album artist";
+      return track.albumArtist ?? tr("Unknown album artist");
     case "year":
-      return track.year?.toString() ?? "Unknown year";
+      return track.year?.toString() ?? tr("Unknown year");
     case "genre":
-      return track.genres[0] ?? "Unknown genre";
+      return track.genres[0] ?? tr("Unknown genre");
     case "codec":
-      return track.codec?.toLocaleUpperCase() ?? "Unknown codec";
+      return track.codec?.toLocaleUpperCase() ?? tr("Unknown codec");
     default:
-      return "Other";
+      return tr("Other");
   }
 }
 

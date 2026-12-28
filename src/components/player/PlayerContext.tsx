@@ -1,3 +1,5 @@
+import { tr } from "../../lib/i18n";
+import { changeQueue } from "../../lib/tauri";
 import {
   createContext,
   useCallback,
@@ -90,6 +92,8 @@ type PlayerContextValue = {
     trackIds: string[],
     startTrackId: string,
     mode?: QueueInsertMode,
+    startIndex?: number,
+    cueMs?: number,
   ) => Promise<boolean>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
@@ -101,6 +105,9 @@ type PlayerContextValue = {
   clearUpcoming: () => Promise<boolean>;
   setShuffle: (enabled: boolean) => Promise<void>;
   setRepeat: (repeat: RepeatMode) => Promise<void>;
+  queueAction: (
+    action: import("../../lib/bindings").QueueAction,
+  ) => Promise<boolean>;
   reorderQueue: (queueId: string, targetIndex: number) => Promise<boolean>;
 };
 
@@ -152,6 +159,8 @@ export function PlayerProvider({
           if (
             current.loopRange?.[0] === event.loopRange?.[0] &&
             current.loopRange?.[1] === event.loopRange?.[1] &&
+            current.stopAfter === event.stopAfter &&
+            current.canUndo === event.canUndo &&
             current.status === event.status &&
             current.durationMs === event.durationMs &&
             current.volume === event.volume &&
@@ -179,23 +188,24 @@ export function PlayerProvider({
       () => active,
       unlisteners,
     );
-    subscribe(
-      onPlayerQueueChanged((event) => {
-        if (!active) return;
-        setSnapshot((current) =>
-          current
-            ? {
-                ...current,
-                queue: event.queue,
-                playOrder: event.playOrder,
-                currentIndex: event.currentIndex,
-              }
-            : current,
-        );
-      }),
-      () => active,
-      unlisteners,
-    );
+    if (!displayOnly)
+      subscribe(
+        onPlayerQueueChanged((event) => {
+          if (!active) return;
+          setSnapshot((current) =>
+            current
+              ? {
+                  ...current,
+                  queue: event.queue,
+                  playOrder: event.playOrder,
+                  currentIndex: event.currentIndex,
+                }
+              : current,
+          );
+        }),
+        () => active,
+        unlisteners,
+      );
     subscribe(
       onPlayerError((event) => {
         if (active) setError(event.message);
@@ -208,7 +218,7 @@ export function PlayerProvider({
       active = false;
       for (const unlisten of unlisteners) unlisten();
     };
-  }, [connect, clock]);
+  }, [connect, clock, displayOnly]);
 
   useEffect(() => {
     if (!connect || displayOnly) return;
@@ -279,8 +289,22 @@ export function PlayerProvider({
       error,
       queueOpen,
       setQueueOpen,
-      playCollection: (trackIds, startTrackId, mode = "replace") =>
-        perform(() => requestPlayCollection(trackIds, startTrackId, mode)),
+      playCollection: (
+        trackIds,
+        startTrackId,
+        mode = "replace",
+        startIndex,
+        cueMs,
+      ) =>
+        perform(() =>
+          requestPlayCollection(
+            trackIds,
+            startTrackId,
+            mode,
+            startIndex,
+            cueMs,
+          ),
+        ),
       pause: async () => {
         await perform(pausePlayback);
       },
@@ -297,7 +321,15 @@ export function PlayerProvider({
         await perform(previousTrack);
       },
       setVolume: async (volume) => {
-        await perform(() => setPlaybackVolume(volume));
+        try {
+          await setPlaybackVolume(volume);
+          if (!connect)
+            setSnapshot((current) =>
+              current ? { ...current, volume } : current,
+            );
+        } catch (cause) {
+          setError(messageFrom(cause));
+        }
       },
       setMuted: async (muted) => {
         await perform(() => setPlaybackMuted(muted));
@@ -309,10 +341,11 @@ export function PlayerProvider({
       setRepeat: async (repeat) => {
         await perform(() => setPlaybackRepeat(repeat));
       },
+      queueAction: (action) => perform(() => changeQueue(action)),
       reorderQueue: (queueId, targetIndex) =>
         perform(() => reorderPlaybackQueue(queueId, targetIndex)),
     }),
-    [clock, error, perform, queueOpen, snapshot],
+    [clock, connect, error, perform, queueOpen, snapshot],
   );
 
   return (
@@ -362,6 +395,8 @@ export function PlayerKeyboardShortcuts() {
     function handleKey(event: KeyboardEvent) {
       const current = playerRef.current;
       if (
+        event.defaultPrevented ||
+        document.querySelector('[aria-modal="true"]') ||
         !current.snapshot?.currentTrack ||
         preservesPlaybackKey(event.target)
       ) {
@@ -397,7 +432,9 @@ function subscribe(
 }
 
 function messageFrom(cause: unknown) {
-  return cause instanceof Error ? cause.message : "Playback is unavailable.";
+  return cause instanceof Error
+    ? cause.message
+    : tr("Playback is unavailable.");
 }
 
 function preservesPlaybackKey(target: EventTarget | null) {

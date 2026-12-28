@@ -1,3 +1,4 @@
+import { tr } from "../lib/i18n";
 import {
   createContext,
   useCallback,
@@ -91,7 +92,7 @@ export function ThemeProvider({
       setCatalog(nextCatalog);
       setSelection(nextSelection);
     } catch (cause) {
-      setError(messageFor(cause, "Basis could not load portable themes."));
+      setError(messageFor(cause, tr("Basis could not load portable themes.")));
     } finally {
       setLoading(false);
     }
@@ -146,7 +147,9 @@ export function ThemeProvider({
         setError(
           messageFor(
             cause,
-            "The selected theme is invalid. Basis kept the last known good appearance.",
+            tr(
+              "The selected theme is invalid. Basis kept the last known good appearance.",
+            ),
           ),
         );
       })

@@ -9,6 +9,51 @@ use tauri::AppHandle;
 #[cfg(target_os = "linux")]
 use tauri::Manager;
 
+#[cfg(windows)]
+pub fn reveal(path: &Path) -> Result<(), String> {
+    let text = path.to_str().ok_or("Invalid track location")?;
+    let display = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        text.strip_prefix(r"\\?\").unwrap_or(text).to_string()
+    };
+    let explorer = std::path::PathBuf::from(
+        std::env::var_os("SystemRoot").ok_or("Windows folder unavailable")?,
+    )
+    .join("explorer.exe");
+    std::process::Command::new(explorer)
+        .arg("/select,")
+        .arg(display)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+pub fn reveal(path: &Path) -> Result<(), String> {
+    let uri = tauri::Url::from_file_path(path).map_err(|_| "Invalid track location")?;
+    if let Ok(bus) = dbus::blocking::Connection::new_session() {
+        let proxy = bus.with_proxy(
+            "org.freedesktop.FileManager1",
+            "/org/freedesktop/FileManager1",
+            std::time::Duration::from_secs(2),
+        );
+        let result: Result<(), _> = proxy.method_call(
+            "org.freedesktop.FileManager1",
+            "ShowItems",
+            (vec![uri.as_str()], ""),
+        );
+        if result.is_ok() {
+            return Ok(());
+        }
+    }
+    std::process::Command::new("xdg-open")
+        .arg(path.parent().ok_or("Track folder unavailable")?)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 pub fn launch_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
     args.into_iter()
         .filter(|s| !s.starts_with('-'))
@@ -27,6 +72,34 @@ pub fn review(
         unavailable: vec![],
     };
     for path in paths.into_iter().take(200) {
+        if path.is_dir() {
+            let mut matches = Vec::new();
+            if let Some(library) = &library {
+                if let (Ok(root), Ok(folder)) = (library.root.canonicalize(), path.canonicalize()) {
+                    if let Ok(rel) = folder.strip_prefix(root) {
+                        let prefix = if rel.as_os_str().is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                "{}/",
+                                normalize_relative_path(rel.to_str().ok_or("Invalid path")?)?
+                            )
+                        };
+                        matches = library.database.folder_tracks(&prefix)?;
+                    }
+                }
+            }
+            if matches.is_empty() || matches.len() + result.tracks.len() > 200 {
+                result.unavailable.push(if matches.is_empty() {
+                    path.to_string_lossy().into_owned()
+                } else {
+                    "Select a smaller folder (200 tracks maximum)".into()
+                });
+            } else {
+                result.tracks.extend(matches)
+            }
+            continue;
+        }
         let resolved = (|| {
             if !is_supported_audio_path(&path) {
                 return None;
@@ -44,7 +117,7 @@ pub fn review(
                 .next()
                 .flatten()
         })();
-        if let Some(track) = resolved {
+        if let Some(track) = resolved.filter(|_| result.tracks.len() < 200) {
             result.tracks.push(track);
         } else {
             result
@@ -140,6 +213,27 @@ fn windows_registration(change: Option<bool>) -> Result<FileRegistration, String
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) fn remove_managed_open_with(app: &AppHandle, exe: &Path) -> Result<(), String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".local/share"));
+    let file = data.join("applications/basis-open.desktop");
+    let target = format!(
+        "Exec={} --open %F",
+        crate::commands::app::quote_desktop_exec(exe)
+    );
+    if !file.is_symlink()
+        && std::fs::read_to_string(file).is_ok_and(|s| {
+            s.lines().any(|l| l == target) && s.lines().any(|l| l == "X-Basis-OpenWith=true")
+        })
+    {
+        linux_registration(app, Some(false))?;
+    }
+    Ok(())
+}
+#[cfg(target_os = "linux")]
 fn linux_registration(app: &AppHandle, change: Option<bool>) -> Result<FileRegistration, String> {
     use crate::commands::app::{atomic_write, quote_desktop_exec};
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
@@ -148,9 +242,17 @@ fn linux_registration(app: &AppHandle, change: Option<bool>) -> Result<FileRegis
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join(".local/share"));
     let entry = data.join("applications/basis-open.desktop");
-    let owned = std::fs::read_to_string(&entry)
-        .is_ok_and(|s| s.lines().any(|l| l == "X-Basis-OpenWith=true"));
+    let owned = !entry.is_symlink()
+        && std::fs::read_to_string(&entry)
+            .is_ok_and(|s| s.lines().any(|l| l == "X-Basis-OpenWith=true"));
     if let Some(enabled) = change {
+        if entry.is_symlink()
+            || data
+                .join("icons/hicolor/256x256/apps/basis-open.png")
+                .is_symlink()
+        {
+            return Err("Choose a regular desktop entry and icon".into());
+        }
         if enabled {
             if (entry.exists()
                 || data

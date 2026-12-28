@@ -50,10 +50,13 @@ impl AppState {
 
     pub fn begin_scan(&self) -> Result<u64, String> {
         let mut guard = self.lock()?;
-        let generation = self.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let library = guard
             .as_mut()
             .ok_or_else(|| "No library is selected".to_owned())?;
+        if library.summary.status == LibraryStatus::Scanning {
+            return Err("Library scan already in progress".into());
+        }
+        let generation = self.scan_generation.fetch_add(1, Ordering::SeqCst) + 1;
         library.summary.status = LibraryStatus::Scanning;
         library.progress = ScanProgress::default();
         Ok(generation)

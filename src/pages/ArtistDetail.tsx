@@ -1,3 +1,4 @@
+import { tr } from "../lib/i18n";
 import { ArrowLeft, Play, Shuffle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -39,7 +40,7 @@ export function ArtistDetail() {
           setError(
             cause instanceof Error
               ? cause.message
-              : "Artist could not be loaded.",
+              : tr("Artist could not be loaded."),
           );
         }
       })
@@ -55,11 +56,11 @@ export function ArtistDetail() {
     return (
       <section
         className="page detail-loading-state"
-        aria-label="Loading artist"
+        aria-label={tr("Loading artist")}
       >
-        <Skeleton label="Loading artist details" />
-        <Skeleton label="Loading artist albums" />
-        <Skeleton label="Loading artist tracks" />
+        <Skeleton label={tr("Loading artist details")} />
+        <Skeleton label={tr("Loading artist albums")} />
+        <Skeleton label={tr("Loading artist tracks")} />
       </section>
     );
   }
@@ -67,10 +68,10 @@ export function ArtistDetail() {
     return (
       <section className="page">
         <LocalErrorState
-          title="Artist unavailable"
+          title={tr("Artist unavailable")}
           onRetry={() => setLibraryRevision((revision) => revision + 1)}
         >
-          <p>{error ?? "This artist is no longer in the index."}</p>
+          <p>{error ?? tr("This artist is no longer in the index.")}</p>
         </LocalErrorState>
       </section>
     );
@@ -83,12 +84,13 @@ export function ArtistDetail() {
         type="button"
         onClick={() => navigate(-1)}
       >
-        <ArrowLeft aria-hidden="true" size={17} /> Back
+        <ArrowLeft aria-hidden="true" size={17} /> {tr("Back")}
       </button>
       <header className="artist-header">
         <h1>{detail.artist.name}</h1>
         <p className="detail-metadata">
-          {detail.artist.albumCount} albums · {detail.artist.trackCount} tracks
+          {detail.artist.albumCount} {tr("albums ·")} {detail.artist.trackCount}{" "}
+          {tr("tracks")}
         </p>
         <div className="detail-actions">
           <button
@@ -97,26 +99,26 @@ export function ArtistDetail() {
             disabled={detail.tracks.length === 0}
             onClick={() => void playArtist(detail.tracks[0]?.id)}
           >
-            <Play aria-hidden="true" size={17} /> Play
+            <Play aria-hidden="true" size={17} /> {tr("Play")}
           </button>
           <button
             type="button"
             disabled={detail.tracks.length === 0}
             onClick={() => void playArtist(detail.tracks[0]?.id, true)}
           >
-            <Shuffle aria-hidden="true" size={17} /> Shuffle
+            <Shuffle aria-hidden="true" size={17} /> {tr("Shuffle")}
           </button>
         </div>
       </header>
       {detail.albums.length > 0 && (
         <section className="detail-section" aria-labelledby="artist-albums">
-          <h2 id="artist-albums">Albums</h2>
+          <h2 id="artist-albums">{tr("Albums")}</h2>
           <AlbumGrid albums={detail.albums} />
         </section>
       )}
       {detail.tracks.length > 0 && (
         <section className="detail-section" aria-labelledby="artist-tracks">
-          <h2 id="artist-tracks">Tracks</h2>
+          <h2 id="artist-tracks">{tr("Tracks")}</h2>
           <TrackList
             tracks={detail.tracks}
             playingTrackId={player.snapshot?.currentTrack?.track.id}
@@ -133,8 +135,10 @@ export function ArtistDetail() {
         </section>
       )}
       {detail.albums.length === 0 && detail.tracks.length === 0 && (
-        <EmptyState title="No indexed music">
-          <p>This artist no longer has albums or tracks in the library.</p>
+        <EmptyState title={tr("No indexed music")}>
+          <p>
+            {tr("This artist no longer has albums or tracks in the library.")}
+          </p>
         </EmptyState>
       )}
       {playlistTracks && (

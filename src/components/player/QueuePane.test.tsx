@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { defaults, useOptions, usePreview } from "../listening/model";
 import { MemoryRouter } from "react-router-dom";
@@ -40,6 +41,21 @@ import { QueuePane } from "./QueuePane";
 describe("QueuePane", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it("bounds the mounted rows of a full queue", () => {
+    const initial = snapshot();
+    initial.queue = Array.from({ length: 10000 }, (_, i) => ({
+      queueId: "queue-" + (i + 1),
+      track: track(i + 1),
+    }));
+    initial.playOrder = initial.queue.map((item) => item.queueId);
+    const { container } = renderQueue(initial);
+    fireEvent.click(screen.getByRole("button", { name: "Open queue" }));
+    const rows = container.querySelectorAll(".queue-items li");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(80);
+    expect(rows[0]).toHaveAttribute("aria-setsize", "10000");
+  });
+
   it("previews the offset lyric without seeking and falls back to the ordinary timeline", async () => {
     vi.useFakeTimers();
     const initial = snapshot();
@@ -75,6 +91,26 @@ describe("QueuePane", () => {
       usePreview.setState({ trackId: undefined, offset: 0, lines: [] });
       vi.useRealTimers();
     }
+  });
+
+  it("keeps keyboard navigation inside the queue and restores the opener", async () => {
+    renderQueue(snapshot());
+    const open = screen.getByRole("button", { name: "Open queue" });
+    open.focus();
+    fireEvent.click(open);
+    const close = within(
+      screen.getByRole("dialog", { name: "Queue" }),
+    ).getByRole("button", { name: "Close queue" });
+    await waitFor(() => expect(close).toHaveFocus());
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).not.toBe(close);
+    expect(screen.getByRole("dialog", { name: "Queue" })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    fireEvent.keyDown(document.activeElement!, { key: "Tab" });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    await waitFor(() => expect(open).toHaveFocus());
   });
 
   it("mutes without replacing the chosen volume", async () => {

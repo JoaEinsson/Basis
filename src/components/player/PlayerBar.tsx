@@ -1,3 +1,5 @@
+import { message } from "../../lib/i18n";
+import { tr } from "../../lib/i18n";
 import {
   ListMusic,
   Pause,
@@ -145,12 +147,16 @@ function Timeline({ duration }: { duration: number }) {
           </div>
         )}
         <RangeInput
-          aria-label="Playback position"
+          aria-label={tr("Playback position")}
           min="0"
           max={Math.max(duration, 1)}
           step="250"
           value={position}
-          aria-valuetext={`${formatDuration(position)} of ${formatDuration(duration)}`}
+          aria-valuetext={message(
+            "{0} of {1}",
+            formatDuration(position),
+            formatDuration(duration),
+          )}
           disabled={duration <= 0}
           onChange={(event) => setScrubbing(Number(event.target.value))}
           onPointerUp={commitSeek}
@@ -182,7 +188,7 @@ export function PlayerBar() {
         : Volume2;
 
   return (
-    <footer className="player-bar" aria-label="Now playing controls">
+    <footer className="player-bar" aria-label={tr("Now playing controls")}>
       <button
         className="player-current-track"
         type="button"
@@ -201,7 +207,7 @@ export function PlayerBar() {
           }
           navigate("/now-playing");
         }}
-        aria-label={`Open Now Playing for ${title}`}
+        aria-label={message("Open Now Playing for {0}", title)}
       >
         <span
           className="player-track-transition"
@@ -218,7 +224,7 @@ export function PlayerBar() {
           />
           <span className="player-current-copy">
             <strong>{title}</strong>
-            <span>{current.artist ?? "Unknown artist"}</span>
+            <span>{current.artist ?? tr("Unknown artist")}</span>
           </span>
         </span>
       </button>
@@ -227,7 +233,9 @@ export function PlayerBar() {
         <div className="transport-buttons">
           <button
             type="button"
-            aria-label={snapshot.shuffle ? "Disable shuffle" : "Enable shuffle"}
+            aria-label={
+              snapshot.shuffle ? tr("Disable shuffle") : tr("Enable shuffle")
+            }
             aria-pressed={snapshot.shuffle}
             data-active={snapshot.shuffle || undefined}
             onClick={() => void player.setShuffle(!snapshot.shuffle)}
@@ -236,7 +244,7 @@ export function PlayerBar() {
           </button>
           <button
             type="button"
-            aria-label="Previous track"
+            aria-label={tr("Previous track")}
             onClick={() => void player.previous()}
           >
             <SkipBack aria-hidden="true" size={18} />
@@ -244,7 +252,7 @@ export function PlayerBar() {
           <button
             className="primary-transport"
             type="button"
-            aria-label={playing ? "Pause" : "Play"}
+            aria-label={playing ? tr("Pause") : tr("Play")}
             aria-busy={loading}
             disabled={loading}
             onClick={() => void (playing ? player.pause() : player.resume())}
@@ -265,14 +273,14 @@ export function PlayerBar() {
           </button>
           <button
             type="button"
-            aria-label="Next track"
+            aria-label={tr("Next track")}
             onClick={() => void player.next()}
           >
             <SkipForward aria-hidden="true" size={18} />
           </button>
           <button
             type="button"
-            aria-label={`Repeat: ${snapshot.repeat}`}
+            aria-label={message("Repeat: {0}", tr(snapshot.repeat))}
             data-active={snapshot.repeat !== "off" || undefined}
             onClick={() => void player.setRepeat(nextRepeat(snapshot.repeat))}
           >
@@ -291,20 +299,20 @@ export function PlayerBar() {
         <div className="volume-control">
           <button
             type="button"
-            aria-label={snapshot.muted ? "Unmute" : "Mute"}
-            title={snapshot.muted ? "Unmute" : "Mute"}
+            aria-label={snapshot.muted ? tr("Unmute") : tr("Mute")}
+            title={snapshot.muted ? tr("Unmute") : tr("Mute")}
             aria-pressed={snapshot.muted}
             onClick={() => void player.setMuted(!snapshot.muted)}
           >
             <VolumeIcon aria-hidden="true" size={18} />
           </button>
           <RangeInput
-            aria-label="Volume"
+            aria-label={tr("Volume")}
             min="0"
             max="100"
             step="1"
             value={snapshot.volume}
-            aria-valuetext={`${snapshot.volume} percent`}
+            aria-valuetext={message("{0} percent", snapshot.volume)}
             onChange={(event) =>
               void player.setVolume(Number(event.target.value))
             }
@@ -312,7 +320,7 @@ export function PlayerBar() {
         </div>
         <button
           type="button"
-          aria-label={player.queueOpen ? "Close queue" : "Open queue"}
+          aria-label={player.queueOpen ? tr("Close queue") : tr("Open queue")}
           aria-expanded={player.queueOpen}
           data-active={player.queueOpen || undefined}
           onClick={() => player.setQueueOpen(!player.queueOpen)}
