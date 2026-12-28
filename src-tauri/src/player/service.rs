@@ -1867,6 +1867,153 @@ fn finite_nonnegative(value: f64) -> f64 {
     }
 }
 
+#[derive(Debug)]
+struct RemovedQueue {
+    items: Vec<PlayerQueueItem>,
+    order: Vec<Uuid>,
+    shuffle: bool,
+}
+
+#[derive(Deserialize, Serialize, specta::Type)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum QueueAction {
+    Remove { id: Uuid },
+    Undo,
+    StopAfter,
+    Save { slot: u8 },
+    Restore { slot: u8 },
+}
+
+impl PlayerCore {
+    fn stopping(&self) -> bool {
+        self.stop_after
+            .is_some_and(|id| self.current_item().is_some_and(|i| i.queue_id == id))
+    }
+    fn remember(&mut self) {
+        self.undo = Some(RemovedQueue {
+            items: self.queue.clone(),
+            order: self.play_order.clone(),
+            shuffle: self.shuffle,
+        });
+    }
+    fn remove_upcoming(&mut self, id: Uuid) -> Result<(), String> {
+        if !self
+            .play_order
+            .iter()
+            .skip(self.cursor.map_or(0, |n| n + 1))
+            .any(|v| *v == id)
+        {
+            return Err("Select an upcoming track".into());
+        }
+        self.remember();
+        self.queue.retain(|item| item.queue_id != id);
+        self.play_order.retain(|v| *v != id);
+        self.queue_revision = Uuid::new_v4();
+        Ok(())
+    }
+    fn undo_remove(&mut self) -> Result<(), String> {
+        let current = self.current_item().map(|i| i.queue_id);
+        let removed = self.undo.take().ok_or("Nothing to restore")?;
+        self.queue = removed.items;
+        self.play_order = removed.order;
+        self.shuffle = removed.shuffle;
+        self.cursor = current.and_then(|id| self.play_order.iter().position(|v| *v == id));
+        self.queue_revision = Uuid::new_v4();
+        Ok(())
+    }
+}
+
+impl PlayerService {
+    pub fn queue_action(
+        &self,
+        app: &AppHandle,
+        action: QueueAction,
+    ) -> Result<PlayerSnapshot, String> {
+        match action {
+            QueueAction::Remove { id } => self.core()?.remove_upcoming(id)?,
+            QueueAction::Undo => self.core()?.undo_remove()?,
+            QueueAction::StopAfter => {
+                let mut core = self.core()?;
+                core.stop_after = if core.stopping() {
+                    None
+                } else {
+                    core.loop_range = None;
+                    Some(core.current_item().ok_or("No current track")?.queue_id)
+                };
+            }
+            QueueAction::Save { slot } | QueueAction::Restore { slot } => {
+                if !(1..=3).contains(&slot) {
+                    return Err("Invalid session slot".into());
+                }
+                let core = self.core()?;
+                let id = core.library_id.ok_or("No library")?;
+                let hash = core.root_instance_hash.clone().ok_or("No library")?;
+                let path = self
+                    .session_path(id, &hash)
+                    .with_extension(format!("slot-{slot}.json"));
+                if matches!(action, QueueAction::Save { .. }) {
+                    if core.current_item().is_none() {
+                        return Err("Empty queue".into());
+                    }
+                    let saved = core.persisted();
+                    drop(core);
+                    if path.exists() {
+                        let _: PlayerCore = load_session(&path)?;
+                    }
+                    write_bounded_json(&path, &saved, MAX_SESSION_BYTES)?;
+                    return self.snapshot();
+                }
+                drop(core);
+                if !path.exists() {
+                    return Err("This session is empty".into());
+                }
+                let mut restored = load_session(&path)?;
+                if restored.library_id != Some(id)
+                    || restored.root_instance_hash.as_ref() != Some(&hash)
+                    || restored.current_item().is_none()
+                {
+                    return Err("Invalid saved session".into());
+                }
+                let paths = restored
+                    .queue
+                    .iter()
+                    .map(|q| q.track.rel_path.clone())
+                    .collect::<Vec<_>>();
+                let tracks = self
+                    .database()?
+                    .as_ref()
+                    .ok_or("Library unavailable")?
+                    .tracks_by_paths(&paths)?;
+                for (item, track) in restored.queue.iter_mut().zip(tracks) {
+                    item.track = track.ok_or("Session contains unavailable tracks")?;
+                }
+                let mut engine = self.engine()?;
+                let mut core = self.core()?;
+                if core.library_id != Some(id) || core.root_instance_hash.as_ref() != Some(&hash) {
+                    return Err("Music folder changed".into());
+                }
+                if let Some(output) = engine.take() {
+                    self.engine_generation.fetch_add(1, Ordering::SeqCst);
+                    output.stop()?;
+                }
+                restored.volume = core.volume;
+                restored.muted = core.muted;
+                restored.status = PlaybackStatus::Paused;
+                restored.queue_revision = Uuid::new_v4();
+                *core = restored;
+                drop(core);
+                drop(engine);
+                self.emit_track_changed(app);
+            }
+        }
+        self.reprime(app);
+        self.persist()?;
+        self.emit_queue(app);
+        self.emit_state(app);
+        self.snapshot()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -2361,152 +2508,5 @@ mod tests {
             play_count: 0,
             favorite: false,
         }
-    }
-}
-
-#[derive(Debug)]
-struct RemovedQueue {
-    items: Vec<PlayerQueueItem>,
-    order: Vec<Uuid>,
-    shuffle: bool,
-}
-
-#[derive(Deserialize, Serialize, specta::Type)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum QueueAction {
-    Remove { id: Uuid },
-    Undo,
-    StopAfter,
-    Save { slot: u8 },
-    Restore { slot: u8 },
-}
-
-impl PlayerCore {
-    fn stopping(&self) -> bool {
-        self.stop_after
-            .is_some_and(|id| self.current_item().is_some_and(|i| i.queue_id == id))
-    }
-    fn remember(&mut self) {
-        self.undo = Some(RemovedQueue {
-            items: self.queue.clone(),
-            order: self.play_order.clone(),
-            shuffle: self.shuffle,
-        });
-    }
-    fn remove_upcoming(&mut self, id: Uuid) -> Result<(), String> {
-        if !self
-            .play_order
-            .iter()
-            .skip(self.cursor.map_or(0, |n| n + 1))
-            .any(|v| *v == id)
-        {
-            return Err("Select an upcoming track".into());
-        }
-        self.remember();
-        self.queue.retain(|item| item.queue_id != id);
-        self.play_order.retain(|v| *v != id);
-        self.queue_revision = Uuid::new_v4();
-        Ok(())
-    }
-    fn undo_remove(&mut self) -> Result<(), String> {
-        let current = self.current_item().map(|i| i.queue_id);
-        let removed = self.undo.take().ok_or("Nothing to restore")?;
-        self.queue = removed.items;
-        self.play_order = removed.order;
-        self.shuffle = removed.shuffle;
-        self.cursor = current.and_then(|id| self.play_order.iter().position(|v| *v == id));
-        self.queue_revision = Uuid::new_v4();
-        Ok(())
-    }
-}
-
-impl PlayerService {
-    pub fn queue_action(
-        &self,
-        app: &AppHandle,
-        action: QueueAction,
-    ) -> Result<PlayerSnapshot, String> {
-        match action {
-            QueueAction::Remove { id } => self.core()?.remove_upcoming(id)?,
-            QueueAction::Undo => self.core()?.undo_remove()?,
-            QueueAction::StopAfter => {
-                let mut core = self.core()?;
-                core.stop_after = if core.stopping() {
-                    None
-                } else {
-                    core.loop_range = None;
-                    Some(core.current_item().ok_or("No current track")?.queue_id)
-                };
-            }
-            QueueAction::Save { slot } | QueueAction::Restore { slot } => {
-                if !(1..=3).contains(&slot) {
-                    return Err("Invalid session slot".into());
-                }
-                let core = self.core()?;
-                let id = core.library_id.ok_or("No library")?;
-                let hash = core.root_instance_hash.clone().ok_or("No library")?;
-                let path = self
-                    .session_path(id, &hash)
-                    .with_extension(format!("slot-{slot}.json"));
-                if matches!(action, QueueAction::Save { .. }) {
-                    if core.current_item().is_none() {
-                        return Err("Empty queue".into());
-                    }
-                    let saved = core.persisted();
-                    drop(core);
-                    if path.exists() {
-                        let _: PlayerCore = load_session(&path)?;
-                    }
-                    write_bounded_json(&path, &saved, MAX_SESSION_BYTES)?;
-                    return self.snapshot();
-                }
-                drop(core);
-                if !path.exists() {
-                    return Err("This session is empty".into());
-                }
-                let mut restored = load_session(&path)?;
-                if restored.library_id != Some(id)
-                    || restored.root_instance_hash.as_ref() != Some(&hash)
-                    || restored.current_item().is_none()
-                {
-                    return Err("Invalid saved session".into());
-                }
-                let paths = restored
-                    .queue
-                    .iter()
-                    .map(|q| q.track.rel_path.clone())
-                    .collect::<Vec<_>>();
-                let tracks = self
-                    .database()?
-                    .as_ref()
-                    .ok_or("Library unavailable")?
-                    .tracks_by_paths(&paths)?;
-                for (item, track) in restored.queue.iter_mut().zip(tracks) {
-                    item.track = track.ok_or("Session contains unavailable tracks")?;
-                }
-                let mut engine = self.engine()?;
-                let mut core = self.core()?;
-                if core.library_id != Some(id) || core.root_instance_hash.as_ref() != Some(&hash) {
-                    return Err("Music folder changed".into());
-                }
-                if let Some(output) = engine.take() {
-                    self.engine_generation.fetch_add(1, Ordering::SeqCst);
-                    output.stop()?;
-                }
-                restored.volume = core.volume;
-                restored.muted = core.muted;
-                restored.status = PlaybackStatus::Paused;
-                restored.queue_revision = Uuid::new_v4();
-                *core = restored;
-                drop(core);
-                drop(engine);
-                self.emit_track_changed(app);
-            }
-        }
-        self.reprime(app);
-        self.persist()?;
-        self.emit_queue(app);
-        self.emit_state(app);
-        self.snapshot()
     }
 }

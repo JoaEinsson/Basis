@@ -94,55 +94,6 @@ fn place_presentation(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn presentation_uses_signed_physical_work_area_coordinates() {
-        let origin = PhysicalPosition::new(-2560, -300);
-        let work = PhysicalSize::new(2560, 1400);
-        let size = tauri::LogicalSize::new(1000., 700.).to_physical(1.5);
-        assert_eq!(
-            presentation_origin(origin, work, size),
-            PhysicalPosition::new(-2030, -125)
-        );
-        assert_eq!(
-            presentation_origin(origin, work, PhysicalSize::new(3200, 1800)),
-            origin
-        );
-        assert_eq!(
-            presentation_origin(
-                PhysicalPosition::new(1920, 40),
-                PhysicalSize::new(1920, 1040),
-                size
-            ),
-            PhysicalPosition::new(2130, 40)
-        );
-    }
-    #[test]
-    fn waveform_is_cached_and_bounded() {
-        let cache = tempfile::tempdir().unwrap();
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/library-a/Café/four.wav");
-        let bins = waveform(&path, cache.path(), None).unwrap();
-        assert_eq!(bins.len(), 512);
-        assert_eq!(waveform(&path, cache.path(), None).unwrap(), bins);
-        assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 1);
-    }
-    #[test]
-    fn local_lrc_round_trip_keeps_word_tags_and_rejects_invalid_writes() {
-        let root = tempfile::tempdir().unwrap();
-        let target = root.path().join("test.LRC");
-        let text = "[00:01.000]<00:01.000>First <00:01.250>word";
-        transfer_lrc(&target, Some(text)).unwrap();
-        assert_eq!(transfer_lrc(&target, None).unwrap(), text);
-        assert!(transfer_lrc(&target, Some("plain text")).is_err());
-        assert!(transfer_lrc(&root.path().join("song.flac"), Some(text)).is_err());
-        assert_eq!(fs::read_to_string(&target).unwrap(), text);
-        fs::write(&target, [0xff, 0xff]).unwrap();
-        assert!(transfer_lrc(&target, None).is_err());
-    }
-}
 #[tauri::command]
 #[specta::specta]
 pub async fn listening_display(
@@ -380,4 +331,54 @@ pub async fn listening_waveform(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn presentation_uses_signed_physical_work_area_coordinates() {
+        let origin = PhysicalPosition::new(-2560, -300);
+        let work = PhysicalSize::new(2560, 1400);
+        let size = tauri::LogicalSize::new(1000., 700.).to_physical(1.5);
+        assert_eq!(
+            presentation_origin(origin, work, size),
+            PhysicalPosition::new(-2030, -125)
+        );
+        assert_eq!(
+            presentation_origin(origin, work, PhysicalSize::new(3200, 1800)),
+            origin
+        );
+        assert_eq!(
+            presentation_origin(
+                PhysicalPosition::new(1920, 40),
+                PhysicalSize::new(1920, 1040),
+                size
+            ),
+            PhysicalPosition::new(2130, 40)
+        );
+    }
+    #[test]
+    fn waveform_is_cached_and_bounded() {
+        let cache = tempfile::tempdir().unwrap();
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/library-a/Café/four.wav");
+        let bins = waveform(&path, cache.path(), None).unwrap();
+        assert_eq!(bins.len(), 512);
+        assert_eq!(waveform(&path, cache.path(), None).unwrap(), bins);
+        assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 1);
+    }
+    #[test]
+    fn local_lrc_round_trip_keeps_word_tags_and_rejects_invalid_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("test.LRC");
+        let text = "[00:01.000]<00:01.000>First <00:01.250>word";
+        transfer_lrc(&target, Some(text)).unwrap();
+        assert_eq!(transfer_lrc(&target, None).unwrap(), text);
+        assert!(transfer_lrc(&target, Some("plain text")).is_err());
+        assert!(transfer_lrc(&root.path().join("song.flac"), Some(text)).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), text);
+        fs::write(&target, [0xff, 0xff]).unwrap();
+        assert!(transfer_lrc(&target, None).is_err());
+    }
 }

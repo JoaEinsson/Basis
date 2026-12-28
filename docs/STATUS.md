@@ -7,6 +7,11 @@ Packaging, publishing and tagging are separate. See the
 
 ## Local evidence for 0.16.0
 
+- After the CI lint failure on 3d7b027, the player and listening commands
+  now end with their unchanged test modules. All 31 inline test modules in
+  `src-tauri/src` passed the placement check. Windows Clippy 1.97 passed with
+  `-D warnings -D clippy::items_after_test_module`. Recheck the corrected
+  commit on the Linux stable runner (1.101 at the reported failure).
 - Windows passed 131 Rust library tests and one updater signature test.
   The eight opt-in tests ran separately. Four exercised real audio output
   with synthetic recordings, including seven codecs, pause, gapless advance,
