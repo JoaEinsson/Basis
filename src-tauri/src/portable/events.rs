@@ -92,6 +92,7 @@ fn append_to(
     device_id: Uuid,
     mut event: HistoryEvent,
 ) -> Result<HistoryEvent, String> {
+    let _write = super::backup::writer()?;
     event.normalize_and_validate()?;
     let directory = event_directory(root);
     fs::create_dir_all(&directory)
@@ -115,13 +116,14 @@ fn append_to(
     Ok(event)
 }
 
-fn visit_events(
+pub(super) fn visit_events(
     root: &Path,
     mut visit: impl FnMut(HistoryEvent, time::OffsetDateTime) -> Result<(), String>,
 ) -> Result<(usize, Vec<String>), String> {
     let directory = event_directory(root);
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+    if !directory.try_exists().map_err(|e| e.to_string())? {
+        return Ok((0, Vec::new()));
+    }
     let mut paths = fs::read_dir(&directory)
         .map_err(|error| format!("Could not read {}: {error}", directory.display()))?
         .collect::<Result<Vec<_>, _>>()
@@ -326,7 +328,7 @@ pub fn append_and_project(
                 if sync
                     .favorites
                     .get(relative)
-                    .map_or(true, |previous| order > *previous) =>
+                    .is_none_or(|previous| order > *previous) =>
             {
                 let n = connection
                     .execute(
@@ -390,18 +392,21 @@ fn rebuild_locked(
     let mut unique_ids = HashSet::new();
     let mut by_path: HashMap<String, HistoryProjection> = HashMap::new();
     let mut favorite_order: HashMap<String, (i128, Uuid)> = HashMap::new();
-    let (count, warnings) = visit_events(root, |event, timestamp| {
+    let links = super::relink::Links::load(root);
+    let (count, mut warnings) = visit_events(root, |event, timestamp| {
         if !unique_ids.insert(event.id) {
             return Ok(());
         }
+        let confirmed = links.as_ref().map_or(event.track.path.as_str(), |l| {
+            l.resolve(&event.track.path, timestamp)
+        });
         let resolved_path = if exists
-            .query_row([&event.track.path], |row| row.get::<_, bool>(0))
+            .query_row([confirmed], |row| row.get::<_, bool>(0))
             .map_err(|e| e.to_string())?
         {
-            Some(event.track.path.clone())
+            Some(confirmed.to_owned())
         } else {
-            let candidates = IndexDatabase::relink_on(&connection, &event.track.hint)?;
-            (candidates.len() == 1).then(|| candidates[0].rel_path.clone())
+            IndexDatabase::unique_relink_on(&connection, &event.track.hint)?
         };
         let Some(path) = resolved_path else {
             return Ok(());
@@ -442,6 +447,9 @@ fn rebuild_locked(
         }
         Ok(())
     })?;
+    if links.is_err() {
+        warnings.push("Skipped .musiclib/relinks.json: invalid track connections".into());
+    }
     drop(unique_ids);
     sync.events = count;
     database.replace_history_projections(plays, by_path)?;

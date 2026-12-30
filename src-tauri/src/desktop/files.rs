@@ -1,6 +1,7 @@
 use crate::{
     app_state::ActiveLibrary,
-    domain::desktop::{FileRegistration, OpenFilesReview},
+    domain::desktop::{FileRegistration, OpenFilesReview, MAX_OPEN_TRACKS},
+    index::db::IndexDatabase,
     library::scanner::is_supported_audio_path,
     portable::paths::normalize_relative_path,
 };
@@ -57,80 +58,92 @@ pub fn reveal(path: &Path) -> Result<(), String> {
 pub fn launch_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
     args.into_iter()
         .filter(|s| !s.starts_with('-'))
-        .map(PathBuf::from)
+        .filter_map(|s| {
+            if s.get(..5).is_some_and(|v| v.eq_ignore_ascii_case("file:")) {
+                let url = tauri::Url::parse(&s).ok()?;
+                if url.host_str().is_some() || url.fragment().is_some() || url.query().is_some() {
+                    return None;
+                }
+                url.to_file_path().ok()
+            } else if s.contains("://") || s.starts_with("//") || s.starts_with(r"\\") {
+                None
+            } else {
+                Some(PathBuf::from(s))
+            }
+        })
         .map(|p| if p.is_absolute() { p } else { cwd.join(p) })
-        .filter(|p| is_supported_audio_path(p))
-        .take(200)
+        .filter(|p| is_supported_audio_path(p) || p.is_dir())
+        .take(MAX_OPEN_TRACKS + 1)
         .collect()
 }
 pub fn review(
     library: Option<ActiveLibrary>,
     paths: Vec<PathBuf>,
 ) -> Result<OpenFilesReview, String> {
-    let mut result = OpenFilesReview {
-        tracks: vec![],
-        unavailable: vec![],
+    let mut result = OpenFilesReview::default();
+    if paths.len() > MAX_OPEN_TRACKS {
+        result.limit_exceeded = true;
+        return Ok(result);
+    }
+    let Some(library) = library.filter(|lib| lib.check_drive().is_ok()) else {
+        result.unavailable = paths.iter().map(|path| display_path(path)).collect();
+        return Ok(result);
     };
-    for path in paths.into_iter().take(200) {
-        if path.is_dir() {
-            let mut matches = Vec::new();
-            if let Some(library) = &library {
-                if let (Ok(root), Ok(folder)) = (library.root.canonicalize(), path.canonicalize()) {
-                    if let Ok(rel) = folder.strip_prefix(root) {
-                        let prefix = if rel.as_os_str().is_empty() {
-                            String::new()
-                        } else {
-                            format!(
-                                "{}/",
-                                normalize_relative_path(rel.to_str().ok_or("Invalid path")?)?
-                            )
-                        };
-                        matches = library.database.folder_tracks(&prefix)?;
-                    }
-                }
-            }
-            if matches.is_empty() || matches.len() + result.tracks.len() > 200 {
-                result.unavailable.push(if matches.is_empty() {
-                    path.to_string_lossy().into_owned()
-                } else {
-                    "Select a smaller folder (200 tracks maximum)".into()
-                });
-            } else {
-                result.tracks.extend(matches)
-            }
-            continue;
-        }
-        let resolved = (|| {
-            if !is_supported_audio_path(&path) {
+    let root = library.root.canonicalize().map_err(|e| e.to_string())?;
+    // Finish filesystem access before starting a read snapshot.
+    let selection: Vec<_> = paths
+        .iter()
+        .map(|path| {
+            let resolved = path.canonicalize().ok()?;
+            let rel = resolved.strip_prefix(&root).ok()?;
+            let folder = resolved.is_dir();
+            if !folder && (!is_supported_audio_path(&resolved) || !resolved.is_file()) {
                 return None;
             }
-            let library = library.as_ref()?;
-            let root = library.root.canonicalize().ok()?;
-            let path = path.canonicalize().ok()?;
-            let relative = path.strip_prefix(root).ok()?.to_str()?.replace('\\', "/");
-            let relative = normalize_relative_path(&relative).ok()?;
-            library
-                .database
-                .tracks_by_paths(&[relative])
-                .ok()?
-                .into_iter()
-                .next()
-                .flatten()
-        })();
-        if let Some(track) = resolved.filter(|_| result.tracks.len() < 200) {
-            result.tracks.push(track);
-        } else {
-            result
-                .unavailable
-                .push(path.to_string_lossy().chars().take(4096).collect());
+            let key = if rel.as_os_str().is_empty() && folder {
+                String::new()
+            } else {
+                normalize_relative_path(rel.to_str()?).ok()?
+            };
+            Some((key, folder))
+        })
+        .collect();
+
+    let mut db = library.database.connect()?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    for (path, entry) in paths.iter().zip(selection) {
+        if let Some((key, folder)) = entry {
+            let remaining = MAX_OPEN_TRACKS - result.tracks.len();
+            let tracks = IndexDatabase::open_path_on(&tx, &key, folder, remaining)?;
+            if tracks.len() > remaining {
+                // Don't offer to replace the queue with a partial selection.
+                result.limit_exceeded = true;
+                result.tracks.clear();
+                break;
+            }
+            if !tracks.is_empty() {
+                result.tracks.extend(tracks);
+                continue;
+            }
         }
+        result.unavailable.push(display_path(path));
     }
     Ok(result)
+}
+
+fn display_path(path: &Path) -> String {
+    path.to_string_lossy().chars().take(4096).collect()
 }
 
 pub fn registration(app: &AppHandle, change: Option<bool>) -> Result<FileRegistration, String> {
     #[cfg(target_os = "linux")]
     {
+        if crate::local_settings::PACKAGE_MANAGED {
+            return Ok(FileRegistration {
+                supported: false,
+                registered: false,
+            });
+        }
         linux_registration(app, change)
     }
     #[cfg(not(target_os = "linux"))]
@@ -208,7 +221,7 @@ fn linux_registration(app: &AppHandle, change: Option<bool>) -> Result<FileRegis
             };
             let icon = data.join("icons/hicolor/256x256/apps/basis-open.png");
             atomic_write(&icon, include_bytes!("../../icons/128x128@2x.png"))?;
-            let text=format!("[Desktop Entry]\nType=Application\nName=Basis\nExec={} --open %F\nIcon=basis-open\nTerminal=false\nNoDisplay=true\nMimeType=audio/mpeg;audio/flac;audio/mp4;audio/aac;audio/ogg;audio/opus;audio/x-wav;\nX-Basis-OpenWith=true\n",quote_desktop_exec(&exe));
+            let text=format!("[Desktop Entry]\nType=Application\nName=Basis\nExec={} --open %F\nIcon=basis-open\nTerminal=false\nNoDisplay=true\nMimeType=audio/mpeg;audio/flac;audio/mp4;audio/aac;audio/ogg;audio/opus;audio/x-wav;audio/x-aiff;audio/x-wavpack;audio/x-ape;\nX-Basis-OpenWith=true\n",quote_desktop_exec(&exe));
             atomic_write(&entry, text.as_bytes())?;
         } else if owned {
             std::fs::remove_file(&entry).map_err(|e| e.to_string())?;
@@ -232,11 +245,80 @@ fn linux_registration(app: &AppHandle, change: Option<bool>) -> Result<FileRegis
 mod tests {
     use super::*;
     #[test]
+    fn mixed_selection_respects_order_library_and_expansion_limit() {
+        use crate::library::{scanner::scan_library, service::open_library};
+        use std::fs;
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("music");
+        let folder = root.join("a%_");
+        let sibling = root.join("a%_other");
+        let outside = d.path().join("outside.wav");
+        let song = folder.join("b.wav");
+        fs::create_dir_all(folder.join("disc")).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        for path in [
+            song.clone(),
+            folder.join("disc/a.wav"),
+            sibling.join("c.wav"),
+            outside.clone(),
+        ] {
+            fs::write(
+                path,
+                include_bytes!("../../../fixtures/library-a/Café/four.wav"),
+            )
+            .unwrap();
+        }
+        let lib = open_library(
+            root.clone(),
+            &d.path().join("data"),
+            &d.path().join("cache"),
+        )
+        .unwrap();
+        scan_library(
+            &lib.root,
+            lib.summary.library_id,
+            &lib.database,
+            &lib.artwork_cache_dir,
+            |_| {},
+        )
+        .unwrap();
+        let check = |paths| review(Some(lib.clone()), paths).unwrap();
+        let mixed = check(vec![
+            song.clone(),
+            folder.clone(),
+            outside.clone(),
+            song.clone(),
+        ]);
+        assert_eq!(
+            mixed
+                .tracks
+                .iter()
+                .map(|t| t.rel_path.as_str())
+                .collect::<Vec<_>>(),
+            ["a%_/b.wav", "a%_/b.wav", "a%_/disc/a.wav", "a%_/b.wav"]
+        );
+        assert_eq!(mixed.unavailable, [display_path(&outside)]);
+        assert_eq!(check(vec![root]).tracks.len(), 3);
+        assert_eq!(
+            check(vec![song.clone(); MAX_OPEN_TRACKS]).tracks.len(),
+            MAX_OPEN_TRACKS
+        );
+        let mut many = vec![song.clone(); MAX_OPEN_TRACKS - 1];
+        many.push(folder);
+        for paths in [many, vec![song; MAX_OPEN_TRACKS + 1]] {
+            let result = check(paths);
+            assert!(result.limit_exceeded);
+            assert!(result.tracks.is_empty());
+        }
+    }
+    #[test]
     fn launch_arguments_are_bounded_and_filtered() {
         let args = vec![
             "--open".into(),
             "song.flac".into(),
             "https://invalid/test.txt".into(),
+            "https://invalid/test.flac".into(),
+            "file://untrusted/remote.flac".into(),
             "bad.exe".into(),
         ];
         assert_eq!(

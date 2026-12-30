@@ -99,13 +99,17 @@ pub(super) fn begin(key: String, secret: String) -> Result<(Account, String), St
         name: String::new(),
     };
     let token = text(&last(&a, "auth.getToken", &[])?["token"])?;
+    authorize(&a, &token)?;
+    Ok((a, token))
+}
+
+pub(super) fn authorize(a: &Account, token: &str) -> Result<(), String> {
     let url = reqwest::Url::parse_with_params(
         "https://www.last.fm/api/auth/",
-        [("api_key", &a.key), ("token", &token)],
+        [("api_key", a.key.as_str()), ("token", token)],
     )
     .map_err(|_| UNAVAILABLE)?;
-    open::that(url.as_str()).map_err(|_| "Could not open your browser")?;
-    Ok((a, token))
+    open::that(url.as_str()).map_err(|_| "Could not open your browser".into())
 }
 pub(super) fn finish(a: &Account, token: &str) -> Result<Account, String> {
     let v = last(a, "auth.getSession", &[("token", token.to_string())])?;

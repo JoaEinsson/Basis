@@ -83,11 +83,14 @@ pub struct DesktopState {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, Type)]
+pub const MAX_OPEN_TRACKS: usize = 200;
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenFilesReview {
     pub tracks: Vec<super::query::TrackDto>,
     pub unavailable: Vec<String>,
+    pub limit_exceeded: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Type)]

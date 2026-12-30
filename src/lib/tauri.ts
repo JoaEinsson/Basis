@@ -1,9 +1,10 @@
-import { tr as translateError } from "./i18n";
+import { locale, tr as translateError } from "./i18n";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { libraryCache, queryGroup } from "./libraryCache";
 import { commands, events } from "./bindings";
 import type {
   ListeningNotes,
+  Reading,
   DisplayAction,
   DesktopState,
   DesktopPreferences,
@@ -51,8 +52,14 @@ import type {
   UpdatePolicy,
 } from "./types";
 
+const portugueseDialogs = locale === "pt-BR";
+
 export function getAppHealth(): Promise<AppHealth> {
   return commands.appHealth();
+}
+
+export async function getDiscovery(mix: import("./bindings").Mix) {
+  return unwrapResult(await commands.libraryDiscovery(mix));
 }
 
 export async function getLibraryReport(
@@ -85,14 +92,25 @@ export async function setSleepTimer(
 export async function openAudioFiles(
   choose: boolean,
 ): Promise<OpenFilesReview> {
-  return unwrapResult(await commands.desktopOpenFiles(choose));
+  return unwrapResult(
+    await commands.desktopOpenFiles(choose, portugueseDialogs),
+  );
 }
 export async function dismissOpenFiles(): Promise<void> {
   unwrapResult(await commands.desktopDismissFiles());
 }
+export async function phoneRemote(request: import("./bindings").RemoteAction) {
+  return unwrapResult(await commands.phoneRemote(request));
+}
+export async function globalShortcuts(
+  keys: import("./bindings").Keys | null = null,
+  configure = false,
+) {
+  return unwrapResult(await commands.desktopGlobalShortcuts(keys, configure));
+}
 export async function startupRegistration(
   enabled: boolean | null = null,
-): Promise<boolean> {
+): Promise<boolean | null> {
   return unwrapResult(await commands.desktopStartup(enabled));
 }
 export async function minimizeDesktop(): Promise<void> {
@@ -145,11 +163,68 @@ export async function removeLinuxDesktopIntegration(): Promise<LinuxDesktopInteg
   return unwrapResult(await commands.linuxDesktopIntegrationRemove());
 }
 
-export async function chooseLibraryRoot(): Promise<LibrarySummary | null> {
-  const result = unwrapResult(await commands.libraryChooseRoot());
+export async function getRecentLibraries() {
+  return unwrapResult(await commands.libraryRecentRoots());
+}
+
+export async function chooseLibraryRoot(
+  recent?: string,
+): Promise<LibrarySummary | null> {
+  const result = unwrapResult(
+    await commands.libraryChooseRoot(recent ?? null, portugueseDialogs),
+  );
   if (result) libraryCache.invalidate();
   return result;
 }
+
+export const libraryData = {
+  missing: async (library: LibrarySummary, after: string | null) =>
+    unwrapResult(
+      await commands.libraryMissingTracks(
+        library.libraryId,
+        library.rootInstanceHash,
+        after,
+      ),
+    ),
+  reconnect: async (
+    library: LibrarySummary,
+    pairs: import("./types").TrackMatch[],
+  ) => {
+    const saved = unwrapResult(
+      await commands.libraryReconnect(
+        library.libraryId,
+        library.rootInstanceHash,
+        pairs,
+      ),
+    );
+    libraryCache.invalidate();
+    return saved;
+  },
+  check: async () => unwrapResult(await commands.libraryIntegrity()),
+  backup: async (library: LibrarySummary) =>
+    unwrapResult(
+      await commands.libraryBackup(
+        portugueseDialogs,
+        library.libraryId,
+        library.rootInstanceHash,
+      ),
+    ),
+  select: async (library: LibrarySummary) =>
+    unwrapResult(
+      await commands.librarySelectBackup(
+        portugueseDialogs,
+        library.libraryId,
+        library.rootInstanceHash,
+      ),
+    ),
+  restore: async (token: string, confirm: boolean) => {
+    const path = unwrapResult(
+      await commands.libraryRestoreBackup(token, confirm),
+    );
+    if (path) libraryCache.invalidate();
+    return path;
+  },
+};
 
 export async function rebuildLibrary() {
   unwrapResult(await commands.libraryRebuild());
@@ -398,12 +473,12 @@ export async function playCollection(
   startTrackId: string,
   mode: QueueInsertMode = "replace",
   startIndex: number | null = null,
-  cueMs: number | null = null,
+  chapters: (import("./bindings").Chapter | null)[] | null = null,
 ): Promise<PlayerSnapshot> {
   return unwrapResult(
     await commands.playerPlayCollection(
       trackIds,
-      { trackId: startTrackId, index: startIndex, cueMs },
+      { trackId: startTrackId, index: startIndex, chapters },
       mode,
     ),
   );
@@ -509,6 +584,10 @@ export async function setFavorite(
   return event;
 }
 
+export function onOutputChanged(handler: () => void): Promise<UnlistenFn> {
+  return events.playerOutputChanged.listen(handler);
+}
+
 export function onPlayerState(
   handler: (event: PlayerStateEvent) => void,
 ): Promise<UnlistenFn> {
@@ -534,10 +613,13 @@ export function onPlayerError(
 }
 
 export const listening = {
-  notes: async (trackId: string, changes: ListeningNotes | null = null) =>
-    unwrapResult(await commands.listeningNotes(trackId, changes)),
+  notes: async (
+    trackId: string,
+    changes: ListeningNotes | null = null,
+    reading: Reading | null = null,
+  ) => unwrapResult(await commands.listeningNotes(trackId, changes, reading)),
   lrc: async (contents: string | null = null) =>
-    unwrapResult(await commands.listeningLrc(contents)),
+    unwrapResult(await commands.listeningLrc(contents, portugueseDialogs)),
   parse: async (text: string) =>
     unwrapResult(await commands.listeningParse(text)),
   loop: async (queueId: string, range: [number, number] | null) =>
@@ -566,13 +648,116 @@ function unwrapResult<T>(
   return result.data;
 }
 
+export const profileApi = {
+  read: async (libraryId: string, rootHash: string, key: string) =>
+    unwrapResult(await commands.artistProfile(libraryId, rootHash, key)),
+  save: async (
+    libraryId: string,
+    rootHash: string,
+    name: string,
+    revision: string | null,
+    edit: import("./bindings").ProfileEdit,
+  ) =>
+    unwrapResult(
+      await commands.artistProfileSave(
+        libraryId,
+        rootHash,
+        name,
+        revision,
+        edit,
+      ),
+    ),
+  search: async (language: import("./bindings").WikiLanguage, name: string) =>
+    unwrapResult(await commands.artistBiographies(language, name)),
+  photo: async (picture: string) =>
+    unwrapResult(await commands.artistPhoto(picture)),
+  source: async (source: import("./bindings").ArtistSource) =>
+    unwrapResult(await commands.artistSource(source)),
+};
+
+export const acousticApi = {
+  settings: async (action: import("./bindings").AcoustAction) =>
+    unwrapResult(await commands.acoustSettings(action)),
+  identify: async (
+    library: LibrarySummary,
+    id: string,
+    path: string,
+    requestId: string,
+  ) =>
+    unwrapResult(
+      await commands.identifyTrack(
+        library.libraryId,
+        library.rootInstanceHash,
+        id,
+        path,
+        requestId,
+      ),
+    ),
+  cancel: (requestId: string) => commands.cancelIdentification(requestId),
+};
+
+export const creditApi = {
+  read: async (libraryId: string, rootHash: string, id: string) =>
+    unwrapResult(await commands.creditsRead(libraryId, rootHash, id)),
+  apply: async (
+    library: LibrarySummary,
+    id: string,
+    sheet: import("./bindings").CreditSheet,
+    action: import("./bindings").CreditAction,
+  ) =>
+    unwrapResult(
+      await commands.creditsApply(
+        library.libraryId,
+        library.rootInstanceHash,
+        id,
+        sheet.path,
+        sheet.revision,
+        action,
+      ),
+    ),
+  lookup: async (recording: string) =>
+    unwrapResult(await commands.metadataCredits(recording)),
+};
+
+export const fieldApi = {
+  list: async () => unwrapResult(await commands.fieldsList()),
+  read: async (ids: string[]) => unwrapResult(await commands.fieldsRead(ids)),
+  apply: async (
+    library: import("./types").LibrarySummary,
+    ids: string[],
+    revision: string | null,
+    action: import("./bindings").FieldAction,
+  ) => {
+    const next = unwrapResult(
+      await commands.fieldsApply(
+        library.libraryId,
+        library.rootInstanceHash,
+        ids,
+        revision,
+        action,
+      ),
+    );
+    libraryCache.invalidate();
+    return next;
+  },
+};
+
 export const metadataApi = {
+  editions: async (album: string, artist: string) =>
+    unwrapResult(await commands.metadataEditions(album, artist)),
+  edition: async (release: string) =>
+    unwrapResult(await commands.metadataEdition(release)),
+  artwork: async (release: string) =>
+    unwrapResult(await commands.metadataArtwork(release)),
+  picture: async (release: string, image: string, size: number) =>
+    unwrapResult(await commands.metadataPicture(release, image, size)),
   lookup: async (query: import("./bindings").MetadataQuery, refresh = false) =>
     unwrapResult(await commands.metadataLookup(query, refresh)),
   lookupCover: async (release: string) =>
     unwrapResult(await commands.metadataLookupCover(release)),
   read: async (ids: string[]) => unwrapResult(await commands.metadataRead(ids)),
-  cover: async () => unwrapResult(await commands.metadataCover()),
+  cover: async () =>
+    unwrapResult(await commands.metadataCover(portugueseDialogs)),
   save: async (
     rows: import("./bindings").EditedTrack[],
     revision: string | null,
@@ -612,17 +797,45 @@ export async function integrationAction(
   return unwrapResult(await commands.integrationsAction(request));
 }
 
+export async function playbackDetails(id: string) {
+  return unwrapResult(await commands.playerAudioDetails(id));
+}
+
+export async function playerAnalyzeGain(
+  libraryId: string,
+  rootHash: string,
+  action: import("./bindings").GainAction,
+) {
+  return unwrapResult(
+    await commands.playerAnalyzeGain(libraryId, rootHash, action),
+  );
+}
+
 export async function playerSound(settings: import("./bindings").Sound | null) {
   return unwrapResult(await commands.playerSound(settings));
 }
 
-export async function exchangePlaylist(id: string | null) {
-  const result = unwrapResult(await commands.playlistExchange(id));
-  if (result && !id) libraryCache.invalidate(["search"]);
-  return result;
+export async function exchangePlaylist(id: string) {
+  return unwrapResult(await commands.playlistExchange(id, portugueseDialogs));
+}
+export async function previewImport() {
+  return unwrapResult(await commands.previewImport(portugueseDialogs));
+}
+export async function finishImport(token: string, index: number | null) {
+  const id = unwrapResult(await commands.finishImport(token, index));
+  if (id) libraryCache.invalidate(["search"]);
+  return id;
+}
+export async function copyPlaylist(
+  id: string,
+  action: import("./bindings").CopyAction,
+) {
+  return unwrapResult(
+    await commands.playlistCopy(id, action, portugueseDialogs),
+  );
 }
 export async function choosePlaylistTrack() {
-  return unwrapResult(await commands.playlistRelink());
+  return unwrapResult(await commands.playlistRelink(portugueseDialogs));
 }
 export async function changeQueue(action: import("./bindings").QueueAction) {
   return unwrapResult(await commands.playerQueueAction(action));

@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::domain::{
     metadata::{artist_key, comparison_key},
-    playlist::TrackHint,
+    playlist::{ResolvedPlaylistItem, StaticPlaylistItem, TrackHint},
     query::{
         built_in_views, parse_query, validate_expr, AlbumDetailDto, AlbumDto, ArtistDetailDto,
         ArtistDto, EntityKind, Expr, FolderDto, GenreDto, GlobalSearchResults, NamedSearchResult,
@@ -19,6 +19,9 @@ use super::db::IndexDatabase;
 #[path = "insights.rs"]
 mod insights;
 pub use insights::{HistoryCursor, LibraryReport, ReportKind};
+#[path = "discovery.rs"]
+mod discovery;
+pub use discovery::{Discovery, Mix};
 
 const DEFAULT_PAGE_SIZE: u32 = 100;
 const MAX_PAGE_SIZE: u32 = 500;
@@ -70,16 +73,36 @@ impl IndexDatabase {
         Ok(tracks)
     }
 
-    pub fn folder_tracks(&self, prefix: &str) -> Result<Vec<TrackDto>, String> {
-        let db = self.connect()?;
+    pub(crate) fn open_path_on(
+        db: &Connection,
+        path: &str,
+        folder: bool,
+        remaining: usize,
+    ) -> Result<Vec<TrackDto>, String> {
+        let mut values = Vec::new();
+        let filter = if !folder {
+            values.push(Value::Text(path.to_owned()));
+            "WHERE t.rel_path = ?"
+        } else if path.is_empty() {
+            ""
+        } else {
+            // Binary collation: '/' is immediately followed by '0'. This
+            // range uses the path index and treats '%' and '_' literally.
+            values.extend([
+                Value::Text(format!("{path}/")),
+                Value::Text(format!("{path}0")),
+            ]);
+            "WHERE t.rel_path >= ? AND t.rel_path < ?"
+        };
         let mut stmt = db
-            .prepare(&format!(
-                "{} WHERE substr(t.rel_path,1,length(?1))=?1 ORDER BY t.rel_path LIMIT 201",
+            .prepare_cached(&format!(
+                "{} {filter} ORDER BY t.rel_path LIMIT ?",
                 track_select()
             ))
             .map_err(sql_error)?;
+        values.push(Value::Integer(remaining as i64 + 1));
         let rows = stmt
-            .query_map([prefix], map_track)
+            .query_map(params_from_iter(values), map_track)
             .map_err(sql_error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(sql_error)?;
@@ -101,13 +124,91 @@ impl IndexDatabase {
             .collect()
     }
 
-    pub fn find_relink_candidates(&self, hint: &TrackHint) -> Result<Vec<TrackDto>, String> {
-        Self::relink_on(&self.connect()?, hint)
+    // An import may refer to the same file thousands of times. Project only
+    // portable hints and let the caller bound the preview as rows arrive.
+    pub(crate) fn playlist_hints(
+        &self,
+        paths: impl IntoIterator<Item = Option<String>>,
+        mut visit: impl FnMut(usize, StaticPlaylistItem) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut db = self.connect()?;
+        let tx = db.transaction().map_err(sql_error)?;
+        let mut stmt = tx.prepare(
+            "SELECT title,artist,album,duration_ms,disc_no,track_no FROM tracks WHERE rel_path=?1",
+        ).map_err(sql_error)?;
+        for (index, path) in paths.into_iter().enumerate() {
+            let Some(path) = path else { continue };
+            let hint = stmt
+                .query_row([&path], |row| {
+                    Ok(TrackHint {
+                        title: row.get(0)?,
+                        artist: row.get(1)?,
+                        album: row.get(2)?,
+                        duration_ms: optional_f64(row.get(3)?),
+                        disc_no: optional_u32(row.get(4)?),
+                        track_no: optional_u32(row.get(5)?),
+                    })
+                })
+                .optional()
+                .map_err(sql_error)?;
+            if let Some(hint) = hint {
+                visit(
+                    index,
+                    StaticPlaylistItem {
+                        path,
+                        hint,
+                        cue_ms: None,
+                        cue_end_ms: None,
+                    },
+                )?;
+            }
+        }
+        Ok(())
     }
+
+    pub(crate) fn resolve_static_playlist(
+        &self,
+        items: &[StaticPlaylistItem],
+    ) -> Result<Vec<ResolvedPlaylistItem>, String> {
+        // Resolve paths and suggestions against one snapshot, even during a scan.
+        let mut db = self.connect()?;
+        let tx = db.transaction().map_err(sql_error)?;
+        let mut by_path = tx
+            .prepare(&format!("{} WHERE t.rel_path = ?1", track_select()))
+            .map_err(sql_error)?;
+        items
+            .iter()
+            .map(|item| {
+                let track = by_path
+                    .query_row([&item.path], map_track)
+                    .optional()
+                    .map_err(sql_error)?;
+                let suggested_path = if track.is_none() {
+                    Self::unique_relink_on(&tx, &item.hint)?
+                } else {
+                    None
+                };
+                Ok(ResolvedPlaylistItem {
+                    item: item.clone(),
+                    track,
+                    suggested_path,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn unique_relink_on(
+        connection: &Connection,
+        hint: &TrackHint,
+    ) -> Result<Option<String>, String> {
+        let mut paths = Self::relink_on(connection, hint)?;
+        Ok(if paths.len() == 1 { paths.pop() } else { None })
+    }
+
     pub(crate) fn relink_on(
         connection: &Connection,
         hint: &TrackHint,
-    ) -> Result<Vec<TrackDto>, String> {
+    ) -> Result<Vec<String>, String> {
         hint.validate()?;
         let (Some(title), Some(artist), Some(album), Some(duration_ms)) = (
             hint.title.as_deref(),
@@ -117,11 +218,15 @@ impl IndexDatabase {
         ) else {
             return Ok(Vec::new());
         };
-        let sql = format!(
-            "{} WHERE t.title_search = ?1 AND t.album_search = ?2 AND EXISTS (SELECT 1 FROM track_artists ta WHERE ta.track_id = t.id AND ta.position = 0 AND ta.normalized_artist = ?3) AND t.duration_ms BETWEEN ?4 AND ?5 AND (?6 IS NULL OR t.disc_no = ?6) AND (?7 IS NULL OR t.track_no = ?7) ORDER BY t.rel_path LIMIT 2",
-            track_select()
-        );
-        let mut statement = connection.prepare(&sql).map_err(sql_error)?;
+        let mut statement = connection.prepare_cached(
+            "SELECT t.rel_path FROM tracks t
+             WHERE t.title_search = ?1 AND t.album_search = ?2
+               AND EXISTS (SELECT 1 FROM track_artists ta
+                           WHERE ta.track_id = t.id AND ta.position = 0 AND ta.normalized_artist = ?3)
+               AND t.duration_ms BETWEEN ?4 AND ?5
+               AND (?6 IS NULL OR t.disc_no = ?6) AND (?7 IS NULL OR t.track_no = ?7)
+             ORDER BY t.rel_path LIMIT 2",
+        ).map_err(sql_error)?;
         let candidates = statement
             .query_map(
                 rusqlite::params![
@@ -133,7 +238,7 @@ impl IndexDatabase {
                     hint.disc_no,
                     hint.track_no,
                 ],
-                map_track,
+                |row| row.get(0),
             )
             .map_err(sql_error)?
             .collect::<Result<Vec<_>, _>>()
@@ -155,6 +260,7 @@ impl IndexDatabase {
         request: QueryRequest,
     ) -> Result<QueryPage, String> {
         validate_expr(&request.query)?;
+        super::fields::validate_fields(connection, &request.query, &request.sort)?;
         let page_size = normalized_page_size(request.page_size);
         match request.entity {
             EntityKind::Track => Self::query_tracks(connection, request, page_size),
@@ -348,7 +454,7 @@ impl IndexDatabase {
         } else {
             None
         };
-        let order = track_order(&request.sort, rank_query.is_some());
+        let ranked = rank_query.is_some();
         let mut parameters = Vec::new();
         // Pure text predicates share a single FTS cursor for matching and BM25.
         // A correlated MATCH per row recomputed corpus statistics for every hit.
@@ -359,36 +465,65 @@ impl IndexDatabase {
             format!("WHERE {}", compile_node(&request.query, &mut parameters)?)
         };
 
+        let order = track_order(&request.sort, ranked, &mut parameters);
         Ok((format!("{filter} ORDER BY {order}"), parameters))
     }
 
     pub fn playlist_exceeds(&self, query: &Expr, limit: usize) -> Result<bool, String> {
         let mut filter = compile_expression(query)?;
         filter.parameters.push(Value::Integer(limit as i64));
-        self.connect()?
-            .query_row(
-                &format!(
-                    "SELECT EXISTS(SELECT 1 FROM tracks t WHERE {} LIMIT 1 OFFSET ?)",
-                    filter.sql
-                ),
-                params_from_iter(filter.parameters),
-                |row| row.get(0),
-            )
-            .map_err(sql_error)
+        let db = self.connect()?;
+        super::fields::validate_fields(&db, query, &[])?;
+        db.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM tracks t WHERE {} LIMIT 1 OFFSET ?)",
+                filter.sql
+            ),
+            params_from_iter(filter.parameters),
+            |row| row.get(0),
+        )
+        .map_err(sql_error)
     }
 
     pub fn playlist_ids(&self, request: &QueryRequest, limit: usize) -> Result<Vec<Uuid>, String> {
+        self.playlist_column(request, limit, |row| {
+            Uuid::parse_str(&row.get::<_, String>(0)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })
+        })
+    }
+
+    pub(crate) fn playlist_paths(
+        &self,
+        request: &QueryRequest,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
+        self.playlist_column(request, limit, |row| row.get(1))
+    }
+
+    fn playlist_column<T>(
+        &self,
+        request: &QueryRequest,
+        limit: usize,
+        read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>, String> {
         let (query, mut params) = Self::track_query(request)?;
         params.push(Value::Integer(limit as i64));
         let db = self.connect()?;
+        super::fields::validate_fields(&db, &request.query, &request.sort)?;
         let mut stmt = db
-            .prepare(&format!("SELECT t.id FROM tracks t {query} LIMIT ?"))
+            .prepare(&format!(
+                "SELECT t.id,t.rel_path FROM tracks t {query} LIMIT ?"
+            ))
             .map_err(sql_error)?;
         let rows = stmt
-            .query_map(params_from_iter(params), |row| row.get::<_, String>(0))
+            .query_map(params_from_iter(params), read)
             .map_err(sql_error)?;
-        rows.map(|id| Uuid::parse_str(&id.map_err(sql_error)?).map_err(|e| e.to_string()))
-            .collect()
+        rows.collect::<rusqlite::Result<_>>().map_err(sql_error)
     }
 
     fn query_tracks(
@@ -411,6 +546,7 @@ impl IndexDatabase {
         if has_more {
             tracks.pop();
         }
+        super::fields::attach_values(connection, &mut tracks)?;
         Ok(QueryPage {
             entity: EntityKind::Track,
             page: request.page,
@@ -684,6 +820,32 @@ fn compile_predicate(
     parameters: &mut Vec<Value>,
 ) -> Result<String, String> {
     match field {
+        QueryField::Custom(c) => {
+            use crate::portable::fields::FieldKind;
+            let normalized = match c.kind {
+                FieldKind::Number => number_value(value)?,
+                FieldKind::Boolean => boolean_value(value)?,
+                _ => normalize_text_value(value)?,
+            };
+            let negative = operator == QueryOperator::Neq;
+            parameters.push(Value::Text(c.id.to_string()));
+            let predicate = compile_scalar_predicate(
+                "fv.value",
+                if negative {
+                    QueryOperator::Eq
+                } else {
+                    operator
+                },
+                normalized,
+                parameters,
+            )?;
+            let sql=format!("EXISTS (SELECT 1 FROM field_values fv WHERE fv.path=t.rel_path AND fv.field=? AND {predicate})");
+            Ok(if negative {
+                format!("NOT ({sql})")
+            } else {
+                sql
+            })
+        }
         QueryField::Artist => compile_relation_predicate(
             "track_artists",
             "normalized_artist",
@@ -938,11 +1100,15 @@ fn validate_sort(entity: EntityKind, sorts: &[QuerySort]) -> Result<(), String> 
     Ok(())
 }
 
-fn track_order(sorts: &[QuerySort], use_fts_rank: bool) -> String {
+fn track_order(sorts: &[QuerySort], use_fts_rank: bool, parameters: &mut Vec<Value>) -> String {
     let mut clauses = sorts
         .iter()
         .map(|sort| {
             let column = match sort.field {
+                QueryField::Custom(c)=>{
+                    parameters.push(Value::Text(c.id.to_string()));
+                    "(SELECT value FROM field_values WHERE path=t.rel_path AND field=? AND position=0)"
+                }
                 QueryField::Title => "t.title_search",
                 QueryField::Artist => "t.artist",
                 QueryField::AlbumArtist => "t.album_artist_search",
@@ -1038,6 +1204,7 @@ fn map_track(row: &Row<'_>) -> rusqlite::Result<TrackDto> {
     let genres_json = row.get::<_, String>(10)?;
     let genres = serde_json::from_str(&genres_json).unwrap_or_default();
     Ok(TrackDto {
+        custom_fields: None,
         original_credit: row.get(25)?,
         rating: row.get(26)?,
         labels: row.get(27)?,
@@ -1635,7 +1802,12 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].rating, Some(5));
         assert_eq!(rows[0].labels.as_deref(), Some("Driving; Road"));
-        assert_eq!(db.folder_tracks("Sleep Token/").unwrap().len(), 3);
+        assert_eq!(
+            IndexDatabase::open_path_on(&db.connect().unwrap(), "Sleep Token", true, 200)
+                .unwrap()
+                .len(),
+            3
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1759,6 +1931,110 @@ mod tests {
     }
 
     #[test]
+    fn missing_playlist_suggestions_require_one_match_and_keep_occurrences() {
+        use crate::domain::playlist::{StaticPlaylistItem, TrackHint};
+
+        let (root, db, _) = database_with_tracks();
+        let path = "Sleep Token/Even in Arcadia/01.flac".to_owned();
+        let current = db
+            .tracks_by_paths(std::slice::from_ref(&path))
+            .unwrap()
+            .pop()
+            .unwrap()
+            .unwrap();
+        let mut missing = StaticPlaylistItem {
+            path: "prior/01.flac".into(),
+            hint: TrackHint::from_track(&current),
+            cue_ms: Some(0),
+            cue_end_ms: Some(12000),
+        };
+        let mut present = missing.clone();
+        present.path = path.clone();
+        let mut incomplete = missing.clone();
+        incomplete.hint.artist = None;
+        let items = [missing.clone(), present, incomplete, missing.clone()];
+        let rows = db.resolve_static_playlist(&items).unwrap();
+        assert_eq!(rows.len(), items.len());
+        for (row, expected) in rows.iter().zip(&items) {
+            assert_eq!(&row.item, expected);
+        }
+        for i in [0, 3] {
+            assert!(rows[i].track.is_none());
+            assert_eq!(rows[i].suggested_path.as_ref(), Some(&path));
+        }
+        assert_eq!(rows[1].track.as_ref().unwrap().id, current.id);
+        assert!(rows[1].suggested_path.is_none());
+        assert!(rows[2].track.is_none() && rows[2].suggested_path.is_none());
+
+        db.connect()
+            .unwrap()
+            .execute(
+                "UPDATE tracks SET title_search='first' WHERE title='Disc Two'",
+                [],
+            )
+            .unwrap();
+        missing.hint.disc_no = None;
+        let rows = db
+            .resolve_static_playlist(&[missing, items[0].clone()])
+            .unwrap();
+        assert!(rows[0].suggested_path.is_none());
+        assert_eq!(rows[1].suggested_path, Some(path));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "synthetic playlist with moved files, explicit performance check"]
+    fn measure_missing_playlist() {
+        use crate::domain::playlist::{StaticPlaylistItem, TrackHint};
+
+        let temp = tempfile::tempdir().unwrap();
+        let db = IndexDatabase::open(temp.path().join("playlist.sqlite3")).unwrap();
+        let id = Uuid::new_v4();
+        let session = db.scan_session(1).unwrap();
+        let mut items = Vec::new();
+        for i in 0..10_000 {
+            let title = format!("Signal {i}");
+            let album = format!("Album {}", i / 10);
+            session
+                .upsert_track(&track(
+                    id,
+                    &format!("new/{i}.flac"),
+                    &title,
+                    "Artist",
+                    &album,
+                    1,
+                ))
+                .unwrap();
+            if i % 10 == 0 {
+                items.push(StaticPlaylistItem {
+                    path: format!("old/{i}.flac"),
+                    hint: TrackHint {
+                        title: Some(title),
+                        artist: Some("Artist".into()),
+                        album: Some(album),
+                        duration_ms: Some(180_000.),
+                        disc_no: Some(1),
+                        track_no: Some(1),
+                    },
+                    cue_ms: None,
+                    cue_end_ms: None,
+                });
+            }
+        }
+        session.commit().unwrap();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            let rows = db.resolve_static_playlist(&items).unwrap();
+            assert_eq!(rows.len(), items.len());
+            for (i, row) in rows.iter().enumerate() {
+                assert!(row.track.is_none());
+                assert_eq!(row.suggested_path, Some(format!("new/{}.flac", i * 10)));
+            }
+            println!("1000 missing of 10000: {:?}", start.elapsed());
+        }
+    }
+
+    #[test]
     #[ignore = "large synthetic index, explicit performance check"]
     fn measure_large_catalogs() {
         let temp = tempfile::tempdir().unwrap();
@@ -1795,7 +2071,17 @@ mod tests {
             let (_, count) =
                 IndexDatabase::open_for_library(temp.path().join("large.sqlite3"), id).unwrap();
             assert_eq!(count, size as u64);
-            println!("rows={size} added={} ingest={ingest:?} project={project:?} search={search:?} warm={:?}",size-previous,start.elapsed());
+            let warm = start.elapsed();
+            let start = std::time::Instant::now();
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            let mix = db.discovery(super::Mix::Daily, now).unwrap();
+            assert_eq!(mix.tracks.len(), 30);
+            let daily = start.elapsed();
+            let start = std::time::Instant::now();
+            let albums = db.discovery(super::Mix::Albums, now).unwrap();
+            assert_eq!(albums.albums.len(), 6);
+            let albums = start.elapsed();
+            println!("rows={size} added={} ingest={ingest:?} project={project:?} search={search:?} warm={warm:?} daily={daily:?} albums={albums:?}",size-previous);
             previous = size;
         }
     }
@@ -1811,6 +2097,63 @@ mod tests {
             .unwrap()
             .tracks
             .len()
+    }
+
+    #[test]
+    fn discovery_is_local_stable_and_ignores_skips_and_recent_markers_for_ranking() {
+        use super::Mix::*;
+        let (root, db, library) = database_with_tracks();
+        let now = 1_750_000_000;
+        let tracks = |kind| db.discovery(kind, now).unwrap().tracks;
+        let all = tracks(Daily);
+        assert_eq!(all.len(), 4);
+        assert_eq!(
+            all.iter().map(|t| t.id).collect::<Vec<_>>(),
+            tracks(Daily).iter().map(|t| t.id).collect::<Vec<_>>()
+        );
+        assert!(db
+            .discover_except(Daily, now, &all.iter().map(|t| t.id).collect())
+            .unwrap()
+            .tracks
+            .is_empty());
+        assert_eq!(db.discovery(Albums, now).unwrap().albums[0].track_count, 3);
+        for kind in [BSide, Rediscover, Season] {
+            assert!(tracks(kind).is_empty());
+        }
+        let conn = db.connect().unwrap();
+        conn.execute_batch(
+            "UPDATE tracks SET last_played=1000,play_count=7,favorite=1 WHERE title='First';
+          INSERT INTO indexed_plays(event_id,rel_path,played_at,skipped)
+          SELECT id,rel_path,1718464000000,title<>'First' FROM tracks;",
+        )
+        .unwrap();
+        assert_eq!(tracks(Rediscover)[0].title.as_deref(), Some("First"));
+        assert_eq!(tracks(BSide)[0].title.as_deref(), Some("Second"));
+        assert_eq!(tracks(Season).len(), 1);
+        assert_eq!(tracks(Season)[0].title.as_deref(), Some("First"));
+        conn.execute(
+            "UPDATE tracks SET last_recent=?1 WHERE title='First'",
+            [now * 1000],
+        )
+        .unwrap();
+        assert!(tracks(Rediscover).is_empty());
+        let stats = db
+            .insights(
+                library,
+                super::ReportKind::Rankings,
+                None,
+                (now * 1000) as f64,
+                0,
+                None,
+            )
+            .unwrap()
+            .summary
+            .unwrap();
+        assert_eq!((stats.active_days, stats.plays, stats.skips), (1, 1, 3));
+        assert_eq!(stats.top_tracks.len(), 1);
+        assert_eq!(stats.top_tracks[0].track.title.as_deref(), Some("First"));
+        drop(conn);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1851,6 +2194,45 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn playlist_import_reads_only_hints_in_order_and_stops_on_rejection() {
+        let (root, db, _) = database_with_tracks();
+        let path = "Sleep Token/Even in Arcadia/Disc 2/01.flac".to_string();
+        let track = db
+            .tracks_by_paths(std::slice::from_ref(&path))
+            .unwrap()
+            .pop()
+            .unwrap()
+            .unwrap();
+        let expected = super::TrackHint::from_track(&track);
+        let mut seen = vec![];
+        let paths = [
+            None,
+            Some(path.clone()),
+            Some("missing.flac".into()),
+            Some(path.clone()),
+        ];
+        db.playlist_hints(paths, |index, item| {
+            assert_eq!(item.hint, expected);
+            assert_eq!(item.path, path);
+            seen.push(index);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, [1, 3]);
+        let mut visited = 0;
+        let repeated = (0..50_000).map(|_| {
+            visited += 1;
+            Some(path.clone())
+        });
+        let error = db
+            .playlist_hints(repeated, |_, _| Err("preview full".into()))
+            .unwrap_err();
+        assert_eq!(error, "preview full");
+        assert_eq!(visited, 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn large_smart_playlist_stays_browsable_beyond_queue_limit() {
         let (root, db, library) = database_with_tracks();
         db.connect().unwrap().execute_batch("WITH RECURSIVE series(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM series WHERE n<10001)
@@ -1871,12 +2253,16 @@ mod tests {
             page_size: 250,
         };
         let ids = db.playlist_ids(&request, 10001).unwrap();
+        let paths = db.playlist_paths(&request, 10001).unwrap();
+        assert_eq!(paths.len(), ids.len());
+        assert_eq!(db.playlist_paths(&request, 2).unwrap(), &paths[..2]);
         let tail = db.execute_query(library, request).unwrap();
         let QueryItems::Tracks(rows) = tail.items else {
             panic!()
         };
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, ids[10000]);
+        assert_eq!(rows[0].rel_path, paths[10000]);
         fs::remove_dir_all(root).unwrap();
     }
     fn database_with_tracks() -> (std::path::PathBuf, IndexDatabase, Uuid) {

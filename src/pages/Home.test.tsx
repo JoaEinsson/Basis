@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { PlayerProvider } from "../components/player/PlayerContext";
@@ -6,9 +6,11 @@ import { LibraryContext } from "../components/shell/LibraryContext";
 import type { ViewDefinition } from "../lib/types";
 
 const executeLibraryQuery = vi.hoisted(() => vi.fn());
+const getDiscovery = vi.hoisted(() => vi.fn());
 vi.mock("../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/tauri")>()),
   executeLibraryQuery,
+  getDiscovery,
 }));
 
 import { Home } from "./Home";
@@ -74,6 +76,22 @@ describe("Home", () => {
         }),
       );
     }
+    expect(getDiscovery).not.toHaveBeenCalled();
+    getDiscovery
+      .mockRejectedValueOnce("drive unavailable")
+      .mockResolvedValue({ albums: [], tracks: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Around this time" }));
+    expect(await screen.findByText("Could not load this mix")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByText("No plays in this month of past years."),
+    ).toBeVisible();
+    expect(getDiscovery).toHaveBeenLastCalledWith("season");
+    fireEvent.click(screen.getByRole("button", { name: "B-sides" }));
+    expect(
+      await screen.findByText("No deep cuts from your favorite artists yet."),
+    ).toBeVisible();
+    expect(getDiscovery).toHaveBeenLastCalledWith("bSide");
   });
 });
 

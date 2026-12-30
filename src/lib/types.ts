@@ -1,4 +1,9 @@
 export type {
+  MissingPage,
+  TrackMatch,
+  BackupPreview,
+  IntegrityReport,
+  Reading,
   ListeningSheet,
   ListeningNotes,
   Bookmark,

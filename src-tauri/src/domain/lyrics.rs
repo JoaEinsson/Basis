@@ -7,6 +7,7 @@ pub enum LyricsSource {
     Sidecar,
     Embedded,
     Portable,
+    Subtitles,
     Lrclib,
 }
 
@@ -91,6 +92,7 @@ impl Default for LyricSources {
                 LyricsSource::Sidecar,
                 LyricsSource::Embedded,
                 LyricsSource::Portable,
+                LyricsSource::Subtitles,
             ],
             online: true,
         }
@@ -98,7 +100,7 @@ impl Default for LyricSources {
 }
 impl LyricSources {
     pub fn validate(&self) -> Result<(), String> {
-        if self.order.len() > 3
+        if self.order.len() > 4
             || self
                 .order
                 .iter()

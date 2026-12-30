@@ -39,7 +39,10 @@ function Canvas({ floating }: { floating: boolean }) {
   const track = snapshot?.currentTrack?.track;
   const id = track?.id;
   const options = useOptions();
-  const { data } = useSheet(id);
+  const { data } = useSheet(
+    options.placement === "hidden" ? undefined : id,
+    options.secondary === "translation" ? null : options.secondary,
+  );
   const [lyrics, setLyrics] = useState<LyricsResolution | null>(null);
   const [message, setMessage] = useState("");
   const [version, reload] = useState(0);
@@ -49,7 +52,8 @@ function Canvas({ floating }: { floating: boolean }) {
     () => translationsFor(lines ?? [], data?.translations ?? []),
     [lines, data],
   );
-  const offset = lyrics?.offsetMs ?? 0;
+  const offset =
+    (lyrics?.offsetMs ?? 0) - (snapshot?.currentTrack?.chapter?.startMs ?? 0);
   const index = useProgress(true, (ms) => lineIndex(lines ?? [], ms - offset));
   const title = track
     ? displayTrackTitle(track.title, track.relPath)
@@ -124,6 +128,7 @@ function Canvas({ floating }: { floating: boolean }) {
       style={
         {
           "--lyric-scale": options.scale,
+          "--secondary-scale": options.secondaryScale,
           "--lyric-font": "var(--mv-font-" + options.font + ")",
           "--lyric-weight": "var(--mv-font-weight-" + options.weight + ")",
         } as CSSProperties
@@ -157,10 +162,16 @@ function Canvas({ floating }: { floating: boolean }) {
         </>
       )}
       {(floating || !lyrics?.document?.instrumental) && (
-        <section className="display-words" key={id + "-" + index}>
+        <section
+          className="display-words"
+          data-placement={
+            translations.has(index) ? options.placement : undefined
+          }
+          key={id + "-" + index}
+        >
           {lines?.length ? (
             <>
-              <strong>
+              <strong dir="auto">
                 {active?.words?.length ? (
                   <Words line={active} offset={offset} />
                 ) : (
@@ -168,7 +179,13 @@ function Canvas({ floating }: { floating: boolean }) {
                 )}
               </strong>
               {translations.get(index) && (
-                <small>{translations.get(index)}</small>
+                <small dir="auto">
+                  {translations.get(index)?.words?.length ? (
+                    <Words line={translations.get(index)!} offset={offset} />
+                  ) : (
+                    translations.get(index)?.text
+                  )}
+                </small>
               )}
               {(!floating || options.twoLines) && next && <p>{next.text}</p>}
             </>

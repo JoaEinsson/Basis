@@ -224,7 +224,11 @@ export function Words({ line, offset }: { line: LyricsLine; offset: number }) {
   return (
     <>
       {words.map((w, i) => (
-        <span key={i} data-sung={i <= active}>
+        <span
+          key={i}
+          data-sung={i <= active}
+          data-current-word={i === active || undefined}
+        >
           {w.text}
         </span>
       ))}

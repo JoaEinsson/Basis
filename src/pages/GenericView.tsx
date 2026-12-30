@@ -1,6 +1,7 @@
 import { message } from "../lib/i18n";
 import { tr, viewTitle } from "../lib/i18n";
 import { SelectionActions } from "../components/library/SelectionActions";
+import { RecentFolders } from "../components/library/RecentFolders";
 import {
   SlidersHorizontal,
   Grid2X2,
@@ -75,6 +76,7 @@ import type {
 import { queryGroup } from "../lib/libraryCache";
 import { useNavigationStore, type ViewEntryState } from "../stores/navigation";
 import { useLibraryContext } from "../components/shell/LibraryContext";
+import { customLabel, fieldKeys, columnText } from "../lib/customFields";
 import { usePlayer } from "../components/player/PlayerContext";
 
 import { RuleBuilder, describeRule } from "../components/library/RuleBuilder";
@@ -100,8 +102,9 @@ export function GenericView() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { library, views, refreshViews } = useLibraryContext();
+  const { library, views, refreshViews, customFields } = useLibraryContext();
   const view = views.find((candidate) => candidate.id === decodedViewId);
+  const extra = view?.entity === "track" ? fieldKeys(customFields) : [];
   const storedEntry = useNavigationStore(
     (state) => state.viewEntries[location.key],
   );
@@ -459,7 +462,9 @@ export function GenericView() {
             active
             onClick={() => applyFilters(filters.filter((_, i) => i !== index))}
           >
-            <span title={describeRule(rule)}>{describeRule(rule)}</span>
+            <span title={describeRule(rule, customFields)}>
+              {describeRule(rule, customFields)}
+            </span>
             <X aria-hidden="true" size={14} />
           </FilterChip>
         ))}
@@ -524,9 +529,9 @@ export function GenericView() {
                 })
               }
             >
-              {sortFieldsFor(view.entity).map((field) => (
+              {[...sortFieldsFor(view.entity), ...extra].map((field) => (
                 <option key={field} value={field}>
-                  {fieldLabel(field)}
+                  {customLabel(field, customFields) ?? fieldLabel(field)}
                 </option>
               ))}
             </SelectInput>
@@ -544,9 +549,9 @@ export function GenericView() {
               }
             >
               <option value="">{tr("None")}</option>
-              {sortFieldsFor(view.entity).map((field) => (
+              {[...sortFieldsFor(view.entity), ...extra].map((field) => (
                 <option key={field} value={field}>
-                  {fieldLabel(field)}
+                  {customLabel(field, customFields) ?? fieldLabel(field)}
                 </option>
               ))}
             </SelectInput>
@@ -586,7 +591,7 @@ export function GenericView() {
               aria-label={tr("Track columns")}
               className="column-picker"
             >
-              {VISIBLE_TRACK_FIELDS.map((field) => (
+              {[...VISIBLE_TRACK_FIELDS, ...extra].map((field) => (
                 <Checkbox
                   key={field}
                   checked={entry.visibleFields.includes(field)}
@@ -596,7 +601,7 @@ export function GenericView() {
                     })
                   }
                 >
-                  {fieldLabel(field)}
+                  {customLabel(field, customFields) ?? fieldLabel(field)}
                 </Checkbox>
               ))}
             </span>
@@ -1515,11 +1520,17 @@ function GroupedEntities<T>({
 }
 
 function LibraryRequired() {
-  const { chooseLibrary, choosingLibrary, libraryError } = useLibraryContext();
+  const { chooseLibrary, choosingLibrary, recentLibraries } =
+    useLibraryContext();
   return (
     <section className="page quiet-state">
       <h1>{tr("Library")}</h1>
-      <h2>{tr("No music folder added.")}</h2>
+      <h2>
+        {recentLibraries?.length
+          ? tr("Music folder unavailable")
+          : tr("No music folder added.")}
+      </h2>
+      <RecentFolders />
       <button
         type="button"
         onClick={() => void chooseLibrary()}
@@ -1527,16 +1538,6 @@ function LibraryRequired() {
       >
         {choosingLibrary ? tr("Opening…") : tr("Add folder")}
       </button>
-      <p>
-        {tr("Add a folder to index your music library.")}
-        <br />
-        {tr("Basis does not move or reorganize audio files.")}
-      </p>
-      {libraryError && (
-        <p className="inline-error" role="alert">
-          {libraryError}
-        </p>
-      )}
     </section>
   );
 }
@@ -1729,6 +1730,7 @@ function albumGroupKey(album: AlbumDto, field: QueryField) {
 }
 
 function trackGroupKey(track: TrackDto, field: QueryField) {
+  if (field.startsWith("custom:")) return columnText(track, field);
   switch (field) {
     case "title":
       return displayTrackTitle(track.title, track.relPath)

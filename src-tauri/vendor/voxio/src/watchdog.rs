@@ -18,9 +18,11 @@ pub(crate) fn spawn(
     zombie_tick: u32,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
+        let mut pinned = state.endpoint.lock().ok().and_then(|id| id.clone());
+        let mut last_probe = std::time::Instant::now();
         let mut brain = WatchdogBrain::new(
             state.callback_count(),
-            signature(&state),
+            pinned.clone().or_else(signature),
             state.rebuild_generation(),
         );
 
@@ -34,7 +36,37 @@ pub(crate) fn spawn(
                 }
             }
 
-            if let Some(reason) = brain.tick(&state, signature(&state), zombie_tick)
+            let sig = if let Some(id) = pinned.as_ref() {
+                // An explicit endpoint can vanish silently while paused. Enumerate
+                // at a lower rate than the stream heartbeat and confirm once.
+                if state
+                    .endpoint
+                    .lock()
+                    .is_ok_and(|selected| selected.is_none())
+                {
+                    pinned = None;
+                    signature()
+                } else if !state.is_rebuilding()
+                    && (brain.pending.is_some() || last_probe.elapsed() >= Duration::from_secs(2))
+                {
+                    last_probe = std::time::Instant::now();
+                    let present = std::panic::catch_unwind(|| {
+                        cpal::default_host()
+                            .output_devices()
+                            .map(|mut devices| {
+                                devices.any(|d| d.id().is_ok_and(|k| k.id() == id.as_str()))
+                            })
+                            .unwrap_or(true)
+                    })
+                    .unwrap_or(true);
+                    present.then(|| id.clone())
+                } else {
+                    Some(id.clone())
+                }
+            } else {
+                signature()
+            };
+            if let Some(reason) = brain.tick(&state, sig, zombie_tick)
                 && ctrl.send(OutputControl::Rebuild(reason)).is_err()
             {
                 return;
@@ -48,10 +80,7 @@ pub(crate) fn spawn(
 /// name. Built on a fresh host per poll for the same reason `build_stream`
 /// re-creates one — a reused host can keep handing back a stale device
 /// snapshot, which here would blind default-change detection.
-fn signature(state: &SharedState) -> Option<String> {
-    if let Some(id) = state.endpoint.lock().ok()?.as_ref() {
-        return Some(id.clone());
-    }
+fn signature() -> Option<String> {
     let host = cpal::default_host();
     let device = host.default_output_device()?;
     device
@@ -189,6 +218,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn paused_endpoint_disappearance_needs_confirmation() {
+        let state = active_state();
+        state.set_paused(true);
+        let mut brain = WatchdogBrain::new(0, Some("headset".into()), 0);
+        assert_eq!(brain.tick(&state, None, ZOMBIE_TICKS), None);
+        assert_eq!(
+            brain.tick(&state, Some("headset".into()), ZOMBIE_TICKS),
+            None
+        );
+        assert_eq!(brain.tick(&state, None, ZOMBIE_TICKS), None);
+        assert_eq!(
+            brain.tick(&state, None, ZOMBIE_TICKS),
+            Some(RebindReason::DefaultChanged)
+        );
+    }
     #[test]
     fn default_change_is_debounced() {
         let state = SharedState::default();

@@ -24,6 +24,7 @@ import { useNavigationStore } from "../stores/navigation";
 
 const mocks = vi.hoisted(() => ({
   chooseLibraryRoot: vi.fn(),
+  getRecentLibraries: vi.fn(),
   getLibraryStatus: vi.fn(),
   listViews: vi.fn(),
   onLibraryScanProgress: vi.fn(),
@@ -40,6 +41,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/tauri", () => ({
+  fieldApi: { list: vi.fn().mockResolvedValue({}) },
   getDesktopState: vi.fn().mockResolvedValue({
     preferences: {
       restorePosition: true,
@@ -56,6 +58,7 @@ vi.mock("../lib/tauri", () => ({
   onDesktopState: vi.fn().mockResolvedValue(vi.fn()),
   chooseLibraryRoot: mocks.chooseLibraryRoot,
   getLibraryStatus: mocks.getLibraryStatus,
+  getRecentLibraries: mocks.getRecentLibraries,
   listViews: mocks.listViews,
   onLibraryScanProgress: mocks.onLibraryScanProgress,
   onLibraryChanged: mocks.onLibraryChanged,
@@ -80,6 +83,7 @@ vi.mock("../lib/tauri", () => ({
 }));
 
 import { AppShell } from "../components/shell/AppShell";
+import { RecentFolders } from "../components/library/RecentFolders";
 
 const albumsView: ViewDefinition = {
   schema_version: 1,
@@ -109,6 +113,7 @@ describe("Basis definitive shell", () => {
       viewEntries: {},
     });
     mocks.getLibraryStatus.mockResolvedValue(null);
+    mocks.getRecentLibraries.mockResolvedValue([]);
     mocks.chooseLibraryRoot.mockResolvedValue(null);
     mocks.listViews.mockResolvedValue({
       views: [albumsView],
@@ -295,6 +300,64 @@ describe("Basis definitive shell", () => {
       screen.getByRole("menuitem", { name: "Add music folder…" }),
     );
     await waitFor(() => expect(mocks.chooseLibraryRoot).toHaveBeenCalledOnce());
+  });
+
+  it("reopens a recent drive without a picker and ignores stale watcher events", async () => {
+    let changed: ((event: LibraryChangedEvent) => void) | undefined;
+    mocks.onLibraryChanged.mockImplementationOnce((handler) => {
+      changed = handler;
+      return Promise.resolve(vi.fn());
+    });
+    const first = {
+      rootPath: "C:/Music",
+      libraryId: "first",
+      rootInstanceHash: "one",
+      status: "ready" as const,
+      trackCount: 10,
+    };
+    const second = {
+      ...first,
+      rootPath: "D:/Concerts",
+      libraryId: "second",
+      rootInstanceHash: "two",
+    };
+    mocks.getLibraryStatus
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second);
+    mocks.getRecentLibraries.mockResolvedValueOnce([
+      first.rootPath,
+      second.rootPath,
+    ]);
+    mocks.chooseLibraryRoot
+      .mockRejectedValueOnce(new Error("Drive offline"))
+      .mockResolvedValueOnce(second);
+    render(
+      <MemoryRouter initialEntries={["/home"]}>
+        <Routes>
+          <Route path="/" element={<AppShell />}>
+            <Route path="home" element={<RecentFolders />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    const open = await screen.findByRole("button", { name: second.rootPath });
+    expect(screen.queryByText(first.rootPath)).toBeNull();
+    fireEvent.click(open);
+    expect(await screen.findByText("Drive offline")).toBeVisible();
+    expect(mocks.chooseLibraryRoot).toHaveBeenCalledWith(second.rootPath);
+    fireEvent.click(open);
+    await screen.findByRole("button", { name: first.rootPath });
+    act(() =>
+      changed?.({
+        summary: first,
+        kinds: ["audio"],
+        changedPaths: [],
+        error: "Stale",
+      }),
+    );
+    expect(screen.queryByText("Stale")).toBeNull();
+    expect(screen.queryByText("Drive offline")).toBeNull();
+    expect(screen.queryByText(second.rootPath)).toBeNull();
   });
 
   it("opens the command palette with Ctrl+K independently of Search", async () => {

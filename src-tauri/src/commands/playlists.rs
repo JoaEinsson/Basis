@@ -1,4 +1,5 @@
 mod exchange;
+pub mod transfers;
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
@@ -141,31 +142,7 @@ fn resolve_playlist(
     let mut has_more = false;
     let mut page_only = false;
     let items = match &playlist {
-        Playlist::Static { items, .. } => {
-            let paths = items
-                .iter()
-                .map(|item| item.path.clone())
-                .collect::<Vec<_>>();
-            let tracks = library.database.tracks_by_paths(&paths)?;
-            items
-                .iter()
-                .cloned()
-                .zip(tracks)
-                .map(|(item, track)| {
-                    let suggested_path = if track.is_none() {
-                        let candidates = library.database.find_relink_candidates(&item.hint)?;
-                        (candidates.len() == 1).then(|| candidates[0].rel_path.clone())
-                    } else {
-                        None
-                    };
-                    Ok(ResolvedPlaylistItem {
-                        item,
-                        track,
-                        suggested_path,
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()?
-        }
+        Playlist::Static { items, .. } => library.database.resolve_static_playlist(items)?,
         Playlist::Smart { query, sort, .. } => {
             let request = QueryRequest {
                 entity: EntityKind::Track,
@@ -189,6 +166,7 @@ fn resolve_playlist(
                 .map(|track| ResolvedPlaylistItem {
                     item: StaticPlaylistItem {
                         cue_ms: None,
+                        cue_end_ms: None,
                         path: track.rel_path.clone(),
                         hint: TrackHint::from_track(&track),
                     },
@@ -207,18 +185,36 @@ fn resolve_playlist(
 }
 
 fn active_library(state: &State<'_, AppState>) -> Result<ActiveLibrary, String> {
-    state
+    let library = state
         .active_library()?
-        .ok_or_else(|| "Choose a music folder before using playlists".to_owned())
+        .ok_or_else(|| "Choose a music folder before using playlists".to_owned())?;
+    library.check_drive()?;
+    Ok(library)
+}
+
+enum PlaylistDialog {
+    Export,
+    Relink,
+    Import,
 }
 
 async fn pick_list(
     app: AppHandle,
-    export: bool,
-    audio: bool,
+    purpose: PlaylistDialog,
+    portuguese: bool,
 ) -> Result<Option<std::path::PathBuf>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let dialog = app.dialog().file();
+    let title = match (&purpose, portuguese) {
+        (PlaylistDialog::Export, true) => "Exportar playlist",
+        (PlaylistDialog::Export, false) => "Export playlist",
+        (PlaylistDialog::Relink, true) => "Escolher faixa da biblioteca",
+        (PlaylistDialog::Relink, false) => "Choose a library track",
+        (PlaylistDialog::Import, true) => "Importar playlist",
+        (PlaylistDialog::Import, false) => "Import playlist",
+    };
+    let dialog = app.dialog().file().set_title(title);
+    let export = matches!(purpose, PlaylistDialog::Export);
+    let audio = matches!(purpose, PlaylistDialog::Relink);
     let (tx, rx) = std::sync::mpsc::channel();
     let done = move |file| {
         let _ = tx.send(file);
@@ -229,10 +225,15 @@ async fn pick_list(
             .set_file_name("Playlist.m3u8")
             .save_file(done)
     } else if audio {
-        dialog.pick_file(done)
+        dialog
+            .add_filter(
+                if portuguese { "Áudio" } else { "Audio" },
+                crate::library::scanner::AUDIO_EXTENSIONS,
+            )
+            .pick_file(done)
     } else {
         dialog
-            .add_filter("Playlists", &["m3u", "m3u8", "cue"])
+            .add_filter("Playlists", &["m3u", "m3u8", "cue", "pls", "xml", "xspf"])
             .pick_file(done)
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -247,7 +248,9 @@ async fn pick_list(
             .to_ascii_lowercase();
         if path.is_symlink()
             || (path.exists() && !path.is_file())
-            || (!audio && !matches!(ext.as_str(), "m3u" | "m3u8") && (export || ext != "cue"))
+            || (!audio
+                && !matches!(ext.as_str(), "m3u" | "m3u8")
+                && (export || !matches!(ext.as_str(), "cue" | "pls" | "xml" | "xspf")))
         {
             return Err("Choose a valid file".into());
         }
@@ -262,25 +265,19 @@ async fn pick_list(
 pub async fn playlist_exchange(
     app: AppHandle,
     state: State<'_, AppState>,
-    export_id: Option<Uuid>,
-) -> Result<Option<(Uuid, u32)>, String> {
+    export_id: Uuid,
+    portuguese: bool,
+) -> Result<(), String> {
     let library = active_library(&state)?;
-    let Some(path) = pick_list(app, export_id.is_some(), false).await? else {
-        return Ok(None);
+    let Some(path) = pick_list(app, PlaylistDialog::Export, portuguese).await? else {
+        return Ok(());
     };
     if active_library(&state)?.root != library.root {
         return Err("Music folder changed".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        if let Some(id) = export_id {
-            exchange::export(&library, &path, id)?;
-            Ok(Some((id, 0)))
-        } else {
-            exchange::import(&library, &path).map(|(p, n)| Some((p.id(), n)))
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || exchange::export(&library, &path, export_id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -288,9 +285,10 @@ pub async fn playlist_exchange(
 pub async fn playlist_relink(
     app: AppHandle,
     state: State<'_, AppState>,
+    portuguese: bool,
 ) -> Result<Option<StaticPlaylistItem>, String> {
     let library = active_library(&state)?;
-    let Some(path) = pick_list(app, false, true).await? else {
+    let Some(path) = pick_list(app, PlaylistDialog::Relink, portuguese).await? else {
         return Ok(None);
     };
     if active_library(&state)?.root != library.root {
@@ -314,5 +312,6 @@ pub async fn playlist_relink(
         hint: TrackHint::from_track(&track),
         path: track.rel_path,
         cue_ms: None,
+        cue_end_ms: None,
     }))
 }

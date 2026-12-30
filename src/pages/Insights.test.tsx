@@ -1,10 +1,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { handleFixtureCommand } from "../dev/visualFixture";
-import { Insights } from "./Insights";
+import { Insights, calendarRange } from "./Insights";
 const playCollection = vi.hoisted(() => vi.fn());
 const report = vi.hoisted(() => vi.fn());
+beforeEach(() => {
+  playCollection.mockClear();
+});
 vi.mock("../lib/tauri", () => ({ getLibraryReport: report }));
 vi.mock("../components/shell/LibraryContext", () => ({
   useLibraryContext: () => ({ library: { rootInstanceHash: "local" } }),
@@ -15,6 +18,52 @@ vi.mock("../components/player/PlayerContext", () => ({
 vi.mock("../components/library/ArtworkPlaceholder", () => ({
   ArtworkPlaceholder: () => null,
 }));
+it("uses whole local months and years for recap playback", async () => {
+  const now = new Date(2025, 3, 1);
+  expect(calendarRange("2024-02", now)).toMatchObject({
+    from: new Date(2024, 1, 1).getTime(),
+    until: new Date(2024, 2, 1).getTime(),
+  });
+  expect(calendarRange("2024-13", now)).toBeNull();
+  expect(calendarRange("2027", now)).toBeNull();
+  report
+    .mockReset()
+    .mockResolvedValue(
+      handleFixtureCommand("library_insights", { kind: "rankings" }),
+    );
+  render(
+    <MemoryRouter initialEntries={["/insights?period=2024"]}>
+      <Insights />
+    </MemoryRouter>,
+  );
+  const play = await screen.findByRole("button", { name: /Signal Bloom/ });
+  expect(report).toHaveBeenCalledWith(
+    "rankings",
+    new Date(2024, 0, 1).getTime(),
+    new Date(2025, 0, 1).getTime(),
+    0,
+    null,
+  );
+  fireEvent.click(play);
+  expect(playCollection).toHaveBeenCalledWith(
+    expect.any(Array),
+    expect.any(String),
+  );
+  fireEvent.change(screen.getByLabelText("Period"), {
+    target: { value: "month" },
+  });
+  fireEvent.change(screen.getByLabelText("Month"), { target: { value: "1" } });
+  await waitFor(() =>
+    expect(report).toHaveBeenLastCalledWith(
+      "rankings",
+      new Date(2024, 1, 1).getTime(),
+      new Date(2024, 2, 1).getTime(),
+      0,
+      null,
+    ),
+  );
+});
+
 it("links ranked artists, changes periods and ignores stale responses", async () => {
   report.mockReset();
   let finish: (data: unknown) => void = () => {};

@@ -123,12 +123,19 @@ impl Write for LimitedJson<'_> {
 }
 
 pub fn write_atomic_bytes(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let _write = super::backup::writer()?;
     let parent = path
         .parent()
         .ok_or_else(|| format!("Portable path has no parent: {}", path.display()))?;
     fs::create_dir_all(parent)
         .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
 
+    #[cfg(windows)]
+    let target = super::paths::windows_write_path(path)?;
+    #[cfg(windows)]
+    let path = target.as_path();
+    #[cfg(windows)]
+    let parent = path.parent().ok_or("Missing portable file directory")?;
     let mut temporary = tempfile::Builder::new()
         .prefix(".basis-")
         .suffix(".tmp")

@@ -1,6 +1,6 @@
 import { tr } from "../../lib/i18n";
 import { revealTrack } from "../../lib/tauri";
-import { openEditor } from "../../lib/metadata";
+import { openCredits, openEditor } from "../../lib/metadata";
 import type { TrackDto } from "../../lib/types";
 import { MenuItem, MenuSurface } from "../ui";
 
@@ -85,6 +85,9 @@ export function TrackActionMenu({
           {tr("Clear selection")}
         </MenuItem>
       )}
+      <MenuItem onClick={() => action(() => openCredits(track.id))}>
+        {tr("Credits")}
+      </MenuItem>
       <MenuItem onClick={() => action(() => openEditor([track.id]))}>
         {tr("Edit details")}
       </MenuItem>

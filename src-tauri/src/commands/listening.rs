@@ -2,7 +2,7 @@ use crate::{
     app_state::AppState,
     domain::lyrics::LyricsLine,
     lyrics::notes::{
-        notes_at, read_limited, validated_lrc, ListeningNotes, ListeningSheet, LRC_LIMIT,
+        notes_for, read_limited, validated_lrc, ListeningNotes, ListeningSheet, Reading, LRC_LIMIT,
     },
     player::service::PlayerService,
     portable::{paths::resolve_inside_root, workspace::write_atomic_bytes},
@@ -171,6 +171,7 @@ pub async fn listening_notes(
     state: State<'_, AppState>,
     track_id: Uuid,
     changes: Option<ListeningNotes>,
+    reading: Option<Reading>,
 ) -> Result<ListeningSheet, String> {
     let library = state.active_library()?.ok_or("Choose a library")?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -180,7 +181,8 @@ pub async fn listening_notes(
             .into_iter()
             .next()
             .ok_or("Track unavailable")?;
-        notes_at(&library.root, &track, changes)
+        library.check_drive()?;
+        notes_for(&library.root, &track, changes, reading)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -191,17 +193,41 @@ pub async fn listening_notes(
 pub async fn listening_lrc(
     app: AppHandle,
     contents: Option<String>,
+    portuguese: bool,
 ) -> Result<Option<String>, String> {
     if let Some(text) = &contents {
         validated_lrc(text)?;
     }
-    let dialog = app.dialog().file().add_filter("LRC", &["lrc"]);
+    let picker = app.dialog().file();
+    let dialog = if contents.is_some() {
+        picker
+            .set_title(if portuguese {
+                "Exportar letra"
+            } else {
+                "Export lyrics"
+            })
+            .add_filter("LRC", &["lrc"])
+    } else {
+        picker
+            .set_title(if portuguese {
+                "Importar letra"
+            } else {
+                "Import lyrics"
+            })
+            .add_filter("LRC, VTT, SRT", &["lrc", "vtt", "srt"])
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     let done = move |file| {
         let _ = tx.send(file);
     };
     if contents.is_some() {
-        dialog.set_file_name("Lyrics.lrc").save_file(done)
+        dialog
+            .set_file_name(if portuguese {
+                "Letra.lrc"
+            } else {
+                "Lyrics.lrc"
+            })
+            .save_file(done)
     } else {
         dialog.pick_file(done)
     }
@@ -217,14 +243,19 @@ pub async fn listening_lrc(
 }
 
 fn transfer_lrc(path: &Path, contents: Option<&str>) -> Result<String, String> {
-    if !path
+    let ext = path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("lrc"))
-    {
-        return Err("Choose a .lrc file".into());
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if contents.is_some() && ext != "lrc" {
+        return Err("Save the file as .lrc".into());
+    }
+    if !matches!(ext.as_str(), "lrc" | "srt" | "vtt") {
+        return Err("Choose an LRC, VTT or SRT file".into());
     }
     if path.is_symlink() || (path.exists() && !path.is_file()) {
-        return Err("Choose a regular .lrc file".into());
+        return Err("Choose a regular file".into());
     }
     if let Some(text) = contents {
         validated_lrc(text)?;
@@ -232,6 +263,11 @@ fn transfer_lrc(path: &Path, contents: Option<&str>) -> Result<String, String> {
         Ok(String::new())
     } else {
         let text = read_limited(path, LRC_LIMIT)?;
+        let text = if ext == "lrc" {
+            text
+        } else {
+            crate::lyrics::subtitles::to_lrc(&text)?
+        };
         validated_lrc(&text)?;
         Ok(text)
     }
@@ -260,7 +296,12 @@ pub fn listening_levels(player: State<'_, Arc<PlayerService>>) -> Result<Vec<f32
     player.levels()
 }
 
-fn waveform(path: &Path, cache: &Path, duration: Option<f64>) -> Result<Vec<u8>, String> {
+fn waveform(
+    path: &Path,
+    cache: &Path,
+    duration: Option<f64>,
+    bounds: Option<(u32, Option<u32>)>,
+) -> Result<Vec<u8>, String> {
     const BINS: usize = 512;
     let meta = path.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file()
@@ -270,19 +311,25 @@ fn waveform(path: &Path, cache: &Path, duration: Option<f64>) -> Result<Vec<u8>,
         return Err("Track too long for waveform".into());
     }
     let key = blake3::hash(format!("{:?}:{}:{:?}", path, meta.len(), meta.modified()).as_bytes());
-    let target = cache.join(format!("{key}.peaks"));
+    let target = match bounds {
+        None => cache.join(format!("{key}.peaks")),
+        Some((start, end)) => {
+            cache.join(format!("{key}-{start}-{}.peaks", end.unwrap_or_default()))
+        }
+    };
     if let Ok(mut file) = fs::File::open(&target) {
         let mut data = vec![0; BINS];
         if file.read_exact(&mut data).is_ok() {
             return Ok(data);
         }
     }
-    let wave = voxio::Waveform::generate(
+    let wave = voxio::Waveform::generate_range(
         path.to_str().ok_or("Invalid track path")?,
         &voxio::WaveformOptions {
             bins: BINS,
             ..Default::default()
         },
+        bounds,
     )
     .map_err(|_| "Waveform unavailable")?;
     if duration.is_some_and(|d| {
@@ -327,7 +374,13 @@ pub async fn listening_waveform(
             .next()
             .ok_or("Track unavailable")?;
         let path = resolve_inside_root(&library.root, &track.rel_path)?;
-        waveform(&path, &cache, track.duration_ms)
+        let item = app
+            .state::<Arc<PlayerService>>()
+            .display_snapshot()?
+            .current_track
+            .filter(|item| item.track.id == track_id)
+            .ok_or("Track changed")?;
+        waveform(&path, &cache, item.track.duration_ms, item.bounds())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -363,9 +416,9 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/library-a/Café/four.wav");
-        let bins = waveform(&path, cache.path(), None).unwrap();
+        let bins = waveform(&path, cache.path(), None, None).unwrap();
         assert_eq!(bins.len(), 512);
-        assert_eq!(waveform(&path, cache.path(), None).unwrap(), bins);
+        assert_eq!(waveform(&path, cache.path(), None, None).unwrap(), bins);
         assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 1);
     }
     #[test]
@@ -375,6 +428,19 @@ mod tests {
         let text = "[00:01.000]<00:01.000>First <00:01.250>word";
         transfer_lrc(&target, Some(text)).unwrap();
         assert_eq!(transfer_lrc(&target, None).unwrap(), text);
+        let sub = root.path().join("test.SRT");
+        let original = "1\n00:00:01,000 --> 00:00:02,000\nTest";
+        fs::write(&sub, original).unwrap();
+        assert_eq!(transfer_lrc(&sub, None).unwrap(), "[00:01.000] Test\n");
+        assert_eq!(
+            transfer_lrc(&sub, Some(text)).unwrap_err(),
+            "Save the file as .lrc"
+        );
+        assert_eq!(
+            transfer_lrc(&root.path().join("song.txt"), None).unwrap_err(),
+            "Choose an LRC, VTT or SRT file"
+        );
+        assert_eq!(fs::read_to_string(&sub).unwrap(), original);
         assert!(transfer_lrc(&target, Some("plain text")).is_err());
         assert!(transfer_lrc(&root.path().join("song.flac"), Some(text)).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), text);

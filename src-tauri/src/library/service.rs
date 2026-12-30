@@ -11,8 +11,12 @@ use crate::{
     commands::library::start_scan,
     domain::track::{LibraryStatus, LibrarySummary, ScanProgress},
     index::db::IndexDatabase,
-    local_settings::recent_library_roots,
-    portable::{manifest::ensure_layout, paths::resolve_inside_root, workspace::ensure_workspace},
+    local_settings::{recent_library_roots, remember_library_root},
+    portable::{
+        manifest::{ensure_layout, existing_manifest, DIFFERENT_LIBRARY, UNAVAILABLE},
+        paths::resolve_inside_root,
+        workspace::ensure_workspace,
+    },
 };
 use tauri::{AppHandle, Manager};
 
@@ -20,6 +24,49 @@ pub fn open_library(
     root: PathBuf,
     app_data_dir: &Path,
     app_cache_dir: &Path,
+) -> Result<ActiveLibrary, String> {
+    open_root(root, app_data_dir, app_cache_dir, None)
+}
+
+pub fn reopen_library(path: &str, data: &Path, cache: &Path) -> Result<ActiveLibrary, String> {
+    let (_, expected) = recent_library_roots(data)?
+        .into_iter()
+        .find(|(saved, _)| saved == path)
+        .ok_or("Choose this folder again.")?;
+    let root = PathBuf::from(path);
+    if !root.is_absolute() || root.canonicalize().map_err(|_| UNAVAILABLE)? != root {
+        return Err(UNAVAILABLE.into());
+    }
+    crate::portable::backup::recover(&root, expected)?;
+    let manifest = existing_manifest(&root, expected)?;
+    // Pre-0.17 settings only recorded paths. Check the previous index before
+    // adopting an ID if a different disk may now occupy the same mount.
+    if expected.is_none() {
+        let libraries = data.join("basis/libraries");
+        let hash = root_instance_hash(&root)?;
+        let current = libraries.join(manifest.library_id.to_string()).join(&hash);
+        if !current.join("index.sqlite3").is_file() && libraries.is_dir() {
+            for entry in fs::read_dir(libraries).map_err(|e| e.to_string())? {
+                if entry
+                    .map_err(|e| e.to_string())?
+                    .path()
+                    .join(&hash)
+                    .join("index.sqlite3")
+                    .is_file()
+                {
+                    return Err(DIFFERENT_LIBRARY.into());
+                }
+            }
+        }
+    }
+    open_root(root, data, cache, Some(manifest.library_id))
+}
+
+fn open_root(
+    root: PathBuf,
+    app_data_dir: &Path,
+    app_cache_dir: &Path,
+    expected: Option<uuid::Uuid>,
 ) -> Result<ActiveLibrary, String> {
     let canonical_root = root
         .canonicalize()
@@ -30,7 +77,30 @@ pub fn open_library(
     ensure_utf8_path(&canonical_root)?;
     probe_writable_root(&canonical_root)?;
 
-    let manifest = ensure_layout(&canonical_root)?;
+    let manifest = match expected {
+        Some(id) => {
+            let manifest = existing_manifest(&canonical_root, Some(id))?;
+            crate::portable::manifest::ensure_subdirectories(&canonical_root)?;
+            manifest
+        }
+        None => {
+            if !canonical_root
+                .join(".musiclib")
+                .try_exists()
+                .map_err(|e| e.to_string())?
+                && canonical_root
+                    .join(crate::portable::backup::RECOVERY)
+                    .is_dir()
+            {
+                let expected = recent_library_roots(app_data_dir)?
+                    .into_iter()
+                    .find(|(path, _)| Path::new(path) == canonical_root)
+                    .and_then(|(_, id)| id);
+                crate::portable::backup::recover(&canonical_root, expected)?;
+            }
+            ensure_layout(&canonical_root)?
+        }
+    };
     // A bad workspace must not disable playback. Mutations still validate it strictly.
     if !canonical_root
         .join(".musiclib/workspace.json")
@@ -87,12 +157,11 @@ pub fn restore_recent_library(app: &AppHandle) -> Result<(), String> {
         .app_cache_dir()
         .map_err(|error| format!("Could not resolve Basis application cache: {error}"))?;
     let state = app.state::<AppState>();
-    if let Some(root) = recent_library_roots(&app_data_dir)?.into_iter().next() {
-        // The drive may be unmounted, or another drive may occupy the path.
-        if !root.join(".musiclib/manifest.json").is_file() {
-            return Err("The saved music folder is unavailable".into());
+    if let Some((root, id)) = recent_library_roots(&app_data_dir)?.into_iter().next() {
+        let active = reopen_library(&root, &app_data_dir, &app_cache_dir)?;
+        if id.is_none() {
+            remember_library_root(&app_data_dir, &active.root, active.summary.library_id)?;
         }
-        let active = open_library(root, &app_data_dir, &app_cache_dir)?;
         state.set_active_library(active)?;
         let generation = state.begin_scan()?;
         start_scan(app.clone(), state.inner().clone(), generation);
@@ -175,6 +244,63 @@ mod tests {
             .is_empty());
         assert!(crate::portable::views::set_pinned_views(&root, vec![]).is_err());
         assert_eq!(fs::read(p).unwrap(), bytes);
+    }
+
+    #[test]
+    fn legacy_settings_recover_the_library_id_from_the_index() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("media");
+        let data = temp.path().join("data");
+        let cache = temp.path().join("cache");
+        fs::create_dir(&root).unwrap();
+        let original = open_library(root.clone(), &data, &cache).unwrap();
+        let path = &original.summary.root_path;
+        let settings = data.join("basis/settings.json");
+        let legacy = serde_json::to_vec(&serde_json::json!({
+            "schema_version": 1, "recent_roots": [path]
+        }))
+        .unwrap();
+        fs::write(&settings, &legacy).unwrap();
+        let reopened = super::reopen_library(path, &data, &cache).unwrap();
+        assert_eq!(reopened.summary.library_id, original.summary.library_id);
+        fs::rename(&root, temp.path().join("original")).unwrap();
+        fs::create_dir(&root).unwrap();
+        ensure_layout(&root).unwrap();
+        assert_eq!(
+            super::reopen_library(path, &data, &cache).err().as_deref(),
+            Some(super::DIFFERENT_LIBRARY)
+        );
+        assert_eq!(fs::read(&settings).unwrap(), legacy);
+    }
+
+    #[test]
+    fn recent_folders_never_initialize_an_empty_mount_or_follow_another_disk() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("drive");
+        let offline = temp.path().join("offline");
+        let data = temp.path().join("data");
+        let cache = temp.path().join("cache");
+        fs::create_dir(&root).unwrap();
+        let first = open_library(root.clone(), &data, &cache).unwrap();
+        let path = &first.summary.root_path;
+        assert!(super::reopen_library(path, &data, &cache).is_err());
+        super::remember_library_root(&data, &first.root, first.summary.library_id).unwrap();
+        fs::rename(&root, &offline).unwrap();
+        assert!(super::reopen_library(path, &data, &cache).is_err());
+        fs::create_dir(&root).unwrap();
+        assert!(super::reopen_library(path, &data, &cache).is_err());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        ensure_layout(&root).unwrap();
+        assert_eq!(
+            super::reopen_library(path, &data, &cache).err().as_deref(),
+            Some(super::DIFFERENT_LIBRARY)
+        );
+        assert!(!root.join(".musiclib/workspace.json").exists());
+        fs::rename(&root, temp.path().join("replacement")).unwrap();
+        fs::rename(offline, &root).unwrap();
+        let restored = super::reopen_library(path, &data, &cache).unwrap();
+        assert_eq!(restored.summary.library_id, first.summary.library_id);
+        assert_eq!(restored.database.path(), first.database.path());
     }
 
     #[test]

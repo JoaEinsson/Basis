@@ -187,3 +187,58 @@ runs. The large catalog uses generated rows, so its projection time excludes
 file decoding. Projection and search were slower in this sample than in the
 0.9.0 sample. Repeat under controlled load before attributing the difference
 to a particular change.
+
+## Missing playlist entries
+
+`cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib measure_missing_playlist -- --ignored --nocapture`
+creates a temporary catalog of 10,000 tracks and resolves a static playlist
+of 1,000 missing paths. Each has exactly one indexed match. The probe verifies
+all suggestions on every pass. Timings include path resolution and assertions.
+They exclude fixture creation, reading the portable JSON, IPC and rendering.
+
+| Debug test build | Pass 1 (ms) | Pass 2 (ms) | Pass 3 (ms) |
+| --- | ---: | ---: | ---: |
+| Windows, new connection per missing entry | 9,493 | 9,002 | 9,363 |
+| Windows, shared snapshot and title/duration index | 128 | 127 | 125 |
+| Ubuntu on WSL, shared snapshot and title/duration index | 121 | 130 | 203 |
+
+The Windows baseline checked the full candidate rows. The revised probe
+checks the suggested paths in the resolved playlist, including the cloned
+playlist items. The index is built once on opening an existing catalog.
+The HDD and its first-open cost still need a separate check.
+
+## Playlist import preview
+
+`cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib measure_import_preview -- --ignored --nocapture`
+uses a temporary M3U8 with 50,000 references to one WAV. In a debug build on
+Ubuntu under WSL, the first preview resolved all entries in 826 ms with an
+8 KiB label that the playlist does not need. Adding an 8 KiB title made the
+expanded preview exceed its budget. Basis rejected it in 2.70 s. On Windows
+the same debug probe took 1.39 s and 3.75 s respectively while the desktop
+packages were compiling. Neither preview created a playlist or changed
+the WAV. These timings cover repeated references to one recording.
+
+The isolated test executable peaked at 96,156 KiB of resident memory across
+both cases, measured with Python `resource.getrusage(RUSAGE_CHILDREN)` after
+running the compiled test directly. This includes fixture setup and SQLite.
+It excludes the compiler, webview and rendering. It does not measure the
+notebook's HDD or a library of 50,000 distinct recordings.
+
+## 0.22 discovery
+
+The ignored `measure_large_catalogs` test also requests 30 daily tracks and
+six complete albums from the same synthetic catalog. Run with
+`cargo test --locked --manifest-path src-tauri/Cargo.toml --lib measure_large_catalogs -- --ignored --nocapture`.
+
+| Tracks | Daily mix (ms) | Album selection (ms) | Warm reopen (ms) |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 8.6 | 5.5 | 1.6 |
+| 10,000 | 46.7 | 19.4 | 1.1 |
+| 50,000 | 290.4 | 108.7 | 2.0 |
+| 100,000 | 564.2 | 197.5 | 1.6 |
+
+One Ubuntu 26.04 WSL debug run, SQLite on the Linux volume, 7.7 GiB
+available to WSL, with other builds running. The times measure index queries
+without decoding files, rendering or scanning the music folder. Daily selection
+reads the catalog on demand and keeps at most 240 candidates. Test cold reads
+on the 4 GB Arch laptop separately.

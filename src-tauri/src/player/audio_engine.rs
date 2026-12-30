@@ -53,10 +53,32 @@ pub struct AudioEngineState {
 pub trait AudioEngine: Send + Sync {
     fn configure(&self, config: &super::sound::Sound) -> Result<(), String>;
     fn endpoint(&self) -> Option<String>;
+    fn details(
+        &self,
+        config: &super::sound::Sound,
+    ) -> Result<Option<super::sound::PlaybackDetails>, String>;
     fn levels(&self) -> Result<Vec<f32>, String>;
-    fn load_and_play(&self, path: &Path, seconds: f64) -> Result<(), String>;
-    fn prime_next(&self, path: Option<&Path>) -> Result<(), String>;
+    #[cfg(test)]
+    fn load_and_play(&self, path: &Path, seconds: f64) -> Result<(), String> {
+        self.load_range(path, seconds, None)
+    }
+    #[cfg(test)]
+    fn prime_next(&self, path: Option<&Path>) -> Result<(), String> {
+        self.prime_range(path, None)
+    }
+    fn load_range(
+        &self,
+        path: &Path,
+        seconds: f64,
+        range: Option<(u32, Option<u32>)>,
+    ) -> Result<(), String>;
+    fn prime_range(
+        &self,
+        path: Option<&Path>,
+        range: Option<(u32, Option<u32>)>,
+    ) -> Result<(), String>;
     fn play(&self) -> Result<(), String>;
+    fn continue_after_end(&self, path: &Path) -> Result<(), String>;
     fn pause(&self) -> Result<(), String>;
     fn stop(&self) -> Result<(), String>;
     fn seek(&self, seconds: f64) -> Result<(), String>;
@@ -74,14 +96,18 @@ pub struct VoxioEngine {
 impl VoxioEngine {
     #[cfg(test)]
     pub fn open() -> Result<Self, String> {
-        Self::with_sound(&super::sound::Sound::default())
+        Self::with_sound(&super::sound::Sound::default(), None)
     }
     pub fn outputs() -> Result<Vec<(String, String)>, String> {
         voxio::output_devices().map_err(|e| e.to_string())
     }
-    pub fn with_sound(config: &super::sound::Sound) -> Result<Self, String> {
+    pub fn with_sound(
+        config: &super::sound::Sound,
+        gain_lookup: Option<voxio::GainLookup>,
+    ) -> Result<Self, String> {
         let (mut vox, events) = voxio::Vox::new_with_config(voxio::VoxConfig {
             endpoint: config.output.clone(),
+            gain_lookup,
             ..Default::default()
         })
         .map_err(|error| format!("Could not initialize the audio device: {error}"))?;
@@ -105,6 +131,27 @@ impl AudioEngine for VoxioEngine {
     fn endpoint(&self) -> Option<String> {
         self.vox().ok()?.selected_output()
     }
+    fn details(
+        &self,
+        config: &super::sound::Sound,
+    ) -> Result<Option<super::sound::PlaybackDetails>, String> {
+        let vox = self.vox()?;
+        let Some(device) = vox.output_name().filter(|_| vox.is_active()) else {
+            return Ok(None);
+        };
+        let c = config.effective();
+        let gain = vox.track_gain();
+        Ok(Some(super::sound::PlaybackDetails {
+            device,
+            sample_rate: vox.sample_rate(),
+            channels: vox.channels() as u32,
+            gain_db: (c.replay_gain != super::sound::Level::Off && gain.is_finite() && gain > 0.)
+                .then(|| 20. * gain.log10()),
+            speed: c.speed,
+            equalizer: c.equalizer.iter().any(|value| *value != 0),
+            bypass: config.bypass,
+        }))
+    }
     fn configure(&self, config: &super::sound::Sound) -> Result<(), String> {
         use super::sound::Level;
         let c = config.effective();
@@ -127,23 +174,39 @@ impl AudioEngine for VoxioEngine {
             .map(|chunk| chunk.iter().fold(0.0_f32, |a, x| a.max(x.abs())).min(1.))
             .collect())
     }
-    fn load_and_play(&self, path: &Path, seconds: f64) -> Result<(), String> {
+    fn load_range(
+        &self,
+        path: &Path,
+        seconds: f64,
+        range: Option<(u32, Option<u32>)>,
+    ) -> Result<(), String> {
         let path = path
             .to_str()
             .ok_or_else(|| "The audio path cannot be represented for playback".to_owned())?;
-        self.vox()?
-            .play_at(path, seconds)
+        let vox = self.vox()?;
+        if vox.output_name().is_none() {
+            return Err("Output unavailable".into());
+        }
+        vox.play_range(path, seconds, range)
             .map_err(|error| format!("Could not play the selected track: {error}"))
     }
 
-    fn prime_next(&self, path: Option<&Path>) -> Result<(), String> {
+    fn prime_range(
+        &self,
+        path: Option<&Path>,
+        range: Option<(u32, Option<u32>)>,
+    ) -> Result<(), String> {
         let vox = self.vox()?;
         if let Some(path) = path {
             let path = path.to_str().ok_or_else(|| {
                 "The next audio path cannot be represented for playback".to_owned()
             })?;
-            vox.set_next(path)
-                .map_err(|error| format!("Could not prime the next track: {error}"))
+            match vox.set_next_range(path, range) {
+                // The worker can complete playout between the active check and
+                // this call. Its Stopped event settles the pending continuation.
+                Ok(()) | Err(voxio::VoxError::NotActive) => Ok(()),
+                Err(error) => Err(format!("Could not prime the next track: {error}")),
+            }
         } else {
             vox.clear_next();
             Ok(())
@@ -151,8 +214,19 @@ impl AudioEngine for VoxioEngine {
     }
 
     fn play(&self) -> Result<(), String> {
-        self.vox()?.resume();
+        let vox = self.vox()?;
+        if vox.output_name().is_none() {
+            return Err("Output unavailable".into());
+        }
+        vox.resume();
         Ok(())
+    }
+
+    fn continue_after_end(&self, path: &Path) -> Result<(), String> {
+        let path = path.to_str().ok_or("Invalid audio path")?;
+        self.vox()?
+            .continue_after_end(path)
+            .map_err(|e| e.to_string())
     }
 
     fn pause(&self) -> Result<(), String> {
@@ -246,6 +320,182 @@ mod tests {
     use std::{path::Path, time::Duration};
 
     use super::{AudioEngine, AudioEngineEvent, EngineStartReason, VoxioEngine};
+
+    // A one-second, single silent APE frame. No third-party recordings.
+    fn silent_ape() -> Vec<u8> {
+        let mut data = b"MAC ".to_vec();
+        data.extend(3990u16.to_le_bytes());
+        data.extend(0u16.to_le_bytes());
+        for v in [52u32, 24, 4, 0, 32, 0, 0] {
+            data.extend(v.to_le_bytes())
+        }
+        data.extend([0; 16]);
+        data.extend(2000u16.to_le_bytes());
+        data.extend(32u16.to_le_bytes());
+        for v in [73728u32, 44100, 1] {
+            data.extend(v.to_le_bytes())
+        }
+        data.extend(16u16.to_le_bytes());
+        data.extend(1u16.to_le_bytes());
+        data.extend(44100u32.to_le_bytes());
+        data.extend(80u32.to_le_bytes());
+        let mut crc = u32::MAX;
+        for _ in 0..44100 * 16 {
+            crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
+        }
+        data.extend(((!crc >> 1) | 0x80000000).to_le_bytes());
+        data.extend(1u32.to_le_bytes());
+        data.resize(112, 0);
+        data
+    }
+
+    #[test]
+    fn ape_silence_is_streamed_and_corruption_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("silence.ape");
+        std::fs::write(&p, silent_ape()).unwrap();
+        let mut stream = voxio::AnalysisDecoder::open(p.to_str().unwrap()).unwrap();
+        assert_eq!(stream.duration(), Some(1.));
+        let mut n = 0;
+        while let Some(chunk) = stream.next_packet().unwrap() {
+            assert!(chunk.len() <= 1024 && chunk.iter().all(|x| *x == 0.));
+            n += chunk.len();
+        }
+        assert_eq!(n, 44100);
+        for file in ["bad.ape", "bad.wv", "bad.aif"] {
+            let p = dir.path().join(file);
+            std::fs::write(&p, b"invalid header").unwrap();
+            assert!(voxio::AnalysisDecoder::open(p.to_str().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg and the three synthetic ape-decoder 0.3.2 test signals under target/tmp"]
+    fn ape_matches_ffmpeg_for_non_silent_and_multiframe_pcm() {
+        for name in [
+            "chirp_16s_c5000.ape",
+            "impulse_16s_c2000.ape",
+            "multiframe_16s_c2000.ape",
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/tmp")
+                .join(name);
+            let expected = std::process::Command::new("ffmpeg")
+                .args(["-nostdin", "-loglevel", "error", "-i"])
+                .arg(&path)
+                .args(["-f", "s16le", "-"])
+                .output()
+                .unwrap();
+            assert!(expected.status.success(), "{name}");
+            let mut decoder = voxio::AnalysisDecoder::open(path.to_str().unwrap()).unwrap();
+            let mut pos = 0;
+            let mut audible = false;
+            while let Some(chunk) = decoder.next_packet().unwrap() {
+                for sample in chunk {
+                    let reference =
+                        i16::from_le_bytes(expected.stdout[pos..pos + 2].try_into().unwrap());
+                    assert_eq!(*sample, reference as f32 / 32768., "{name} at byte {pos}");
+                    audible |= reference != 0;
+                    pos += 2;
+                }
+            }
+            assert!(audible);
+            assert_eq!(pos, expected.stdout.len(), "{name}");
+            let wave = voxio::Waveform::generate_range(
+                path.to_str().unwrap(),
+                &Default::default(),
+                Some((179, Some(859))),
+            )
+            .unwrap();
+            assert_eq!(wave.duration.as_millis(), 680);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs FFmpeg and a physical output"]
+    fn real_lossless_scan_seek_and_playback() {
+        use crate::{
+            index::db::IndexDatabase, library::scanner::scan_library,
+            portable::manifest::ensure_layout,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("silence.ape"), silent_ape()).unwrap();
+        for (name, codec) in [
+            ("test.aif", "pcm_s16be"),
+            ("test.AIFF", "pcm_s24be"),
+            ("test.wv", "wavpack"),
+        ] {
+            let status = std::process::Command::new("ffmpeg")
+                .args([
+                    "-loglevel",
+                    "error",
+                    "-nostdin",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=2:sample_rate=44100",
+                    "-ac",
+                    "2",
+                    "-codec:a",
+                    codec,
+                ])
+                .arg(root.join(name))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let db = IndexDatabase::open(root.join("test.db")).unwrap();
+        let progress = scan_library(
+            root,
+            ensure_layout(root).unwrap().library_id,
+            &db,
+            &root.join("art"),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(progress.indexed, 4, "{progress:?}");
+        let engine = VoxioEngine::open().unwrap();
+        engine.set_volume(0.005).unwrap();
+        for name in ["test.aif", "test.AIFF", "test.wv", "silence.ape"] {
+            let path = root.join(name);
+            let p = path.to_str().unwrap();
+            let mut decoder = voxio::AnalysisDecoder::open(p).unwrap();
+            let mut frames = 0;
+            let mut peak = 0f32;
+            while let Some(pcm) = decoder.next_packet().unwrap() {
+                frames += pcm.len();
+                peak = pcm.iter().map(|v| v.abs()).fold(peak, f32::max);
+            }
+            eprintln!("{name}: {frames} samples, peak {peak}");
+            if name.ends_with("ape") {
+                assert_eq!(frames, 44100);
+            } else {
+                assert_eq!(frames, 2 * 2 * 44100);
+                assert!((0.08..0.1).contains(&peak));
+            }
+            let waveform = voxio::Waveform::generate(p, &Default::default()).unwrap();
+            assert!(!waveform.bins.is_empty());
+            engine.load_and_play(&path, 0.45).unwrap();
+            wait_until_started(&engine, name);
+            std::thread::sleep(Duration::from_millis(65));
+            let state = engine.state().unwrap();
+            assert!(
+                state.active && state.position_ms >= 440.,
+                "{name}: {state:?}"
+            );
+            let info = engine.details(&Default::default()).unwrap().unwrap();
+            assert!(info.channels > 0 && info.sample_rate > 0 && !info.device.is_empty());
+            engine.seek(0.125).unwrap();
+            std::thread::sleep(Duration::from_millis(75));
+            let state = engine.state().unwrap();
+            assert!(
+                state.active && state.position_ms < 440.,
+                "{name}: {state:?}"
+            );
+            engine.stop().unwrap();
+        }
+    }
 
     #[test]
     #[ignore = "requires a real system default audio output; run explicitly for the M4 smoke test"]
@@ -355,7 +605,7 @@ mod tests {
             output: Some(voxio::default_output_id().unwrap()),
             ..settings
         };
-        let engine = VoxioEngine::with_sound(&settings).unwrap();
+        let engine = VoxioEngine::with_sound(&settings, None).unwrap();
         assert_eq!(engine.endpoint(), settings.output);
         engine.set_volume(0.005).unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -2,7 +2,7 @@ import { SelectionActions } from "../components/library/SelectionActions";
 import { message } from "../lib/i18n";
 import { tr } from "../lib/i18n";
 import { openEditor } from "../lib/metadata";
-import { ArrowLeft, Pencil, Play, Shuffle } from "lucide-react";
+import { Pencil, Play, Shuffle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArtworkPlaceholder } from "../components/library/ArtworkPlaceholder";
@@ -94,13 +94,6 @@ export function AlbumDetail() {
   const selected = new Set(selection);
   return (
     <article className="page detail-page">
-      <button
-        className="back-context"
-        type="button"
-        onClick={() => navigate(-1)}
-      >
-        <ArrowLeft aria-hidden="true" size={17} /> {tr("Back")}
-      </button>
       <header className="album-header">
         <ArtworkPlaceholder
           className="detail-artwork"

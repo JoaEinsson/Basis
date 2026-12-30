@@ -1,7 +1,12 @@
+pub mod backup;
+pub mod credits;
 pub mod events;
+pub mod fields;
 pub mod manifest;
 pub mod overrides;
 pub mod paths;
 pub mod playlists;
+pub mod profile;
+pub mod relink;
 pub mod views;
 pub mod workspace;

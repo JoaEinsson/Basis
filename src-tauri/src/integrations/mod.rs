@@ -1,5 +1,5 @@
 mod api;
-mod vault;
+pub(crate) mod vault;
 use crate::{
     domain::query::TrackDto,
     portable::workspace::{read_json, write_bounded_json},
@@ -87,6 +87,12 @@ pub struct Sharing {
     private: bool,
     now_playing: bool,
     mirror_favorites: bool,
+    #[serde(default)]
+    #[specta(optional)]
+    discord_album: bool,
+    #[serde(default)]
+    #[specta(optional)]
+    discord_progress: bool,
     excluded_artists: Vec<String>,
     excluded_folders: Vec<String>,
 }
@@ -96,6 +102,8 @@ impl Default for Sharing {
             private: false,
             now_playing: true,
             mirror_favorites: false,
+            discord_album: false,
+            discord_progress: false,
             excluded_artists: vec![],
             excluded_folders: vec![],
         }
@@ -223,6 +231,8 @@ pub struct IntegrationStatus {
 pub enum IntegrationAction {
     Status,
     Begin { key: String, secret: String },
+    CreateKey,
+    Reopen,
     Finish,
     Cancel,
     ListenBrainz { token: String },
@@ -253,14 +263,32 @@ struct Playback {
     elapsed: u64,
     sent: bool,
     active: bool,
+    discord: bool,
+    last_presence: Instant,
+    clock: Option<(i64, i64)>,
+}
+fn playback_clock(now_ms: i64, duration: u64, position: f64, speed: u32) -> Option<(i64, i64)> {
+    if duration == 0 || duration > 86_400_000 || !(50..=200).contains(&speed) {
+        return None;
+    }
+    let millis = |ms: u64| (ms * 100 / u64::from(speed)) as i64;
+    let start = now_ms - millis((position as u64).min(duration));
+    Some((start, start + millis(duration)))
 }
 enum Signal {
-    Present(Song, u64),
+    Present(Song, u64, Option<(i64, i64)>, bool),
     Clear,
     Queue(Song, Action, Uuid, u64),
     Wake,
 }
 impl Hub {
+    pub(crate) fn visible_to_remote(&self, track: &TrackDto) -> bool {
+        self.0.data.try_lock().is_ok_and(|data| {
+            !data
+                .sharing
+                .excludes(track.artist.as_deref().unwrap_or_default(), &track.rel_path)
+        })
+    }
     pub fn new(dir: &Path) -> Self {
         let path = dir.join("basis/integrations-v1.json");
         let mut bad = false;
@@ -304,7 +332,15 @@ impl Hub {
             *issue = v;
         }
     }
-    pub fn tick(&self, id: Uuid, track: &TrackDto, duration: f64, elapsed: Duration) {
+    pub fn tick(
+        &self,
+        id: Uuid,
+        track: &TrackDto,
+        duration: f64,
+        elapsed: Duration,
+        position: f64,
+        speed: u32,
+    ) {
         if !self.0.enabled.load(Ordering::Relaxed) {
             return;
         }
@@ -333,12 +369,34 @@ impl Hub {
                 elapsed: 0,
                 sent: false,
                 active: false,
+                discord: data.discord.is_some(),
+                last_presence: Instant::now(),
+                clock: None,
             });
         }
         let Some(p) = slot.as_mut() else { return };
         let Some(song) = p.song.as_ref() else { return };
-        if !p.active {
-            self.notify(Signal::Present(song.clone(), self.rev()));
+        let clock = p
+            .discord
+            .then(|| {
+                playback_clock(
+                    (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64,
+                    song.duration,
+                    position,
+                    speed,
+                )
+            })
+            .flatten();
+        let drift = match (p.clock, clock) {
+            (Some((a, b)), Some((c, d))) => a.abs_diff(c) > 1500 || b.abs_diff(d) > 1500,
+            _ => p.clock != clock,
+        };
+        if !p.active
+            || (p.discord && p.last_presence.elapsed().as_secs() >= if drift { 3 } else { 45 })
+        {
+            self.notify(Signal::Present(song.clone(), self.rev(), clock, !p.active));
+            p.clock = clock;
+            p.last_presence = Instant::now();
             p.active = true
         }
         p.elapsed += elapsed.as_millis().min(1000) as u64;
@@ -404,10 +462,17 @@ impl Hub {
         let _serial = self.0.serial.lock().map_err(|_| BUSY)?;
         let changed = !matches!(
             request,
-            Status | Begin { .. } | Cancel | Profile { .. } | Retry | Clear
+            Status | Begin { .. } | Cancel | Profile { .. } | Retry | Clear | CreateKey | Reopen
         );
         match request {
             Status => {}
+            CreateKey => open::that("https://www.last.fm/api/account/create")
+                .map_err(|_| "Could not open your browser")?,
+            Reopen => {
+                let auth = self.0.auth.lock().map_err(|_| BUSY)?;
+                let (a, t) = auth.as_ref().ok_or("Start authorization again")?;
+                api::authorize(a, t)?;
+            }
             Begin { key, secret } => {
                 let pending = api::begin(key, secret)?;
                 *self.0.auth.lock().map_err(|_| BUSY)? = Some(pending);
@@ -536,7 +601,13 @@ fn clear(ipc: &mut Option<DiscordIpcClient>) {
         let _ = client.close();
     }
 }
-fn present(ipc: &mut Option<DiscordIpcClient>, app: &str, song: &Song) -> bool {
+fn present(
+    ipc: &mut Option<DiscordIpcClient>,
+    app: &str,
+    song: &Song,
+    album: bool,
+    clock: Option<(i64, i64)>,
+) -> bool {
     if ipc.is_none() {
         let mut c = DiscordIpcClient::new(app);
         if c.connect().is_err() {
@@ -545,10 +616,18 @@ fn present(ipc: &mut Option<DiscordIpcClient>, app: &str, song: &Song) -> bool {
         *ipc = Some(c);
     }
     let text = |s: &str| s.chars().take(120).collect::<String>();
-    let payload = activity::Activity::new()
+    let state = if album && !song.album.is_empty() {
+        format!("{} · {}", song.artist, song.album)
+    } else {
+        song.artist.clone()
+    };
+    let mut payload = activity::Activity::new()
         .activity_type(activity::ActivityType::Listening)
         .details(text(&song.title))
-        .state(text(&song.artist));
+        .state(text(&state));
+    if let Some((start, end)) = clock {
+        payload = payload.timestamps(activity::Timestamps::new().start(start).end(end));
+    }
     if ipc
         .as_mut()
         .is_some_and(|c| c.set_activity(payload).is_ok())
@@ -597,19 +676,28 @@ fn worker(weak: std::sync::Weak<Inner>, rx: Receiver<Signal>) {
                     hub.issue(Some(err))
                 }
             }
-            Ok(Signal::Present(song, v)) if v == hub.rev() => {
+            Ok(Signal::Present(song, v, clock, announce)) if v == hub.rev() => {
                 let Ok(data) = hub.0.data.lock() else {
                     continue;
                 };
                 if data.sharing.private {
                     continue;
                 }
-                let enabled = data.sharing.now_playing;
+                let enabled = announce && data.sharing.now_playing;
+                let album = data.sharing.discord_album;
+                let clock = clock.filter(|_| data.sharing.discord_progress);
                 let discord = data.discord.clone();
                 let accounts = [data.last_fm.clone(), data.listen_brainz.clone()];
                 drop(data);
-                if discord.is_some_and(|id| !present(&mut ipc, &id, &song)) {
-                    hub.issue(Some("Open Discord to share playback".into()))
+                if let Some(id) = discord.filter(|_| hub.rev() == v) {
+                    let error = "Open Discord to share playback";
+                    if !present(&mut ipc, &id, &song, album, clock) {
+                        hub.issue(Some(error.into()))
+                    } else if let Ok(mut issue) = hub.0.issue.lock() {
+                        if issue.as_deref() == Some(error) {
+                            *issue = None;
+                        }
+                    }
                 }
                 if enabled {
                     for (service, account) in [Service::LastFm, Service::ListenBrainz]
@@ -683,6 +771,16 @@ fn worker(weak: std::sync::Weak<Inner>, rx: Receiver<Signal>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discord_clock_accounts_for_seek_and_tempo() {
+        assert_eq!(
+            playback_clock(300_000, 120_000, 40_000., 200),
+            Some((280_000, 340_000))
+        );
+        assert_eq!(playback_clock(300_000, 0, 0., 100), None);
+        let old: Sharing=serde_json::from_str(r#"{"private":false,"nowPlaying":true,"mirrorFavorites":false,"excludedArtists":[],"excludedFolders":[]}"#).unwrap();
+        assert!(!old.discord_progress && !old.discord_album);
+    }
     #[test]
     fn opt_in_threshold_privacy_and_retry_identity() {
         let mut d = Store::default();

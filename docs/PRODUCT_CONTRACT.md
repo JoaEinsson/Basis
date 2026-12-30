@@ -25,12 +25,27 @@ here before implementation; listing it in the roadmap does not silently change i
   audio. Multiple recent roots do not imply a merged library.
 - Metadata is the semantic center; folders are one navigation dimension.
   Identity, normalization, scanning, and album grouping are offline and deterministic.
+  From 0.17, recent folders reopen only by explicit selection or restoration
+  of the last folder. Check the saved library ID before reusing a mount path.
+  A missing disk must never initialize a replacement library automatically.
 - `.musiclib/` contains durable, portable authored state and normalized relative
   paths using `/`. SQLite, caches, machine settings, and the transient queue live
   in app-data. Rebuilding SQLite must preserve authored data.
 - Validate paths and all external metadata, artwork, lyrics, playlists, and
   themes. Reject traversal and unsupported schemas safely. Do not overwrite
   invalid/newer portable data. Portable writes are validated and atomic.
+- Store user-defined fields in a separate versioned document. IDs survive
+  renames. Preserve unknown versions, keep personal values out of remote
+  requests and reject unsupported rules without widening the result set.
+- A library backup is an explicit offline snapshot of portable data only.
+  Restoring a verified snapshot of the same library requires confirmation.
+  Keep the entire previous state in a separate recovery folder, including
+  damaged data. Never initialize a new library over an interrupted restore.
+- From 0.17, a user-confirmed library move can resolve an ambiguous match
+  across playlists, edits, lyrics and history. This extends D30 for explicit
+  library-wide selections only. Suggestions never commit themselves. Keep
+  historical events immutable, preserve repeats and reject occupied targets.
+  Store confirmed path mappings separately from the 0.16.1 metadata catalog.
 - From 0.10, explicit edits are portable, reversible display overrides. A batch
   applies to the selected paths, including when correcting a common album.
   The underlying tags and recording identity used by saved lyrics and notes
@@ -121,10 +136,25 @@ here before implementation; listing it in the roadmap does not silently change i
 ## 0.14 playback decisions
 
 Audio settings are device-local. Gapless is the default. An overlap replaces
-the handoff for two eligible tracks with known durations. Speed changes also
-change pitch. Bypass restores unity speed and disables processing without
+the handoff for two eligible tracks with known durations. Before 0.19, speed
+also changed pitch. Bypass restores unity speed and disables processing without
 forgetting settings or changing volume, mute or output. Changing the output
 pauses the player. Recovering from output loss requires explicit Play.
+
+## 0.19 audio decisions
+
+From 0.19, speed changes from 0.5× to 2× preserve pitch. At 1×, audio
+skips time stretching. Seeking, lyrics and play history use source time.
+
+Named EQ presets are local copies of all ten band values. An explicitly
+selected device may keep a separate curve. Returning to the system default
+or disabling that choice restores the shared curve. Deleting a saved preset
+leaves applied curves intact. Bypass and device loss preserve both curves.
+Local volume analysis is explicit and cancellable. Embedded ReplayGain takes
+priority and measured values are disposable. Never write tags into audio.
+A CUE INDEX 01 starts an individual queue entry. Its exclusive end is the
+next INDEX 01 in that file or EOF. Keep chapter titles and relative playback
+positions while retaining the library recording's ID for history and edits.
 
 ## V1.2 scoped decisions (2026-09-07)
 
@@ -148,7 +178,19 @@ notification opt-in, and resume-position preference are device-local.
 Startup always remains paused; the resume option chooses saved position or
 the beginning of the current track. Sleep timer pauses via Rust, survives
 WebView throttling/suspension within the running process, and cancels on exit.
-Shortcuts are configurable in-app; native media keys remain owned by MPRIS/SMTC.
+In-app shortcuts remain local. Optional global playback shortcuts are
+device-specific, initially empty and separate from SMTC/MPRIS media keys.
+Windows registers explicit combinations. Linux delegates assignments to
+the desktop portal. Shortcut actions never focus or reveal the window.
+
+The optional phone remote starts off on every launch. It requires a selected
+private interface, encrypted transport, desktop confirmation of a matching
+pairing code and revocation. Limit it to playback controls and current track
+details. No library browsing, file access, account credentials or remote
+settings changes. No Internet rendezvous or port forwarding.
+
+Imports resolve only indexed tracks inside the active library. Device exports
+copy into a new folder selected by the user and never replace existing files.
 
 Notifications are optional, off by default, and do not focus/navigate the app.
 File registration adds Basis to the per-user Open With choices without changing
@@ -176,9 +218,20 @@ user-facing changes only. Signing requirements remain enforced separately.
   live separately in versioned recording-bound files under `.musiclib/lyrics`.
   They survive rebuilding the index. Imported files remain untouched. Only
   explicit export writes a standalone LRC. Word timing uses supplied tags.
+- In 0.20, pronunciation and transliteration are independent, optional timed
+  texts. Local imports and edits never replace lyrics or translations.
+  Reading preferences stay on the device.
 - A–B is temporary and belongs to the current queue item. The waveform timeline
   and live visualizer default to on, with the visualizer capped at 24 FPS by
   default. Both respect saved device preferences and must not block audio.
+
+## 0.21 listening choices
+
+Discovery uses only the active index. A recent marker or skip does not count
+as a play. Calendar periods use local time. Shuffle may space repeated artists
+and albums without dropping queue occurrences or changing past playback.
+Continuation is opt-in. Respect repeat, stop after track, loops, device loss
+and manual pauses. Never play on startup or navigate on automatic changes.
 
 ## Documentation maintenance
 

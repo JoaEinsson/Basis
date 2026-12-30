@@ -248,16 +248,37 @@ pub struct ListeningSummary {
     pub genres: Vec<(String, u32)>,
     pub months: Vec<(String, u32)>,
     pub hours: Vec<(String, u32)>,
+    pub active_days: u32,
+    pub top_tracks: Vec<RankedTrack>,
 }
+#[derive(Serialize, Type)]
+pub struct RankedTrack {
+    pub track: TrackDto,
+    pub plays: u32,
+}
+
+fn previous_start(db: &Connection, from: i64, until: i64) -> rusqlite::Result<Option<i64>> {
+    let calendar: Option<i64> = db.query_row(
+        "WITH local(d) AS (SELECT datetime(?1/1000,'unixepoch','localtime'))
+         SELECT CASE
+           WHEN unixepoch(d,'start of year','utc')*1000=?1 AND unixepoch(d,'+1 year','utc')*1000=?2
+           THEN unixepoch(d,'-1 year','utc')*1000
+           WHEN unixepoch(d,'start of month','utc')*1000=?1 AND unixepoch(d,'+1 month','utc')*1000=?2
+           THEN unixepoch(d,'-1 month','utc')*1000
+         END FROM local", [from,until], |row| row.get(0))?;
+    Ok(calendar.or_else(|| {
+        until
+            .checked_sub(from)
+            .and_then(|length| from.checked_sub(length))
+    }))
+}
+
 fn summary(db: &Connection, from: i64, until: i64) -> rusqlite::Result<ListeningSummary> {
     let range = [from, until];
     let totals="SELECT COALESCE(SUM(MIN(p.seconds,86400)),0),COUNT(*) FILTER(WHERE p.skipped=0),COUNT(*) FILTER(WHERE p.skipped=1) FROM indexed_plays p WHERE p.played_at>=?1 AND p.played_at<?2";
     let (seconds, plays, skips) =
         db.query_row(totals, range, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    let previous_seconds = if let Some(before) = until
-        .checked_sub(from)
-        .and_then(|length| from.checked_sub(length))
-    {
+    let previous_seconds = if let Some(before) = previous_start(db, from, until)? {
         Some(db.query_row(totals, [before, from], |r| r.get(0))?)
     } else {
         None
@@ -273,7 +294,20 @@ fn summary(db: &Connection, from: i64, until: i64) -> rusqlite::Result<Listening
             .collect();
         result
     };
+    let active_days=db.query_row("SELECT COUNT(DISTINCT date(played_at/1000,'unixepoch','localtime')) FROM indexed_plays WHERE played_at>=?1 AND played_at<?2 AND skipped=0",range,|r|r.get(0))?;
+    let mut stmt=db.prepare(&format!("WITH top AS (SELECT p.rel_path,COUNT(*) n {PLAYS} {PERIOD} GROUP BY p.rel_path ORDER BY n DESC,p.rel_path LIMIT 10)
+        SELECT {TRACK_COLUMNS},top.n FROM top JOIN tracks t ON t.rel_path=top.rel_path ORDER BY top.n DESC,t.rel_path"))?;
+    let top_tracks = stmt
+        .query_map(range, |r| {
+            Ok(RankedTrack {
+                track: map_track(r)?,
+                plays: r.get("n")?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(ListeningSummary {
+        active_days,
+        top_tracks,
         seconds,
         previous_seconds,
         plays,
@@ -296,4 +330,25 @@ fn summary(db: &Connection, from: i64, until: i64) -> rusqlite::Result<Listening
             "n DESC,1 LIMIT 3",
         )?,
     })
+}
+
+#[test]
+fn compares_calendar_months_and_years_across_leap_days() {
+    let db = Connection::open_in_memory().unwrap();
+    let local = |d: &str| {
+        db.query_row("SELECT unixepoch(?1,'utc')*1000", [d], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    for (a, b, c) in [
+        ("2024-01-01", "2024-02-01", "2024-03-01"),
+        ("2023-01-01", "2024-01-01", "2025-01-01"),
+    ] {
+        assert_eq!(
+            previous_start(&db, local(b), local(c)).unwrap(),
+            Some(local(a))
+        );
+    }
+    assert_eq!(previous_start(&db, 12000, 15000).unwrap(), Some(9000));
 }

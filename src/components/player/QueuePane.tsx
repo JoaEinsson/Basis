@@ -8,6 +8,7 @@ import {
   ListPlus,
   ListX,
   PanelTopOpen,
+  Infinity as RepeatInfinity,
   Undo2,
   GripVertical,
   X,
@@ -28,7 +29,7 @@ import {
 } from "../ui";
 import { usePlayer } from "./PlayerContext";
 import { PlaylistPicker } from "../playlists/PlaylistPicker";
-import type { TrackDto } from "../../lib/types";
+import type { PlayerQueueItem } from "../../lib/bindings";
 
 export function QueuePane() {
   const player = usePlayer();
@@ -41,7 +42,9 @@ export function QueuePane() {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
-  const [savingTracks, setSavingTracks] = useState<TrackDto[] | null>(null);
+  const [savingTracks, setSavingTracks] = useState<PlayerQueueItem[] | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!player.queueOpen) return;
@@ -179,6 +182,19 @@ export function QueuePane() {
               : tr("Stop after this track")}
           </button>
           <IconButton
+            aria-label={tr("Continue with daily mix")}
+            title={tr("Continue with daily mix")}
+            aria-pressed={!!snapshot.autoplay}
+            onClick={() =>
+              void player.queueAction({
+                action: "autoplay",
+                enabled: !snapshot.autoplay,
+              })
+            }
+          >
+            <RepeatInfinity size={18} />
+          </IconButton>
+          <IconButton
             aria-label={tr("Sessions")}
             title={tr("Sessions")}
             onClick={() => {
@@ -195,7 +211,7 @@ export function QueuePane() {
                 label: tr("Save as playlist"),
                 icon: ListPlus,
                 disabled: !ordered.length,
-                run: () => setSavingTracks(ordered.map((item) => item.track)),
+                run: () => setSavingTracks(ordered),
               },
               {
                 label: tr("Clear upcoming"),
@@ -248,7 +264,7 @@ export function QueuePane() {
                 ))}
               </select>
               <span role="status">
-                {player.error || snapshot.error || saved}
+                {tr(player.error || snapshot.error || saved)}
               </span>
               <DialogActions>
                 <Button
@@ -277,13 +293,14 @@ export function QueuePane() {
           {savingTracks && (
             <PlaylistPicker
               createOnly
-              tracks={savingTracks}
+              tracks={savingTracks.map((item) => item.track)}
+              chapters={savingTracks.map((item) => item.chapter ?? null)}
               onClose={() => setSavingTracks(null)}
             />
           )}
           {(player.error || snapshot.error) && (
             <InlineStatus tone="error">
-              {player.error || snapshot.error}
+              {tr(player.error || snapshot.error || "")}
             </InlineStatus>
           )}
         </div>

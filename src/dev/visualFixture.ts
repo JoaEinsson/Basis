@@ -175,8 +175,17 @@ const smartPlaylist: Playlist = {
 };
 
 let activeMode: FixtureMode = "library";
+const fixtureRoots = [
+  "C:/Basis Visual Fixture",
+  "D:/Music/Archive",
+  "E:/Portable/Concerts",
+];
+let fixtureRoot = 0;
 let playerSnapshot = snapshotFor("library");
 let activeThemeId = "builtin:nocturne";
+let globalKeys: unknown = { enabled: false, bindings: [] };
+let phoneOn = false;
+let phoneInvited = false;
 let desktopState: DesktopState = {
   systemControlsAvailable: true,
   preferences: DEFAULT_DESKTOP_PREFERENCES,
@@ -202,6 +211,7 @@ export async function installVisualFixture(requestedMode: string) {
   }
   window.localStorage.setItem("basis.now-playing.lyrics-visible", "true");
   activeMode = isFixtureMode(fixture) ? fixture : "library";
+  fixtureRoot = 0;
   playerSnapshot = snapshotFor(activeMode);
   mockWindows("main");
   mockIPC(handleFixtureCommand, { shouldMockEvents: true });
@@ -216,6 +226,31 @@ export function handleFixtureCommand(
     !Array.isArray(input) && !(input instanceof ArrayBuffer) ? input : {}
   ) as Record<string, unknown>;
   switch (command) {
+    case "phone_remote": {
+      const request = payload.request as { action: string };
+      if (request.action === "start") phoneOn = true;
+      if (request.action === "stop") phoneOn = false;
+      if (request.action === "cancel") phoneInvited = false;
+      if (["start", "invite"].includes(request.action)) phoneInvited = true;
+      return {
+        addresses: ["192.168.1.21"],
+        url: phoneOn ? "https://192.168.1.21:49866" : null,
+        fingerprint: "00:12:34:56:78:90",
+        pending: null,
+        devices: [],
+        qr:
+          phoneOn && phoneInvited
+            ? Array.from({ length: 33 }, (_, i) =>
+                Array.from({ length: 33 }, (_, j) =>
+                  (i * 13 + j * 19 + i * j) % 11 > 5 ? "0" : "1",
+                ).join(""),
+              )
+            : null,
+      };
+    }
+    case "desktop_global_shortcuts":
+      if (payload.keys) globalKeys = payload.keys;
+      return { portal: false, keys: globalKeys, issue: null };
     case "desktop_state":
       return desktopState;
     case "desktop_set_mini":
@@ -248,6 +283,7 @@ export function handleFixtureCommand(
       };
     case "desktop_open_files":
       return {
+        limitExceeded: false,
         tracks: tracks.slice(0, 2),
         unavailable: ["Other folder/Missing.flac"],
       };
@@ -265,8 +301,51 @@ export function handleFixtureCommand(
         ...updatePolicy(),
         automaticChecksEnabled: Boolean(payload.enabled),
       };
+    case "library_missing_tracks":
+      return {
+        tracks: [
+          {
+            path: "Northbound/Signal Bloom.flac",
+            candidates: [
+              "Albums/Northbound/01 - Signal Bloom.flac",
+              "Mixes/Northbound/Signal Bloom.flac",
+            ],
+          },
+          {
+            path: "Night Drive/04 - Low Tide.mp3",
+            candidates: ["Night Drive/04 - Low Tide (Studio).mp3"],
+          },
+          { path: "Music/Daybreak.wav", candidates: [] },
+        ],
+        more: false,
+      };
+    case "library_reconnect":
+      return fixtureRoots[fixtureRoot] + "/.basis-recovery/previous";
+    case "library_integrity":
+      return { files: 38, scanFailures: 0, issues: [] };
+    case "library_backup":
+      return "D:/Backups/Basis-2026-12-28";
+    case "library_select_backup":
+      return { token: "fixture-backup", path: "D:/Backups/Basis-2026-12-28" };
+    case "library_restore_backup":
+      return payload.confirm
+        ? fixtureRoots[fixtureRoot] + "/.basis-recovery/previous"
+        : null;
+    case "library_rebuild":
+      return null;
+    case "library_recent_roots":
+      return fixtureRoots;
+    case "fields_list":
+      return {};
     case "library_status":
+      return librarySummary();
     case "library_choose_root":
+      if (
+        typeof payload.recent === "string" &&
+        fixtureRoots.includes(payload.recent)
+      ) {
+        fixtureRoot = fixtureRoots.indexOf(payload.recent);
+      }
       return librarySummary();
     case "views_list":
       return {
@@ -289,6 +368,11 @@ export function handleFixtureCommand(
       return null;
     case "query_parse":
       return { kind: "text", value: String(payload.input ?? "") };
+    case "library_discovery":
+      return {
+        tracks: payload.mix === "albums" ? [] : tracks,
+        albums: payload.mix === "albums" ? albums : [],
+      };
     case "library_insights": {
       const history = payload.kind === "history";
       const rankings = payload.kind === "rankings";
@@ -304,6 +388,25 @@ export function handleFixtureCommand(
         : [];
       return {
         cursor: null,
+        summary: rankings
+          ? {
+              plays: 28,
+              skips: 3,
+              seconds: 5040,
+              previousSeconds: 4095,
+              activeDays: 9,
+              discoveries: 4,
+              completeAlbums: 1,
+              genres: [["Indie", 17]],
+              months: [
+                ["2026-01", 6],
+                ["2026-02", 10],
+                ["2026-03", 12],
+              ],
+              hours: [["20", 7]],
+              topTracks: tracks.map((track, i) => ({ track, plays: 10 - i })),
+            }
+          : undefined,
         total: rows.length,
         rows,
         artists: rankings
@@ -335,6 +438,14 @@ export function handleFixtureCommand(
       return searchResults();
     case "album_detail":
       return { album: albums[0], tracks: tracks.slice(0, 3) };
+    case "artist_profile":
+      return {
+        current: { bio: "", photo: null, article: null, credit: null },
+        image: null,
+        revision: null,
+        undo: null,
+        undoImage: null,
+      };
     case "artist_detail":
       return {
         artist: artists[0],
@@ -387,6 +498,26 @@ export function handleFixtureCommand(
           excludedArtists: [],
         },
       };
+    case "player_audio_details":
+      return {
+        device: "Headphones",
+        sampleRate: 48000,
+        channels: 2,
+        speed: 125,
+        equalizer: true,
+        gainDb: -3.5,
+        bypass: false,
+      };
+    case "player_analyze_gain":
+      return {
+        running: payload.action === "start",
+        cancelled: payload.action === "cancel",
+        total: payload.action === "status" ? 0 : 24,
+        processed: payload.action === "status" ? 0 : 9,
+        analyzed: 9,
+        failed: 0,
+        error: false,
+      };
     case "player_sound":
       return {
         settings: payload.settings ?? {
@@ -426,6 +557,12 @@ export function handleFixtureCommand(
         emit("player://state", playerSnapshot),
       );
       return null;
+    case "player_queue_action": {
+      const action = payload.action as { action: string; enabled?: boolean };
+      if (action.action === "autoplay")
+        playerSnapshot = { ...playerSnapshot, autoplay: action.enabled };
+      return playerSnapshot;
+    }
     case "player_set_shuffle":
       playerSnapshot = { ...playerSnapshot, shuffle: Boolean(payload.enabled) };
       return playerSnapshot;
@@ -501,6 +638,39 @@ export function handleFixtureCommand(
       };
     case "lyrics_prefetch":
       return false;
+    case "preview_import":
+      return {
+        token: "fixture",
+        lists: [
+          {
+            name: "Music Library",
+            matched: 3,
+            skipped: 1,
+            sample: tracks.slice(0, 3).map((t) => t.relPath),
+          },
+          {
+            name: "Late Signals",
+            matched: 1,
+            skipped: 0,
+            sample: [tracks[0].relPath],
+          },
+        ],
+      };
+    case "finish_import":
+      return payload.index == null ? null : "fixture-static";
+    case "playlist_copy":
+      return payload.action === "start"
+        ? {
+            id: payload.id,
+            total: 3,
+            done: 3,
+            folder: "E:/Basis - Late Signals",
+            running: false,
+            error: null,
+          }
+        : null;
+    case "playlist_exchange":
+      return null;
     case "playlists_list":
       return {
         playlists: [staticPlaylist, smartPlaylist],
@@ -857,8 +1027,8 @@ function theme(id: string, name: string, appearance: ThemeAppearance) {
 function librarySummary() {
   return {
     libraryId: "00000000-0000-0000-0000-000000000001",
-    rootInstanceHash: "visual-fixture",
-    rootPath: "C:/Basis Visual Fixture",
+    rootInstanceHash: fixtureRoot ? "fixture-" + fixtureRoot : "visual-fixture",
+    rootPath: fixtureRoots[fixtureRoot],
     trackCount: tracks.length,
     status: "ready" as const,
   };

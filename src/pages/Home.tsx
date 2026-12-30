@@ -1,8 +1,11 @@
 import { message } from "../lib/i18n";
 import { tr, viewTitle } from "../lib/i18n";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Discover, mixNames } from "./Discover";
+import type { Mix } from "../lib/bindings";
 import { AlbumGrid } from "../components/library/AlbumGrid";
+import { RecentFolders } from "../components/library/RecentFolders";
 import { TrackList } from "../components/library/TrackList";
 import { PlaylistPicker } from "../components/playlists/PlaylistPicker";
 import { usePlayer } from "../components/player/PlayerContext";
@@ -18,9 +21,12 @@ const HOME_SECTION_IDS = [
 ];
 
 export function Home() {
-  const { library, views, chooseLibrary, choosingLibrary } =
+  const { library, views, chooseLibrary, choosingLibrary, recentLibraries } =
     useLibraryContext();
   const [revision, setRevision] = useState(0);
+  const [params, setParams] = useSearchParams();
+  const mix = params.get("mix") as Mix | null;
+  const selected = mix && Object.hasOwn(mixNames, mix) ? mix : null;
 
   useEffect(() => {
     const refresh = () => setRevision((value) => value + 1);
@@ -33,10 +39,12 @@ export function Home() {
     return (
       <section className="page quiet-state">
         <p className="page-kicker">{tr("Home")}</p>
-        <h1>{tr("Your library starts with a folder.")}</h1>
-        <p>
-          {tr("Basis indexes music in place and never reorganizes your files.")}
-        </p>
+        <h1>
+          {recentLibraries?.length
+            ? tr("Music folder unavailable")
+            : tr("Your library starts with a folder.")}
+        </h1>
+        <RecentFolders />
         <button
           type="button"
           disabled={choosingLibrary}
@@ -57,13 +65,31 @@ export function Home() {
       <h1 id="home-title" className="sr-only">
         {tr("Home")}
       </h1>
-      {sections.map((view) => (
-        <HomeSection
-          key={library.rootInstanceHash + view.id}
-          view={view}
-          revision={revision}
-        />
-      ))}
+      <nav className="mix-nav" aria-label={tr("Discover")}>
+        <button aria-pressed={!selected} onClick={() => setParams({})}>
+          {tr("Overview")}
+        </button>
+        {(Object.keys(mixNames) as Mix[]).map((key) => (
+          <button
+            key={key}
+            aria-pressed={selected === key}
+            onClick={() => setParams({ mix: key })}
+          >
+            {mixNames[key]}
+          </button>
+        ))}
+      </nav>
+      {selected ? (
+        <Discover key={library.rootInstanceHash + selected} mix={selected} />
+      ) : (
+        sections.map((view) => (
+          <HomeSection
+            key={library.rootInstanceHash + view.id}
+            view={view}
+            revision={revision}
+          />
+        ))
+      )}
     </section>
   );
 }

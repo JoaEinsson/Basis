@@ -36,6 +36,7 @@ pub async fn lyrics_resolve(
             .into_iter()
             .next()
             .ok_or_else(|| "Track is no longer in the local index".to_owned())?;
+        library.check_drive()?;
         service.resolve_visible(&library.root, &track, allow_network, request)
     })
     .await
@@ -96,6 +97,7 @@ pub async fn lyrics_choose_candidate(
             .into_iter()
             .next()
             .ok_or_else(|| "Track is no longer in the local index".to_owned())?;
+        library.check_drive()?;
         service.choose_candidate(&library.root, &track, candidate_id)
     })
     .await
@@ -121,6 +123,7 @@ pub async fn lyrics_set_offset(
             .into_iter()
             .next()
             .ok_or_else(|| "Track is no longer in the local index".to_owned())?;
+        library.check_drive()?;
         service.set_offset(&library.root, &track, offset_ms)
     })
     .await
@@ -145,6 +148,7 @@ pub async fn lyrics_clear_selection(
             .into_iter()
             .next()
             .ok_or_else(|| "Track is no longer in the local index".to_owned())?;
+        library.check_drive()?;
         service.clear_selection(&library.root, &track)
     })
     .await

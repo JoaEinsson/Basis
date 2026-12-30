@@ -125,14 +125,27 @@ pub enum ReplayGainMode {
 
 /// ReplayGain values parsed from a track's metadata.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ReplayGainInfo {
-    track_gain_db: Option<f32>,
-    track_peak: Option<f32>,
-    album_gain_db: Option<f32>,
-    album_peak: Option<f32>,
+pub struct ReplayGainInfo {
+    pub track_gain_db: Option<f32>,
+    pub track_peak: Option<f32>,
+    pub album_gain_db: Option<f32>,
+    pub album_peak: Option<f32>,
 }
 
 impl ReplayGainInfo {
+    pub(crate) fn supplemented(mut self, local: Self) -> Self {
+        self.track_gain_db = self
+            .track_gain_db
+            .filter(|v| v.is_finite() && v.abs() <= 60.)
+            .or(local.track_gain_db);
+        self.album_gain_db = self
+            .album_gain_db
+            .filter(|v| v.is_finite() && v.abs() <= 60.)
+            .or(local.album_gain_db);
+        self.track_peak = self.track_peak.or(local.track_peak);
+        self.album_peak = self.album_peak.or(local.album_peak);
+        self
+    }
     /// Linear gain for `mode`, falling back to the other scope's tags and clamped
     /// against the peak so amplification can't clip. 1.0 when untagged.
     pub fn linear_gain(&self, mode: ReplayGainMode) -> f32 {
@@ -158,7 +171,184 @@ impl ReplayGainInfo {
     }
 }
 
+mod lossless;
+
+enum Source {
+    Standard(Box<Standard>),
+    Lossless(Box<lossless::Stream>),
+}
+
 pub(crate) struct VoxDecoder {
+    source: Source,
+    pub measured: ReplayGainInfo,
+    pub range: Option<(u32, Option<u32>)>,
+    offset: u64,
+    discard: u64,
+    emitted: u64,
+    boundary: Vec<f32>,
+    pub info: AudioInfo,
+}
+
+impl VoxDecoder {
+    pub fn open_range(path: &str, range: Option<(u32, Option<u32>)>) -> Result<Self> {
+        let mut d = Self::open(path)?;
+        if let Some((start, end)) = range {
+            let frames = |t: u32| (u64::from(t) * u64::from(d.info.sample_rate) + 500) / 1000;
+            let offset = frames(start);
+            let end = end.map(frames).or(d.info.n_frames);
+            if end.is_some_and(|n| n <= offset) || d.info.n_frames.is_some_and(|n| offset >= n) {
+                return Err(VoxError::Seek("Invalid chapter bounds".into()));
+            }
+            d.range = range;
+            d.offset = offset;
+            d.info.n_frames = end.map(|n| n - offset);
+            if offset != 0 {
+                d.seek(0.)?;
+            }
+        }
+        Ok(d)
+    }
+    pub fn open(path: &str) -> Result<Self> {
+        let ext = std::path::Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default();
+        if ext.eq_ignore_ascii_case("wv") || ext.eq_ignore_ascii_case("ape") {
+            let (stream, info) = lossless::Stream::open(path, ext.eq_ignore_ascii_case("wv"))?;
+            return Ok(Self {
+                measured: ReplayGainInfo::default(),
+                range: None,
+                offset: 0,
+                discard: 0,
+                emitted: 0,
+                boundary: Vec::new(),
+                source: Source::Lossless(Box::new(stream)),
+                info,
+            });
+        }
+        let decoder = Standard::open(path)?;
+        Ok(Self {
+            info: decoder.info.clone(),
+            range: None,
+            offset: 0,
+            discard: 0,
+            emitted: 0,
+            boundary: Vec::new(),
+            measured: ReplayGainInfo::default(),
+            source: Source::Standard(Box::new(decoder)),
+        })
+    }
+    pub fn path(&self) -> &str {
+        match &self.source {
+            Source::Standard(d) => d.path(),
+            Source::Lossless(d) => &d.path,
+        }
+    }
+    pub fn playable_duration(&self) -> Option<f64> {
+        Some(self.info.n_frames? as f64 / self.info.sample_rate as f64)
+    }
+    pub fn duration_estimated(&self) -> bool {
+        self.range.is_none() && matches!(&self.source,Source::Standard(d) if d.duration_estimated())
+    }
+    pub fn frames_emitted(&self) -> u64 {
+        if self.range.is_some() {
+            return self.emitted;
+        }
+        match &self.source {
+            Source::Standard(d) => d.frames_emitted(),
+            Source::Lossless(d) => d.position,
+        }
+    }
+    pub fn seek_preroll_frames(&self) -> u64 {
+        match &self.source {
+            Source::Standard(d) => d.seek_preroll_frames(),
+            Source::Lossless(_) => 0,
+        }
+    }
+    pub fn next_packet(&mut self) -> Result<Option<&[f32]>> {
+        let channels = self.info.channels.max(1);
+        let remaining = if self.range.is_some() {
+            self.info
+                .n_frames
+                .unwrap_or(u64::MAX)
+                .saturating_sub(self.emitted)
+        } else {
+            u64::MAX
+        };
+        if remaining == 0 {
+            return Ok(None);
+        }
+        // Consume whole packets without allocating. Keep the exact suffix of
+        // the packet that straddles the start, and trim at the exclusive end.
+        while self.discard > 0 {
+            let Some(buf) = (match &mut self.source {
+                Source::Standard(d) => d.next_packet(),
+                Source::Lossless(d) => d.next_packet(),
+            })?
+            else {
+                return Ok(None);
+            };
+            let frames = (buf.len() / channels) as u64;
+            if frames <= self.discard {
+                self.discard -= frames;
+                continue;
+            }
+            let start = self.discard as usize * channels;
+            let count = (frames - self.discard).min(remaining);
+            self.discard = 0;
+            self.emitted += count;
+            self.boundary.clear();
+            self.boundary
+                .extend_from_slice(&buf[start..start + count as usize * channels]);
+            return Ok(Some(&self.boundary));
+        }
+        let Some(buf) = (match &mut self.source {
+            Source::Standard(d) => d.next_packet(),
+            Source::Lossless(d) => d.next_packet(),
+        })?
+        else {
+            return Ok(None);
+        };
+        let count = ((buf.len() / channels) as u64).min(remaining);
+        self.emitted += count;
+        Ok(Some(&buf[..count as usize * channels]))
+    }
+    pub fn skip_samples(&mut self, frames: u64) -> Result<u64> {
+        match &mut self.source {
+            Source::Standard(d) => d.skip_samples(frames),
+            Source::Lossless(d) => d.skip(frames),
+        }
+    }
+    pub fn seek(&mut self, seconds: f64) -> Result<SeekLanding> {
+        if self.range.is_none() {
+            return match &mut self.source {
+                Source::Standard(d) => d.seek(seconds),
+                Source::Lossless(d) => d.seek(seconds),
+            };
+        }
+        let rate = self.info.sample_rate as f64;
+        let frame = (seconds * rate).round() as u64;
+        let target = self.offset.saturating_add(frame);
+        let actual = match &mut self.source {
+            Source::Lossless(d) => d.seek(target as f64 / rate)?.secs,
+            Source::Standard(d) => {
+                // Seek before the requested sample to warm the lossy decoder.
+                let seek = d.seek((target as f64 / rate - 0.25).max(0.))?;
+                if (seek.secs * rate).round() as u64 > target {
+                    d.reopen()?;
+                    0.
+                } else {
+                    seek.secs
+                }
+            }
+        };
+        self.discard = target.saturating_sub((actual * rate).round() as u64);
+        self.emitted = frame;
+        Ok(SeekLanding::linear(frame as f64 / rate))
+    }
+}
+
+struct Standard {
     path: String,
     format: Box<dyn FormatReader>,
     decoder: Box<dyn SymphoniaDecoder>,
@@ -184,7 +374,7 @@ enum Recovery {
     Eof,
 }
 
-impl VoxDecoder {
+impl Standard {
     pub fn open(path: &str) -> Result<Self> {
         let mut format = open_format_reader(path)
             .map_err(|e| VoxError::Decoder(format!("Format reader error: {}", e)))?;
@@ -276,7 +466,7 @@ impl VoxDecoder {
         let duration_estimated =
             decoder_params.codec == CODEC_ID_MP3 && mp3_duration_is_estimated(path);
 
-        Ok(VoxDecoder {
+        Ok(Self {
             path: path.to_string(),
             format,
             decoder,
@@ -301,11 +491,6 @@ impl VoxDecoder {
 
     pub fn path(&self) -> &str {
         &self.path
-    }
-
-    pub fn playable_duration(&self) -> Option<f64> {
-        let frames = self.info.n_frames?;
-        Some(frames as f64 / self.info.sample_rate as f64)
     }
 
     /// Whether the reported duration is an estimate a scan should refine.
@@ -544,9 +729,13 @@ fn read_replaygain(format: &mut dyn FormatReader, track_id: u32) -> ReplayGainIn
 
     for tag in revision.media.tags.iter().chain(track_tags) {
         match &tag.std {
-            Some(StandardTag::ReplayGainTrackGain(v)) => rg.track_gain_db = parse_rg(v),
+            Some(StandardTag::ReplayGainTrackGain(v)) => {
+                rg.track_gain_db = parse_rg(v).filter(|v| v.abs() <= 60.)
+            }
             Some(StandardTag::ReplayGainTrackPeak(v)) => rg.track_peak = parse_rg(v),
-            Some(StandardTag::ReplayGainAlbumGain(v)) => rg.album_gain_db = parse_rg(v),
+            Some(StandardTag::ReplayGainAlbumGain(v)) => {
+                rg.album_gain_db = parse_rg(v).filter(|v| v.abs() <= 60.)
+            }
             Some(StandardTag::ReplayGainAlbumPeak(v)) => rg.album_peak = parse_rg(v),
             _ => {}
         }
@@ -560,8 +749,9 @@ fn parse_rg(value: &str) -> Option<f32> {
         .trim()
         .trim_end_matches(|c: char| c.is_alphabetic())
         .trim()
-        .parse()
+        .parse::<f32>()
         .ok()
+        .filter(|v| v.is_finite())
 }
 
 /// True when the first frame carries no Xing/Info/VBRI header (those give an

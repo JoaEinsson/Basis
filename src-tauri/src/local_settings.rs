@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -33,6 +34,9 @@ pub const LYRICS_CACHE_BYTES_LIMIT: u32 = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Deserialize, Serialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatePolicy {
+    #[serde(default)]
+    #[specta(optional)]
+    pub package_managed: bool,
     pub automatic_checks_enabled: bool,
     pub last_check_at: Option<String>,
     pub automatic_check_due: bool,
@@ -49,6 +53,8 @@ pub struct UpdateCheckPermit {
 struct LocalSettings {
     schema_version: u32,
     recent_roots: Vec<String>,
+    #[serde(default)]
+    recent_library_ids: BTreeMap<String, Uuid>,
     #[serde(default)]
     device_id: Option<Uuid>,
     #[serde(default = "automatic_checks_default")]
@@ -142,28 +148,53 @@ fn read_device_identity(path: &Path) -> Result<Uuid, String> {
     Ok(identity.device_id)
 }
 
-pub fn remember_library_root(app_data_dir: &Path, root: &Path) -> Result<(), String> {
+pub fn remember_library_root(app_data_dir: &Path, root: &Path, id: Uuid) -> Result<(), String> {
     let root = root
         .to_str()
         .ok_or_else(|| "Library root must be valid UTF-8".to_owned())?
         .to_owned();
     let _guard = lock_settings()?;
     let mut settings = read_settings(app_data_dir)?;
+    if settings.recent_roots.first() == Some(&root)
+        && settings.recent_library_ids.get(&root) == Some(&id)
+    {
+        return Ok(());
+    }
+    settings.recent_library_ids.insert(root.clone(), id);
     settings.recent_roots.retain(|candidate| candidate != &root);
     settings.recent_roots.insert(0, root);
     settings.recent_roots.truncate(MAX_RECENT_ROOTS);
+    settings
+        .recent_library_ids
+        .retain(|path, _| settings.recent_roots.contains(path));
     write_bounded_json(&settings_path(app_data_dir), &settings, SETTINGS_FILE_LIMIT)
 }
 
-pub fn recent_library_roots(app_data_dir: &Path) -> Result<Vec<PathBuf>, String> {
-    Ok(read_settings(app_data_dir)?
+pub fn recent_library_roots(app_data_dir: &Path) -> Result<Vec<(String, Option<Uuid>)>, String> {
+    let settings = read_settings(app_data_dir)?;
+    Ok(settings
         .recent_roots
         .into_iter()
-        .map(PathBuf::from)
+        .map(|path| {
+            let id = settings.recent_library_ids.get(&path).copied();
+            (path, id)
+        })
         .collect())
 }
 
+pub const PACKAGE_MANAGED: bool = cfg!(all(target_os = "linux", feature = "flatpak"));
+fn package_policy() -> UpdatePolicy {
+    UpdatePolicy {
+        package_managed: true,
+        automatic_checks_enabled: false,
+        automatic_check_due: false,
+        last_check_at: None,
+    }
+}
 pub fn update_policy(app_data_dir: &Path) -> Result<UpdatePolicy, String> {
+    if PACKAGE_MANAGED {
+        return Ok(package_policy());
+    }
     policy_from_settings(&read_settings(app_data_dir)?, OffsetDateTime::now_utc())
 }
 
@@ -171,6 +202,9 @@ pub fn set_automatic_update_checks(
     app_data_dir: &Path,
     enabled: bool,
 ) -> Result<UpdatePolicy, String> {
+    if PACKAGE_MANAGED {
+        return Ok(package_policy());
+    }
     let _guard = lock_settings()?;
     let mut settings = read_settings(app_data_dir)?;
     settings.automatic_update_checks = enabled;
@@ -179,6 +213,12 @@ pub fn set_automatic_update_checks(
 }
 
 pub fn begin_update_check(app_data_dir: &Path, manual: bool) -> Result<UpdateCheckPermit, String> {
+    if PACKAGE_MANAGED {
+        return Ok(UpdateCheckPermit {
+            allowed: false,
+            policy: package_policy(),
+        });
+    }
     let _guard = lock_settings()?;
     let mut settings = read_settings(app_data_dir)?;
     let now = OffsetDateTime::now_utc();
@@ -247,6 +287,7 @@ fn policy_from_settings(
         .map(|last| now - last >= UPDATE_CHECK_INTERVAL)
         .unwrap_or(true);
     Ok(UpdatePolicy {
+        package_managed: false,
         automatic_checks_enabled: settings.automatic_update_checks,
         last_check_at: settings.last_update_check.clone(),
         automatic_check_due,
@@ -263,6 +304,7 @@ fn read_settings(app_data_dir: &Path) -> Result<LocalSettings, String> {
         return Ok(LocalSettings {
             schema_version: SETTINGS_SCHEMA_VERSION,
             recent_roots: Vec::new(),
+            recent_library_ids: BTreeMap::new(),
             device_id: None,
             automatic_update_checks: automatic_checks_default(),
             last_update_check: None,
@@ -323,13 +365,30 @@ mod tests {
         let app_data =
             std::env::temp_dir().join(format!("basis-settings-{}", uuid::Uuid::new_v4()));
         for index in 0..(MAX_RECENT_ROOTS + 2) {
-            remember_library_root(&app_data, &app_data.join(format!("library-{index}"))).unwrap();
+            remember_library_root(
+                &app_data,
+                &app_data.join(format!("library-{index}")),
+                uuid::Uuid::new_v4(),
+            )
+            .unwrap();
         }
         let roots = recent_library_roots(&app_data).unwrap();
         assert_eq!(roots.len(), MAX_RECENT_ROOTS);
-        assert!(roots[0].ends_with("library-11"));
-        remember_library_root(&app_data, &app_data.join("library-5")).unwrap();
-        assert!(recent_library_roots(&app_data).unwrap()[0].ends_with("library-5"));
+        assert!(roots[0].0.ends_with("library-11"));
+        let path = app_data.join("library-5");
+        let id = uuid::Uuid::new_v4();
+        remember_library_root(&app_data, &path, id).unwrap();
+        assert_eq!(
+            recent_library_roots(&app_data).unwrap()[0],
+            (path.to_str().unwrap().to_owned(), Some(id))
+        );
+        assert_eq!(
+            super::read_settings(&app_data)
+                .unwrap()
+                .recent_library_ids
+                .len(),
+            MAX_RECENT_ROOTS
+        );
         let first_device = device_id(&app_data).unwrap();
         assert_eq!(device_id(&app_data).unwrap(), first_device);
         fs::remove_dir_all(app_data).unwrap();

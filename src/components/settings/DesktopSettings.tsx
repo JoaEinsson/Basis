@@ -6,6 +6,7 @@ import { Button, Toggle, TextInput } from "../ui";
 import { fileRegistration, startupRegistration } from "../../lib/tauri";
 import type { FileRegistration, ShortcutAction } from "../../lib/types";
 import { useDesktop } from "../desktop/DesktopContext";
+import { GlobalShortcuts } from "./GlobalShortcuts";
 import {
   DEFAULT_SHORTCUTS,
   displayChord,
@@ -231,6 +232,7 @@ export function DesktopSettings() {
           </div>
         ))}
       </div>
+      <GlobalShortcuts local={prefs.shortcuts} />
       {(error || desktop.error) && (
         <p className="inline-error" role="alert">
           {error ?? desktop.error}

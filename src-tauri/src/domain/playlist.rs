@@ -7,7 +7,7 @@ use crate::portable::paths::normalize_relative_path;
 use super::query::{validate_expr, Expr, QuerySort, TrackDto};
 
 pub const PLAYLIST_SCHEMA_VERSION: u32 = 1;
-const MAX_PLAYLIST_ITEMS: usize = 50_000;
+pub(crate) const MAX_PLAYLIST_ITEMS: usize = 50_000;
 const MAX_PLAYLIST_NAME_BYTES: usize = 16 * 1024;
 const MAX_HINT_BYTES: usize = 16 * 1024;
 
@@ -58,6 +58,9 @@ pub struct StaticPlaylistItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub cue_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub cue_end_ms: Option<u32>,
     pub path: String,
     pub hint: TrackHint,
 }
@@ -189,9 +192,33 @@ impl Playlist {
                         "A static playlist may contain at most {MAX_PLAYLIST_ITEMS} items"
                     ));
                 }
-                for item in items {
+                let mut offsets =
+                    std::collections::HashMap::<String, std::collections::BTreeSet<u32>>::new();
+                for item in items.iter_mut() {
                     item.path = normalize_relative_path(&item.path)?;
                     item.hint.validate()?;
+                    if let Some(start) = item.cue_ms {
+                        if item.cue_end_ms.is_some_and(|end| end <= start) {
+                            return Err("Invalid CUE bounds".into());
+                        }
+                        offsets.entry(item.path.clone()).or_default().insert(start);
+                    } else if item.cue_end_ms.is_some() {
+                        return Err("Missing CUE start".into());
+                    }
+                }
+                // Materialize ends before the playlist can be reordered or trimmed.
+                for item in items {
+                    if let Some(start) = item.cue_ms {
+                        if item.cue_end_ms.is_none() {
+                            item.cue_end_ms = offsets[&item.path]
+                                .range((
+                                    std::ops::Bound::Excluded(start),
+                                    std::ops::Bound::Unbounded,
+                                ))
+                                .next()
+                                .copied();
+                        }
+                    }
                 }
             }
             Self::Smart { query, sort, .. } => {

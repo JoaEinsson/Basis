@@ -2,6 +2,22 @@ use std::path::{Component, Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
 
+// SQLite adds -wal/-shm suffixes and tempfile creates a sibling before
+// replacement. Leave room for both. Canonicalize only the existing parent
+// so the target can be new and a final symlink is never followed here.
+#[cfg(windows)]
+pub(crate) fn windows_write_path(path: &Path) -> Result<PathBuf, String> {
+    if path.as_os_str().len() < 240 {
+        return Ok(path.to_owned());
+    }
+    let name = path.file_name().ok_or("Missing file name")?;
+    let parent = path.parent().ok_or("Missing parent directory")?;
+    parent
+        .canonicalize()
+        .map(|dir| dir.join(name))
+        .map_err(|error| format!("Could not resolve {}: {error}", parent.display()))
+}
+
 pub fn normalize_relative_path(candidate: &str) -> Result<String, String> {
     if candidate.is_empty() {
         return Err("Portable paths must not be empty".to_owned());

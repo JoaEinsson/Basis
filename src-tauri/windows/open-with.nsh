@@ -18,6 +18,10 @@
   !insertmacro BasisAudioExtension ${ACTION} oga
   !insertmacro BasisAudioExtension ${ACTION} opus
   !insertmacro BasisAudioExtension ${ACTION} wav
+  !insertmacro BasisAudioExtension ${ACTION} aif
+  !insertmacro BasisAudioExtension ${ACTION} aiff
+  !insertmacro BasisAudioExtension ${ACTION} wv
+  !insertmacro BasisAudioExtension ${ACTION} ape
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 

@@ -7,15 +7,25 @@ import { Dialog, DialogActions } from "../ui";
 
 type PlaylistPickerProps = {
   tracks: TrackDto[];
+  chapters?: (import("../../lib/bindings").Chapter | null)[];
   onClose: () => void;
   createOnly?: boolean;
 };
 
 export function PlaylistPicker({
   tracks,
+  chapters,
   onClose,
   createOnly = false,
 }: PlaylistPickerProps) {
+  const entries = () =>
+    tracks.map((track, index) => {
+      const chapter = chapters?.[index];
+      const item = itemFromTrack(track);
+      return chapter
+        ? { ...item, cue_ms: chapter.startMs, cue_end_ms: chapter.endMs }
+        : item;
+    });
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [name, setName] = useState("");
   const [loading, setLoading] = useState(true);
@@ -56,7 +66,7 @@ export function PlaylistPicker({
     try {
       await updatePlaylist({
         ...playlist,
-        items: [...playlist.items, ...tracks.map(itemFromTrack)],
+        items: [...playlist.items, ...entries()],
       });
       onClose();
     } catch (cause) {
@@ -79,7 +89,7 @@ export function PlaylistPicker({
       await createPlaylist({
         type: "static",
         name: trimmed,
-        items: tracks.map(itemFromTrack),
+        items: entries(),
       });
       window.dispatchEvent(new Event("basis:playlists-changed"));
       onClose();

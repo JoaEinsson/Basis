@@ -17,7 +17,7 @@ import {
   X,
   Minus,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArtworkPlaceholder } from "../library/ArtworkPlaceholder";
 import { displayTrackTitle, formatDuration } from "../library/format";
@@ -382,6 +382,7 @@ export function CurrentTrackMenu() {
   );
 }
 export function DesktopOverlays() {
+  const cancelReview = useRef<HTMLButtonElement>(null);
   const desktop = useDesktop();
   const player = usePlayer();
   const navigate = useNavigate();
@@ -480,61 +481,80 @@ export function DesktopOverlays() {
           </DialogActions>
         </Dialog>
       )}
-      {r && (
+      {r?.limitExceeded ? (
         <Dialog
           ariaLabel={tr("Open audio files")}
           onClose={() => void desktop.dismissFiles()}
         >
           <h2>{tr("Open audio files")}</h2>
-          <div className="desktop-file-review">
-            {r.tracks.map((t, i) => (
-              <p key={`${t.id}-${i}`}>
-                {displayTrackTitle(t.title, t.relPath)}{" "}
-                <small>{t.artist}</small>
-              </p>
-            ))}
-            {r.unavailable.length > 0 && (
-              <>
-                <h3>{tr("Unavailable in this library")}</h3>
-                <p>
-                  {tr(
-                    "Choose their music folder, then refresh after indexing.",
-                  )}
-                </p>
-                {r.unavailable.map((p, i) => (
-                  <p key={i}>{p}</p>
-                ))}
-              </>
-            )}
-          </div>
+          <p role="alert">{tr("Select up to 200 tracks at a time.")}</p>
           <DialogActions>
             <Button onClick={() => void desktop.dismissFiles()}>
               {tr("Cancel")}
             </Button>
-            <Button
-              disabled={library.choosingLibrary}
-              onClick={() => void library.chooseLibrary()}
-            >
-              {tr("Choose music folder…")}
-            </Button>
-            <Button onClick={() => void desktop.refreshFiles()}>
-              {tr("Refresh")}
-            </Button>
-            <Button
-              disabled={!r.tracks.length}
-              onClick={() => void play("append")}
-            >
-              {tr("Add to queue")}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={!r.tracks.length}
-              onClick={() => void play("replace")}
-            >
-              {tr("Play")}
+            <Button variant="primary" onClick={() => void desktop.openFiles()}>
+              {tr("Open files…")}
             </Button>
           </DialogActions>
         </Dialog>
+      ) : (
+        r && (
+          <Dialog
+            ariaLabel={tr("Open audio files")}
+            initialFocusRef={cancelReview}
+            onClose={() => void desktop.dismissFiles()}
+          >
+            <h2>{tr("Open audio files")}</h2>
+            <div className="desktop-file-review">
+              {r.tracks.map((t, i) => (
+                <p key={`${t.id}-${i}`}>
+                  {displayTrackTitle(t.title, t.relPath)}{" "}
+                  <small>{t.artist}</small>
+                </p>
+              ))}
+              {r.unavailable.length > 0 && (
+                <>
+                  <h3>{tr("Unavailable in this library")}</h3>
+                  <div className="desktop-file-recovery">
+                    <Button
+                      disabled={library.choosingLibrary}
+                      onClick={() => void library.chooseLibrary()}
+                    >
+                      {tr("Choose music folder…")}
+                    </Button>
+                    <Button onClick={() => void desktop.refreshFiles()}>
+                      {tr("Refresh")}
+                    </Button>
+                  </div>
+                  {r.unavailable.map((p, i) => (
+                    <p key={i}>{p}</p>
+                  ))}
+                </>
+              )}
+            </div>
+            <DialogActions>
+              <Button
+                ref={cancelReview}
+                onClick={() => void desktop.dismissFiles()}
+              >
+                {tr("Cancel")}
+              </Button>
+              <Button
+                disabled={!r.tracks.length}
+                onClick={() => void play("append")}
+              >
+                {tr("Add to queue")}
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!r.tracks.length}
+                onClick={() => void play("replace")}
+              >
+                {tr("Play")}
+              </Button>
+            </DialogActions>
+          </Dialog>
+        )
       )}
     </>
   );

@@ -1,5 +1,5 @@
 import { FolderOpen, Pencil, Play } from "lucide-react";
-import { tr, locale } from "../lib/i18n";
+import { tr, locale, message } from "../lib/i18n";
 import { openEditor } from "../lib/metadata";
 import { revealTrack } from "../lib/tauri";
 import { useEffect, useState } from "react";
@@ -44,6 +44,24 @@ const empty: Record<InsightTab | "history", string> = {
   metadata: tr("No missing fields or numbering conflicts."),
 };
 const periods = [7, 30, 90, 365, 0];
+
+export function calendarRange(value: string | null, now: Date) {
+  const match = /^(\d{4})(?:-(0[1-9]|1[0-2]))?$/.exec(value ?? "");
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = match[2] ? Number(match[2]) - 1 : null;
+  if (year < 1970 || year > now.getFullYear()) return null;
+  const from = new Date(year, month ?? 0, 1).getTime();
+  const until = new Date(year, month === null ? 12 : month + 1, 1).getTime();
+  return { year, month, from, until };
+}
+function periodKey(year: number, month: number | null) {
+  return (
+    String(year) +
+    (month === null ? "" : "-" + String(month + 1).padStart(2, "0"))
+  );
+}
+const monthName = new Intl.DateTimeFormat(locale, { month: "long" });
 
 function Rankings({
   items,
@@ -137,7 +155,24 @@ export function Insights() {
   } | null>(null);
   const [error, setError] = useState(false);
   const libraryKey = library?.rootInstanceHash;
-  const key = JSON.stringify([libraryKey, kind, days, page]);
+  const today = new Date();
+  const period =
+    kind === "rankings" ? calendarRange(params.get("period"), today) : null;
+  const from = period?.from ?? (days ? until - days * 86400000 : null);
+  const end = period?.until ?? until;
+  const key = JSON.stringify([
+    libraryKey,
+    kind,
+    days,
+    page,
+    period?.from,
+    period?.until,
+  ]);
+  const changeCalendar = (year: number, month: number | null) =>
+    setParams(
+      { tab: "rankings", period: periodKey(year, month) },
+      { replace: true },
+    );
   const report = result?.key === key ? result.data : null;
   useEffect(() => {
     const refresh = (event: Event) => {
@@ -154,13 +189,7 @@ export function Insights() {
     if (!libraryKey) return;
     let current = true;
     setError(false);
-    void getLibraryReport(
-      kind,
-      days ? until - days * 86400000 : null,
-      until,
-      page,
-      cursor,
-    )
+    void getLibraryReport(kind, from, end, page, cursor)
       .then((data) => {
         if (current) setResult({ key, data });
       })
@@ -170,7 +199,7 @@ export function Insights() {
     return () => {
       current = false;
     };
-  }, [libraryKey, kind, page, until, days, key, cursor, retry]);
+  }, [libraryKey, kind, page, from, end, key, cursor, retry, refreshTime]);
   function change(next: InsightTab | "history", range = days, offset = 0) {
     document.querySelector(".main-canvas")?.scrollTo?.(0, 0);
     const nextCursors =
@@ -208,17 +237,68 @@ export function Insights() {
           )}
         </h1>
         {timed && (
-          <select
-            aria-label={tr("Period")}
-            value={days}
-            onChange={(e) => change(kind, Number(e.target.value))}
-          >
-            {periods.map((d) => (
-              <option key={d} value={d}>
-                {d ? tr("Last ") + d + " " + tr("days") : tr("All time")}
-              </option>
-            ))}
-          </select>
+          <div className="period-controls">
+            <select
+              aria-label={tr("Period")}
+              value={period ? (period.month === null ? "year" : "month") : days}
+              onChange={(e) => {
+                const choice = e.target.value;
+                if (choice === "year" || choice === "month")
+                  changeCalendar(
+                    period?.year ?? today.getFullYear(),
+                    choice === "year" ? null : today.getMonth(),
+                  );
+                else change(kind, Number(choice));
+              }}
+            >
+              {periods.map((d) => (
+                <option key={d} value={d}>
+                  {d ? tr("Last ") + d + " " + tr("days") : tr("All time")}
+                </option>
+              ))}
+              {kind === "rankings" && (
+                <>
+                  <option value="month">{tr("Monthly")}</option>
+                  <option value="year">{tr("Year in review")}</option>
+                </>
+              )}
+            </select>
+            {period && (
+              <>
+                {period.month !== null && (
+                  <select
+                    aria-label={tr("Month")}
+                    value={period.month}
+                    onChange={(e) =>
+                      changeCalendar(period.year, Number(e.target.value))
+                    }
+                  >
+                    {Array.from({ length: 12 }, (_, i) => (
+                      <option key={i} value={i}>
+                        {monthName.format(new Date(2020, i, 1))}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <select
+                  aria-label={tr("Year")}
+                  value={period.year}
+                  onChange={(e) =>
+                    changeCalendar(Number(e.target.value), period.month)
+                  }
+                >
+                  {Array.from(
+                    { length: today.getFullYear() - 1969 },
+                    (_, i) => today.getFullYear() - i,
+                  ).map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+          </div>
         )}
       </header>
       {kind !== "history" && (
@@ -254,6 +334,9 @@ export function Insights() {
         report.summary?.plays ||
         report.summary?.skips ? (
           <>
+            {period && report.summary && (
+              <Recap period={period} data={report.summary} />
+            )}
             {report.summary && <ListeningTotals data={report.summary} />}
             <div className="insight-ranks">
               <Rankings items={report.artists} kind="artists" />
@@ -387,6 +470,74 @@ export function Insights() {
         </>
       )}
     </article>
+  );
+}
+
+function Recap({
+  period,
+  data,
+}: {
+  period: NonNullable<ReturnType<typeof calendarRange>>;
+  data: NonNullable<LibraryReport["summary"]>;
+}) {
+  const player = usePlayer();
+  const top = data.topTracks;
+  const first = top[0]?.track;
+  const caption =
+    period.month === null
+      ? String(period.year)
+      : new Intl.DateTimeFormat(locale, {
+          month: "long",
+          year: "numeric",
+        }).format(new Date(period.from));
+  return (
+    <section aria-label={tr("Top tracks")} className="recap">
+      <div className="recap-cover">
+        {first && (
+          <ArtworkPlaceholder
+            title={displayTrackTitle(first.title, first.relPath)}
+            artworkKey={first.artworkKey}
+            seed={first.id}
+            className="album-artwork"
+          />
+        )}
+        <div>
+          <h2>{caption}</h2>
+          <span>
+            {message(
+              data.activeDays === 1
+                ? "{0} day of listening"
+                : "{0} days of listening",
+              data.activeDays,
+            )}
+          </span>
+        </div>
+      </div>
+      {!!top.length && (
+        <div>
+          <h2>{tr("Top tracks")}</h2>
+          {top.map(({ track, plays }, index) => (
+            <button
+              className="insight-rank"
+              key={track.id}
+              onClick={() =>
+                void player.playCollection(
+                  top.map((t) => t.track.id),
+                  track.id,
+                )
+              }
+            >
+              <span>{index + 1}</span>
+              <span className="entity-title">
+                {displayTrackTitle(track.title, track.relPath)}
+                {track.artist && <small> · {track.artist}</small>}
+              </span>
+              <strong>{plays}</strong>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -1,4 +1,8 @@
-import { RefreshCw } from "lucide-react";
+import { LibraryData } from "../components/settings/LibraryData";
+import {
+  RecentFolders,
+  displayPath,
+} from "../components/library/RecentFolders";
 import { message } from "../lib/i18n";
 import { tr, viewTitle } from "../lib/i18n";
 import { AudioSettings } from "../components/settings/AudioSettings";
@@ -17,12 +21,7 @@ import {
   type NavigationItem,
 } from "../components/shell/LibraryContext";
 import { Button, Dialog, DialogActions, Toggle } from "../components/ui";
-import {
-  rebuildLibrary,
-  deleteView,
-  saveView,
-  setPinnedViews,
-} from "../lib/tauri";
+import { deleteView, saveView, setPinnedViews } from "../lib/tauri";
 import type { ViewDefinition } from "../lib/types";
 
 const sections = [
@@ -36,12 +35,6 @@ const sections = [
   "Updates",
 ];
 
-function displayPath(path: string) {
-  return path
-    .replace(/^\\\\\?\\UNC\\/i, "\\\\")
-    .replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, "");
-}
-
 export function Settings() {
   const [params, setParams] = useSearchParams();
   const current =
@@ -50,7 +43,6 @@ export function Settings() {
   const {
     library,
     scan,
-    libraryError,
     views,
     pinned: pinnedIds,
     viewWarnings,
@@ -189,31 +181,6 @@ export function Settings() {
                     ? tr("Change folder…")
                     : tr("Add folder…")}
               </Button>
-              {library && (
-                <Button
-                  disabled={
-                    busy || library.status === "scanning" || choosingLibrary
-                  }
-                  onClick={async () => {
-                    setBusy(true);
-                    setError(null);
-                    try {
-                      await rebuildLibrary();
-                    } catch (e) {
-                      setError(
-                        e instanceof Error
-                          ? e.message
-                          : tr("Could not rebuild the index."),
-                      );
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  <RefreshCw size={15} aria-hidden />
-                  {tr("Rebuild index")}
-                </Button>
-              )}
             </div>
           </div>
           {error && current === "Library" && (
@@ -232,12 +199,15 @@ export function Settings() {
               )}
             </div>
           )}
-          {libraryError && (
-            <p className="inline-error" role="alert">
-              {libraryError}
-            </p>
-          )}
+          <RecentFolders />
         </section>
+        {library && (
+          <LibraryData
+            key={library.libraryId + library.rootInstanceHash}
+            library={library}
+            disabled={choosingLibrary || busy || library.status === "scanning"}
+          />
+        )}
       </div>
       <div id="panel-Appearance" hidden={current !== "Appearance"}>
         <AppearanceEditor libraryReady={library !== null} />
@@ -348,7 +318,7 @@ export function Settings() {
         </section>
       </div>
       <div id="panel-Audio" hidden={current !== "Audio"}>
-        {current === "Audio" && <AudioSettings />}
+        {current === "Audio" && <AudioSettings library={library} />}
       </div>
       <div id="panel-Lyrics" hidden={current !== "Lyrics"}>
         <LyricsSettings />

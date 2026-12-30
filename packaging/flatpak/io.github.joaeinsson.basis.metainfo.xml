@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.joaeinsson.basis</id>
+  <name>Basis</name>
+  <summary>Play and organize your local music</summary>
+  <summary xml:lang="pt-BR">Ouça e organize suas músicas locais</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.joaeinsson"><name>JoaEinsson</name></developer>
+  <description>
+    <p>Browse albums, build playlists and follow synchronized lyrics. Your ratings, notes and edits travel with your music folder. The original audio files stay untouched.</p>
+    <p xml:lang="pt-BR">Explore álbuns, crie playlists e acompanhe letras sincronizadas. Avaliações, notas e edições ficam na pasta de músicas. Os arquivos de áudio originais permanecem intactos.</p>
+  </description>
+  <launchable type="desktop-id">io.github.joaeinsson.basis.desktop</launchable>
+  <url type="homepage">https://github.com/JoaEinsson/Basis</url>
+  <url type="bugtracker">https://github.com/JoaEinsson/Basis/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Recently added albums and playback controls</caption>
+      <image>https://raw.githubusercontent.com/JoaEinsson/Basis/main/assets/screenshots/home.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Synchronized lyrics and album artwork</caption>
+      <image>https://raw.githubusercontent.com/JoaEinsson/Basis/main/assets/screenshots/now-playing.png</image>
+    </screenshot>
+  </screenshots>
+  <supports><control>pointing</control><control>keyboard</control></supports>
+  <content_rating type="oars-1.1"/>
+</component>

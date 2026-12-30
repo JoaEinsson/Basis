@@ -9,7 +9,7 @@ use super::{
     workspace::{read_json, write_bounded_json},
 };
 
-const MAX_PLAYLIST_FILE_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_PLAYLIST_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub fn load_playlists(root: &Path) -> Result<PlaylistCatalog, String> {
     let directory = playlist_directory(root);
@@ -53,7 +53,7 @@ pub fn load_playlists(root: &Path) -> Result<PlaylistCatalog, String> {
     })
 }
 
-fn read_playlist(path: &Path, name: &str) -> Result<Playlist, String> {
+pub(super) fn read_playlist(path: &Path, name: &str) -> Result<Playlist, String> {
     let mut playlist: Playlist = read_json(path, name, MAX_PLAYLIST_FILE_BYTES)?;
     playlist
         .normalize_and_validate()
@@ -73,6 +73,10 @@ pub fn create_playlist(root: &Path, draft: PlaylistDraft) -> Result<Playlist, St
 
 pub fn save_playlist(root: &Path, mut playlist: Playlist) -> Result<Playlist, String> {
     playlist.normalize_and_validate()?;
+    let _guard = super::fields::RULES
+        .lock()
+        .map_err(|_| "Playlists unavailable")?;
+    super::fields::RuleFields::new(root).playlist(&playlist)?;
     let path = playlist_path(root, playlist.id());
     if path.try_exists().map_err(|e| e.to_string())? {
         read_playlist(&path, "playlist")?;
@@ -85,6 +89,7 @@ pub fn delete_playlist(root: &Path, id: Uuid) -> Result<(), String> {
     let path = playlist_path(root, id);
     if path.try_exists().map_err(|e| e.to_string())? {
         read_playlist(&path, "playlist")?;
+        let _write = super::backup::writer()?;
         fs::remove_file(&path)
             .map_err(|error| format!("Could not delete playlist {id}: {error}"))?;
     }
@@ -122,6 +127,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let item = StaticPlaylistItem {
             cue_ms: None,
+            cue_end_ms: None,
             path: "Artist/Album/01 - Song.m4a".into(),
             hint: hint(),
         };
@@ -158,6 +164,7 @@ mod tests {
                 name: "Night Driving".to_owned(),
                 items: vec![StaticPlaylistItem {
                     cue_ms: None,
+                    cue_end_ms: None,
                     path: "Artist\\Album\\01 - Song.m4a".to_owned(),
                     hint: hint(),
                 }],

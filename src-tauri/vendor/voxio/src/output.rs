@@ -95,6 +95,7 @@ pub(crate) fn spawn(
             loop {
                 match install_caught(&state, &ctrl_tx, &bindings, &taps, buffer_ms, tap_capacity) {
                     Ok((stream, info)) => {
+                        state.set_paused(true);
                         state.set_rebuilding(false);
                         let _ = events.try_send(VoxEvent::DeviceChanged {
                             name: info.name.clone(),
@@ -132,19 +133,6 @@ pub(crate) fn spawn(
     })
 }
 
-/// Run `f`, catching panics, with the panic hook silenced for its duration.
-///
-/// cpal `.unwrap()`s WASAPI calls on a lost device. `catch_unwind` stops the crash
-/// but the hook still prints the backtrace first; we suppress it only for this
-/// build/teardown window, then restore the host app's hook.
-fn quietly<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
-    let prev = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let result = panic::catch_unwind(AssertUnwindSafe(f));
-    panic::set_hook(prev);
-    result
-}
-
 /// `install`, but a cpal stream-setup panic (it `.unwrap()`s WASAPI calls that fail
 /// once the device is gone) becomes a recoverable error — otherwise it unwinds the
 /// supervisor and ends all recovery. A caught panic just retries like any failed build.
@@ -156,13 +144,16 @@ fn install_caught(
     buffer_ms: usize,
     tap_capacity: usize,
 ) -> Result<(Stream, StreamInfo)> {
-    quietly(|| install(state, ctrl_tx, bindings, taps, buffer_ms, tap_capacity)).unwrap_or_else(
-        |_| {
-            Err(VoxError::Device(
-                "stream setup panicked (device lost)".into(),
-            ))
-        },
-    )
+    // The panic hook belongs to the whole process. Replacing it during
+    // recovery can hide failures on unrelated threads or other outputs.
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        install(state, ctrl_tx, bindings, taps, buffer_ms, tap_capacity)
+    }))
+    .unwrap_or_else(|_| {
+        Err(VoxError::Device(
+            "stream setup panicked (device lost)".into(),
+        ))
+    })
 }
 
 /// Drop a cpal stream without its teardown taking down the caller: `Stream::drop`
@@ -170,7 +161,7 @@ fn install_caught(
 /// We're discarding it anyway, so swallow the panic.
 fn drop_stream(stream: Option<Stream>) {
     if let Some(s) = stream {
-        let _ = quietly(move || drop(s));
+        let _ = panic::catch_unwind(AssertUnwindSafe(move || drop(s)));
     }
 }
 
@@ -210,6 +201,9 @@ fn install(
 ) -> Result<(Stream, StreamInfo)> {
     let (stream, binding, tap, info) = build_stream(state, ctrl_tx, buffer_ms, tap_capacity)?;
     state.set_output_format(info.sample_rate, info.channels);
+    if let Ok(mut name) = state.output_name.lock() {
+        *name = Some(info.name.clone());
+    }
     state.bump_rebuild_generation(); // lets the watchdog re-baseline post-rebuild
     let _ = taps.send(tap);
     let _ = bindings.send(binding);
@@ -264,6 +258,12 @@ fn build_stream(
 
     let cb_state = Arc::clone(state);
     let err_ctrl = ctrl_tx.clone();
+    #[cfg(target_os = "linux")]
+    let startup = (
+        Arc::clone(state),
+        state.callback_count(),
+        std::time::Instant::now(),
+    );
     let mut was_seeking = false;
     let fade_total = output_rate as usize * output_channels * SEEK_FADE_MS / 1000;
     let mut fade_remaining: usize = 0;
@@ -284,7 +284,7 @@ fn build_stream(
                 let is_seeking = cb_state.is_seeking();
                 let is_rebuilding = cb_state.is_rebuilding();
                 let stopped = !cb_state.is_active();
-                let cut = stopped || is_seeking || is_rebuilding;
+                let cut = stopped || is_seeking || is_rebuilding || !cb_state.output_permitted();
                 dsp.begin(&cb_state.dsp, cut, cb_state.is_paused());
                 let is_inactive = cut || (cb_state.is_paused() && dsp.silent());
 
@@ -344,11 +344,22 @@ fn build_stream(
 
                 tap_writer.push(data);
             },
-            // ponytail: best-effort error-path send, not RT-critical. The error
-            // callback can run on cpal's audio thread; unbounded send may
-            // allocate, but this path is terminal/rare. Routes hard-loss
-            // recovery directly instead of flagging an atomic the watchdog polls.
-            move |_e| {
+            move |error| {
+                // CPAL continues after a priority warning or a recovered xrun.
+                if matches!(
+                    error.kind(),
+                    cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::Xrun
+                ) {
+                    return;
+                }
+                #[cfg(target_os = "linux")]
+                if transient_startup_error(
+                    error.kind(),
+                    startup.0.callback_count() == startup.1,
+                    startup.2.elapsed(),
+                ) {
+                    return;
+                }
                 let _ = err_ctrl.send(OutputControl::Rebuild(RebindReason::HardLoss));
             },
             None,
@@ -370,4 +381,42 @@ fn build_stream(
             channels: output_channels,
         },
     ))
+}
+
+// ALSA's Pulse plugin can report EIO from snd_pcm_avail_delay while
+// negotiating the first buffer. Rebuilding immediately restarts negotiation.
+// Explicit device loss always takes precedence, including during startup.
+#[cfg(any(target_os = "linux", test))]
+fn transient_startup_error(
+    kind: cpal::ErrorKind,
+    awaiting_first_buffer: bool,
+    elapsed: Duration,
+) -> bool {
+    kind == cpal::ErrorKind::BackendError
+        && awaiting_first_buffer
+        && elapsed < Duration::from_millis(150)
+}
+
+#[test]
+fn output_loss_is_never_mistaken_for_alsa_startup_noise() {
+    use cpal::ErrorKind::*;
+    for error in [
+        DeviceNotAvailable,
+        DeviceChanged,
+        StreamInvalidated,
+        HostUnavailable,
+    ] {
+        assert!(!transient_startup_error(error, true, Duration::ZERO));
+    }
+    assert!(transient_startup_error(BackendError, true, Duration::ZERO));
+    assert!(!transient_startup_error(
+        BackendError,
+        false,
+        Duration::ZERO
+    ));
+    assert!(!transient_startup_error(
+        BackendError,
+        true,
+        Duration::from_millis(150)
+    ));
 }

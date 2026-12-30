@@ -1,4 +1,10 @@
 import { tr } from "../../lib/i18n";
+import {
+  customLabel,
+  fieldKeys,
+  type Definitions,
+} from "../../lib/customFields";
+import { useCustomFields } from "../shell/LibraryContext";
 import { useState } from "react";
 import type { Expr, QueryField } from "../../lib/types";
 type Predicate = Extract<Expr, { kind: "predicate" }>;
@@ -38,7 +44,9 @@ const operators = {
   startsWith: "starts with",
   in: "in",
 };
-function label(field: QueryField) {
+function label(field: QueryField, defs?: Definitions) {
+  const custom = customLabel(field, defs);
+  if (custom) return custom;
   const name =
     field === "codec"
       ? tr("Format")
@@ -46,7 +54,7 @@ function label(field: QueryField) {
         field.slice(1).replace(/[A-Z]/g, (c) => " " + c.toLowerCase());
   return units[field] ? tr(name) + " (" + tr(units[field]!) + ")" : tr(name);
 }
-export function describeRule(rule: Expr): string {
+export function describeRule(rule: Expr, defs?: Definitions): string {
   switch (rule.kind) {
     case "predicate":
       if (
@@ -58,21 +66,23 @@ export function describeRule(rule: Expr): string {
           ? tr("Favorites")
           : tr("Not favorites");
       return [
-        label(rule.field),
+        label(rule.field, defs),
         tr(operators[rule.op]),
         rule.field === "duration" && typeof rule.value === "number"
           ? rule.value / 1000
-          : String(rule.value),
+          : typeof rule.value === "boolean"
+            ? tr(rule.value ? "Yes" : "No")
+            : String(rule.value),
       ].join(" ");
     case "text":
       return rule.value;
     case "not":
-      return tr("Not (") + describeRule(rule.item) + ")";
+      return tr("Not (") + describeRule(rule.item, defs) + ")";
     default:
       return rule.items.length
         ? "(" +
             rule.items
-              .map(describeRule)
+              .map((item) => describeRule(item, defs))
               .join(rule.kind === "and" ? " and " : " or ") +
             ")"
         : tr("All tracks");
@@ -88,13 +98,17 @@ export function RuleBuilder({
   const [field, setField] = useState<QueryField>("artist");
   const [op, setOp] = useState<Predicate["op"]>("contains");
   const [text, setText] = useState("");
-  const numeric = field in units;
-  const boolean = field === "favorite";
-  const choices: Predicate["op"][] = numeric
-    ? ["eq", "neq", "gt", "gte", "lt", "lte"]
-    : boolean
-      ? ["eq"]
-      : ["contains", "eq", "neq", "startsWith"];
+  const defs = useCustomFields();
+  const numberField = field.startsWith("custom:number:");
+  const date = field.startsWith("custom:date:");
+  const numeric = field in units || numberField;
+  const boolean = field === "favorite" || field.startsWith("custom:boolean:");
+  const choices: Predicate["op"][] =
+    numeric || date
+      ? ["eq", "neq", "gt", "gte", "lt", "lte"]
+      : boolean
+        ? ["eq"]
+        : ["contains", "eq", "neq", "startsWith"];
   const value = boolean
     ? text !== "false"
     : numeric
@@ -103,7 +117,10 @@ export function RuleBuilder({
   const valid =
     boolean ||
     (!!text.trim() &&
-      (!numeric || (Number.isSafeInteger(value) && Number(value) >= 0)));
+      (!numeric ||
+        (numberField
+          ? Number.isFinite(value)
+          : Number.isSafeInteger(value) && Number(value) >= 0)));
   return (
     <div className="rule-builder">
       <select
@@ -112,13 +129,17 @@ export function RuleBuilder({
         onChange={(e) => {
           const next = e.target.value as QueryField;
           setField(next);
-          setOp(next in units || next === "favorite" ? "eq" : "contains");
+          setOp(
+            next in units || next === "favorite" || next.startsWith("custom:")
+              ? "eq"
+              : "contains",
+          );
           setText("");
         }}
       >
-        {fields.map((f) => (
+        {[...fields, ...fieldKeys(defs)].map((f) => (
           <option key={f} value={f}>
-            {label(f)}
+            {label(f, defs)}
           </option>
         ))}
       </select>
@@ -148,9 +169,9 @@ export function RuleBuilder({
         <input
           aria-label={tr("Value")}
           placeholder={tr("Value")}
-          type={numeric ? "number" : "text"}
-          step={field === "duration" ? 0.001 : 1}
-          min={numeric ? 0 : undefined}
+          type={numeric ? "number" : date ? "date" : "text"}
+          step={numberField ? "any" : field === "duration" ? 0.001 : 1}
+          min={numeric && !numberField ? 0 : undefined}
           value={text}
           maxLength={1024}
           onChange={(e) => setText(e.target.value)}
@@ -181,6 +202,7 @@ export function PlaylistRules({
   rules: Rules;
   change: (rules: Rules) => void;
 }) {
+  const defs = useCustomFields();
   return (
     <div className="playlist-rules">
       <select
@@ -197,7 +219,7 @@ export function PlaylistRules({
         <button
           type="button"
           key={i}
-          aria-label={tr("Remove ") + describeRule(rule)}
+          aria-label={tr("Remove ") + describeRule(rule, defs)}
           onClick={() =>
             change({
               ...rules,
@@ -205,7 +227,7 @@ export function PlaylistRules({
             })
           }
         >
-          {describeRule(rule)} ×
+          {describeRule(rule, defs)} ×
         </button>
       ))}
       {rules.items.length < 50 && (

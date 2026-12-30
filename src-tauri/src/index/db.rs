@@ -56,6 +56,8 @@ impl IndexDatabase {
                 parent.display()
             )
         })?;
+        #[cfg(windows)]
+        let path = crate::portable::paths::windows_write_path(&path)?;
         let database = Self {
             path,
             history: Default::default(),
@@ -92,8 +94,7 @@ impl IndexDatabase {
         Ok(current.as_deref() != Some(ALBUM_IDENTITY_PROJECTION_VERSION))
     }
 
-    #[cfg(test)]
-    pub fn path(&self) -> &std::path::Path {
+    pub(crate) fn path(&self) -> &std::path::Path {
         &self.path
     }
 
@@ -335,6 +336,14 @@ impl IndexDatabase {
     }
 
     pub(crate) fn connect(&self) -> Result<Connection, String> {
+        #[cfg(windows)]
+        let connection = Connection::open_with_flags_and_vfs(
+            &self.path,
+            rusqlite::OpenFlags::default(),
+            "win32-longpath",
+        )
+        .map_err(sql_error)?;
+        #[cfg(not(windows))]
         let connection = Connection::open(&self.path).map_err(sql_error)?;
         connection
             .execute_batch(
@@ -529,19 +538,23 @@ impl IndexScanSession {
         Ok(())
     }
 
-    pub fn remove_path_prefix(&self, rel_path: &str) -> Result<(), String> {
+    pub fn remove_path_prefix(&self, rel_path: &str) -> Result<bool, String> {
         const DELETE_TRACKS: &str =
-            "DELETE FROM tracks WHERE rel_path = ?1 OR substr(rel_path, 1, length(?1) + 1) = ?1 || '/'";
+              "DELETE FROM tracks WHERE (rel_path = ?1 OR substr(rel_path, 1, length(?1) + 1) = ?1 || '/') AND rel_path NOT IN unchanged";
         const DELETE_FAILURES: &str =
-            "DELETE FROM scan_failures WHERE rel_path = ?1 OR substr(rel_path, 1, length(?1) + 1) = ?1 || '/'";
-        self.invalidate_albums()?;
-        self.connection()
+              "DELETE FROM scan_failures WHERE (rel_path = ?1 OR substr(rel_path, 1, length(?1) + 1) = ?1 || '/') AND rel_path NOT IN unchanged";
+        let removed = self
+            .connection()
             .execute(DELETE_TRACKS, [rel_path])
             .map_err(sql_error)?;
-        self.connection()
+        let failures = self
+            .connection()
             .execute(DELETE_FAILURES, [rel_path])
             .map_err(sql_error)?;
-        Ok(())
+        if removed > 0 {
+            self.invalidate_albums()?;
+        }
+        Ok(removed > 0 || failures > 0)
     }
 
     pub fn commit(mut self) -> Result<(), String> {
@@ -860,6 +873,40 @@ ALTER TABLE tracks ADD COLUMN rating INTEGER; ALTER TABLE tracks ADD COLUMN labe
                 event_id TEXT PRIMARY KEY, rel_path TEXT NOT NULL, played_at INTEGER NOT NULL,seconds REAL NOT NULL DEFAULT 0,skipped INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_artwork_source ON tracks(artwork_key) WHERE artwork_key IS NOT NULL;
+            -- Keep a small hint when either a watcher or a full scan prunes a path.
+            -- The portable state, not this table, owns accepted matches.
+            CREATE TABLE IF NOT EXISTS missing_tracks (
+                path TEXT PRIMARY KEY, title TEXT, artist TEXT, album TEXT,
+                original_credit TEXT, duration_ms INTEGER, file_size INTEGER, mtime_ns INTEGER,
+                disc_no INTEGER, track_no INTEGER, missing_at_ms INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS replay_gain (
+              path TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL,
+              album_key TEXT NOT NULL, track_gain REAL, track_peak REAL, album_gain REAL, album_peak REAL
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS idx_gain_album ON replay_gain(album_key);
+            CREATE INDEX IF NOT EXISTS idx_gain_tracks ON tracks(album_key,rel_path);
+            CREATE TRIGGER IF NOT EXISTS gain_remove AFTER DELETE ON tracks BEGIN
+              DELETE FROM replay_gain WHERE album_key=OLD.album_key;
+            END;
+            CREATE TRIGGER IF NOT EXISTS gain_change AFTER UPDATE OF file_size,mtime_ns,album_key,rel_path ON tracks
+              WHEN OLD.file_size!=NEW.file_size OR OLD.mtime_ns!=NEW.mtime_ns OR OLD.album_key!=NEW.album_key OR OLD.rel_path!=NEW.rel_path BEGIN
+              DELETE FROM replay_gain WHERE album_key IN (OLD.album_key, NEW.album_key);
+            END;
+            CREATE TRIGGER IF NOT EXISTS gain_insert AFTER INSERT ON tracks BEGIN
+              DELETE FROM replay_gain WHERE album_key=NEW.album_key;
+            END;
+            CREATE TABLE IF NOT EXISTS field_types(id TEXT PRIMARY KEY,kind TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS field_values(
+              path TEXT NOT NULL, field TEXT NOT NULL, position INTEGER NOT NULL,
+              value NOT NULL, display TEXT NOT NULL, PRIMARY KEY(path,field,position)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS idx_move_size ON tracks(file_size);
+            CREATE INDEX IF NOT EXISTS idx_relink_title_duration ON tracks(title_search,duration_ms)
+              WHERE title_search IS NOT NULL;
+            CREATE TRIGGER IF NOT EXISTS forget_returned AFTER INSERT ON tracks BEGIN
+              DELETE FROM missing_tracks WHERE path=NEW.rel_path;
+            END;
             CREATE INDEX IF NOT EXISTS idx_plays_time ON indexed_plays(played_at DESC, event_id DESC);
             CREATE TABLE IF NOT EXISTS index_metadata (
                 key TEXT PRIMARY KEY,
@@ -868,6 +915,30 @@ ALTER TABLE tracks ADD COLUMN rating INTEGER; ALTER TABLE tracks ADD COLUMN labe
             "#,
         )
         .map_err(sql_error)?;
+    // Upgrade the disposable move hints without resetting existing candidates.
+    let tx = connection.transaction().map_err(sql_error)?;
+    let dated: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('missing_tracks') WHERE name='missing_at_ms')",
+        [], |row| row.get(0)
+    ).map_err(sql_error)?;
+    if !dated {
+        tx.execute_batch(
+            "ALTER TABLE missing_tracks ADD COLUMN missing_at_ms INTEGER NOT NULL DEFAULT 0;
+            DROP TRIGGER IF EXISTS remember_missing;",
+        )
+        .map_err(sql_error)?;
+    }
+    tx.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS remember_missing BEFORE DELETE ON tracks BEGIN
+           INSERT OR REPLACE INTO missing_tracks VALUES (
+             OLD.rel_path, OLD.title, OLD.artist, OLD.album, OLD.original_credit, OLD.duration_ms,
+             OLD.file_size, OLD.mtime_ns, OLD.disc_no, OLD.track_no,
+             CAST(round(unixepoch('subsec') * 1000) AS INTEGER)
+           );
+         END;",
+    )
+    .map_err(sql_error)?;
+    tx.commit().map_err(sql_error)?;
     Ok(())
 }
 
@@ -875,11 +946,43 @@ fn sql_error(error: rusqlite::Error) -> String {
     format!("Local index error: {error}")
 }
 
+#[cfg(windows)]
+#[test]
+fn long_library_paths_support_index_reopen_and_atomic_session_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("a".repeat(125)).join("b".repeat(124));
+    let path = folder.join("index.sqlite3");
+    let db = IndexDatabase::open(path.clone()).unwrap();
+    let writer = db.connect().unwrap();
+    writer
+        .execute(
+            "INSERT INTO index_metadata(key, value) VALUES ('test', 'ok')",
+            [],
+        )
+        .unwrap();
+    let reopened = IndexDatabase::open(path).unwrap();
+    let value: String = reopened
+        .connect()
+        .unwrap()
+        .query_row(
+            "SELECT value FROM index_metadata WHERE key='test'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(value, "ok");
+    let progress = folder.join("session.progress.json");
+    for data in [b"1", b"2"] {
+        crate::portable::workspace::write_atomic_bytes(&progress, data).unwrap();
+        assert_eq!(fs::read(&progress).unwrap(), data);
+    }
+}
+
 #[test]
 fn v4_upgrade_keeps_existing_plays_in_recents() {
     let mut db = Connection::open_in_memory().unwrap();
     db.execute_batch(
-        "CREATE TABLE tracks(last_played INTEGER, play_count INTEGER,artwork_key TEXT);
+        "CREATE TABLE tracks(last_played INTEGER, play_count INTEGER,artwork_key TEXT,file_size INTEGER,album_key TEXT,rel_path TEXT,mtime_ns INTEGER,title_search TEXT,duration_ms INTEGER);
         INSERT INTO tracks(last_played,play_count) VALUES (123456789,2),(NULL,0);
         PRAGMA user_version = 4;",
     )

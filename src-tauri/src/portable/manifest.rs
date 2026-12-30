@@ -8,6 +8,25 @@ use super::workspace::write_atomic_json;
 
 pub const MUSICLIB_DIRECTORY: &str = ".musiclib";
 pub const MANIFEST_FILE: &str = "manifest.json";
+pub const UNAVAILABLE: &str = "Reconnect the music drive and try again.";
+pub const DIFFERENT_LIBRARY: &str =
+    "This folder contains a different library. Choose it again to open it.";
+
+/// Never create a new library while checking a saved path or a mount point.
+pub fn existing_manifest(root: &Path, expected: Option<Uuid>) -> Result<Manifest, String> {
+    let dir = root.join(MUSICLIB_DIRECTORY);
+    check_directory(&dir).map_err(|_| UNAVAILABLE)?;
+    let path = dir.join(MANIFEST_FILE);
+    if !path.is_file() {
+        return Err(UNAVAILABLE.into());
+    }
+    let manifest = read_manifest(&path)?;
+    manifest.validate()?;
+    if expected.is_some_and(|id| id != manifest.library_id) {
+        return Err(DIFFERENT_LIBRARY.into());
+    }
+    Ok(manifest)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
@@ -62,6 +81,12 @@ pub fn ensure_layout(root: &Path) -> Result<Manifest, String> {
         manifest
     };
     manifest.validate()?;
+    ensure_subdirectories(root)?;
+    Ok(manifest)
+}
+
+pub(crate) fn ensure_subdirectories(root: &Path) -> Result<(), String> {
+    let musiclib = root.join(MUSICLIB_DIRECTORY);
     for directory in [
         "views",
         "playlists",
@@ -72,25 +97,27 @@ pub fn ensure_layout(root: &Path) -> Result<Manifest, String> {
     ] {
         ensure_directory(&musiclib.join(directory))?;
     }
-    Ok(manifest)
+    Ok(())
 }
 
 pub(crate) fn ensure_directory(path: &Path) -> Result<(), String> {
     match fs::create_dir(path) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-            if !meta.is_dir() {
-                return Err(format!("Expected a library directory: {}", path.display()));
-            }
-            #[cfg(windows)]
-            if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
-                return Err("Library state directories cannot be junctions".into());
-            }
-            Ok(())
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => check_directory(path),
         Err(e) => Err(format!("Could not create {}: {e}", path.display())),
     }
+}
+
+pub(super) fn check_directory(path: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_dir() {
+        return Err(format!("Expected a library directory: {}", path.display()));
+    }
+    #[cfg(windows)]
+    if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
+        return Err("Library state directories cannot be junctions".into());
+    }
+    Ok(())
 }
 
 fn read_manifest(path: &Path) -> Result<Manifest, String> {

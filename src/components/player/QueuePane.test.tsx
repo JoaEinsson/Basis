@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   seekPlayback: vi.fn(),
   reorderPlaybackQueue: vi.fn(),
   clearUpcomingPlayback: vi.fn(),
+  changeQueue: vi.fn(),
   setPlaybackMuted: vi.fn(),
   createPlaylist: vi.fn(),
   nextTrack: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock("../../lib/tauri", async (importOriginal) => ({
   seekPlayback: mocks.seekPlayback,
   reorderPlaybackQueue: mocks.reorderPlaybackQueue,
   clearUpcomingPlayback: mocks.clearUpcomingPlayback,
+  changeQueue: mocks.changeQueue,
   setPlaybackMuted: mocks.setPlaybackMuted,
   createPlaylist: mocks.createPlaylist,
   nextTrack: mocks.nextTrack,
@@ -39,8 +41,27 @@ import { PlayerProvider, PlayerKeyboardShortcuts } from "./PlayerContext";
 import { QueuePane } from "./QueuePane";
 
 describe("QueuePane", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.waveform.mockResolvedValue([]);
+  });
 
+  it("enables queue continuation only by explicit request", async () => {
+    const initial = snapshot();
+    mocks.changeQueue.mockResolvedValue({ ...initial, autoplay: true });
+    renderQueue(initial);
+    fireEvent.click(screen.getByRole("button", { name: "Open queue" }));
+    const button = screen.getByRole("button", {
+      name: "Continue with daily mix",
+    });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute("aria-pressed", "true"));
+    expect(mocks.changeQueue).toHaveBeenCalledWith({
+      action: "autoplay",
+      enabled: true,
+    });
+  });
   it("bounds the mounted rows of a full queue", () => {
     const initial = snapshot();
     initial.queue = Array.from({ length: 10000 }, (_, i) => ({

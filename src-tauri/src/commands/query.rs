@@ -18,6 +18,22 @@ use crate::{
 
 #[tauri::command]
 #[specta]
+pub async fn library_discovery(
+    state: State<'_, AppState>,
+    mix: crate::index::query::Mix,
+) -> Result<crate::index::query::Discovery, String> {
+    let library = active_library(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        library
+            .database
+            .discovery(mix, time::OffsetDateTime::now_utc().unix_timestamp())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta]
 pub async fn library_insights(
     state: State<'_, AppState>,
     kind: crate::index::query::ReportKind,
@@ -142,6 +158,7 @@ pub fn views_save(
     view: ViewDefinition,
 ) -> Result<ViewDefinition, String> {
     let library = active_library(&state)?;
+    library.check_drive()?;
     save_view(&library.root, view)
 }
 
@@ -153,6 +170,7 @@ pub fn views_duplicate(
     name: String,
 ) -> Result<ViewDefinition, String> {
     let library = active_library(&state)?;
+    library.check_drive()?;
     duplicate_view(&library.root, &source_id, &name)
 }
 
@@ -160,6 +178,7 @@ pub fn views_duplicate(
 #[specta]
 pub fn views_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let library = active_library(&state)?;
+    library.check_drive()?;
     delete_view(&library.root, &id)
 }
 
@@ -170,6 +189,7 @@ pub fn views_set_pinned(
     ids: Vec<String>,
 ) -> Result<Vec<String>, String> {
     let library = active_library(&state)?;
+    library.check_drive()?;
     set_pinned_views(&library.root, ids)
 }
 

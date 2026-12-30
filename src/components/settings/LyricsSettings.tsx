@@ -34,6 +34,7 @@ export function LyricsSettings() {
   const sources = policy?.sources;
   const labels: Record<LyricsSource, string> = {
     sidecar: tr("Local LRC"),
+    subtitles: tr("Local subtitles (VTT, SRT)"),
     embedded: tr("Embedded lyrics"),
     portable: tr("Library LRC"),
     lrclib: "LRCLIB",
@@ -78,9 +79,9 @@ export function LyricsSettings() {
           <h3>{tr("Source priority")}</h3>
           {[
             ...sources.order,
-            ...(["sidecar", "embedded", "portable"] as const).filter(
-              (s) => !sources.order.includes(s),
-            ),
+            ...(
+              ["sidecar", "embedded", "portable", "subtitles"] as const
+            ).filter((s) => !sources.order.includes(s)),
           ].map((s, i) => {
             const active = sources.order.includes(s);
             return (

@@ -55,6 +55,7 @@ struct Core {
     suppress_capture_until: Option<Instant>,
     sleep_deadline_ms: Option<f64>,
     pending_files: Vec<PathBuf>,
+    external_open: bool,
     open_request_version: u32,
     error: Option<String>,
 }
@@ -82,6 +83,7 @@ impl DesktopService {
                 suppress_capture_until: None,
                 sleep_deadline_ms: None,
                 pending_files: vec![],
+                external_open: false,
                 open_request_version: 0,
                 error,
             }),
@@ -99,7 +101,7 @@ impl DesktopService {
             preferences: c.saved.preferences.clone(),
             mini: c.saved.mini,
             sleep_deadline_ms: c.sleep_deadline_ms,
-            pending_open: !c.pending_files.is_empty(),
+            pending_open: c.external_open && !c.pending_files.is_empty(),
             open_request_version: c.open_request_version,
             error: c.error.clone(),
         })
@@ -129,6 +131,8 @@ impl DesktopService {
         next: DesktopPreferences,
     ) -> Result<DesktopState, String> {
         validate_shortcuts(&next.shortcuts)?;
+        #[cfg(windows)]
+        super::global::validate_local(app, &next.shortcuts)?;
         if next.track_notifications && !self.state()?.preferences.track_notifications {
             app.notification()
                 .request_permission()
@@ -338,11 +342,19 @@ impl DesktopService {
         }
     }
     pub fn receive_files(&self, app: &AppHandle, paths: Vec<PathBuf>) {
-        if let Ok(mut c) = self.lock() {
-            c.open_request_version = c.open_request_version.wrapping_add(1);
-            c.pending_files = paths.into_iter().take(200).collect();
+        if self.store_files(paths, true).is_ok() {
+            self.emit(app);
         }
-        self.emit(app);
+    }
+    // The picker already returns its review to the caller. Only OS requests
+    // need the webview to start a review in response to a state event.
+    pub fn store_files(&self, mut paths: Vec<PathBuf>, external: bool) -> Result<(), String> {
+        paths.truncate(MAX_OPEN_TRACKS + 1);
+        let mut c = self.lock()?;
+        c.open_request_version = c.open_request_version.wrapping_add(1);
+        c.pending_files = paths;
+        c.external_open = external;
+        Ok(())
     }
     pub fn pending_files(&self) -> Result<Vec<PathBuf>, String> {
         Ok(self.lock()?.pending_files.clone())
@@ -537,6 +549,21 @@ pub fn validate_shortcuts(bindings: &[ShortcutBinding]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picker_keeps_refresh_paths_without_triggering_an_os_review() {
+        let d = tempfile::tempdir().unwrap();
+        let service = DesktopService::load(d.path());
+        service.store_files(vec!["one.wav".into()], true).unwrap();
+        assert!(service.state().unwrap().pending_open);
+        service.store_files(vec!["two.wav".into()], false).unwrap();
+        assert!(!service.state().unwrap().pending_open);
+        assert_eq!(service.pending_files().unwrap(), [PathBuf::from("two.wav")]);
+        service
+            .store_files(vec!["large.wav".into(); MAX_OPEN_TRACKS + 5], true)
+            .unwrap();
+        assert!(service.state().unwrap().pending_open);
+        assert_eq!(service.pending_files().unwrap().len(), MAX_OPEN_TRACKS + 1);
+    }
     #[test]
     fn shortcuts_reject_conflicts_and_reserved_keys() {
         let mut p = DesktopPreferences::default();

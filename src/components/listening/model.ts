@@ -5,6 +5,7 @@ import type {
   LyricsLine,
   ListeningSheet,
   ListeningNotes,
+  Reading,
 } from "../../lib/types";
 import { listening } from "../../lib/tauri";
 import { isTauri } from "@tauri-apps/api/core";
@@ -13,6 +14,9 @@ export const preferenceKey = "basis.listening.v1";
 export const defaults = {
   ambient: true,
   layout: "split",
+  secondary: "translation" as Reading | "translation",
+  placement: "below",
+  secondaryScale: 0.8,
   scale: 1,
   spacing: 1,
   align: "auto",
@@ -39,7 +43,17 @@ function preferences() {
     return result;
   }
   if (!["display", "mono", "ui"].includes(result.font)) result.font = "display";
-  if (!["focus", "split"].includes(result.layout)) result.layout = "split";
+  if (!["focus", "split", "reverse"].includes(result.layout))
+    result.layout = "split";
+  if (
+    !["pronunciation", "transliteration", "translation"].includes(
+      result.secondary,
+    )
+  )
+    result.secondary = "translation";
+  if (!["below", "parallel", "hidden"].includes(result.placement))
+    result.placement = "below";
+  result.secondaryScale = Math.min(1.25, Math.max(0.6, result.secondaryScale));
   if (!["left", "auto", "center", "right"].includes(result.align))
     result.align = "auto";
   if (!["normal", "medium", "strong"].includes(result.weight))
@@ -88,9 +102,19 @@ export function errorText(e: unknown) {
       ? e
       : tr("Could not complete this action.");
 }
-export function useSheet(trackId?: string) {
-  const current = useRef(trackId);
-  current.current = trackId;
+export function useSecondary(trackId: string | undefined, primary: Sheet) {
+  const kind = useOptions((o) => o.secondary);
+  const extra = useSheet(
+    kind === "translation" ? undefined : trackId,
+    kind === "translation" ? null : kind,
+  );
+  return kind === "translation" ? primary : extra;
+}
+
+export function useSheet(trackId?: string, reading: Reading | null = null) {
+  const id = trackId + "/" + (reading ?? "listening");
+  const current = useRef(id);
+  current.current = id;
   const [result, setResult] = useState<{ id: string; data: ListeningSheet }>();
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
@@ -108,7 +132,9 @@ export function useSheet(trackId?: string) {
         ?.changedPaths;
       if (
         !paths?.length ||
-        paths.some((p) => p.startsWith(".musiclib/lyrics/listening/"))
+        paths.some((p) =>
+          p.startsWith(`.musiclib/lyrics/${reading ?? "listening"}/`),
+        )
       )
         reload();
     };
@@ -118,9 +144,9 @@ export function useSheet(trackId?: string) {
     window.addEventListener("storage", changed);
     window.addEventListener("basis:lyrics-changed", onChange);
     void listening
-      .notes(trackId)
+      .notes(trackId, null, reading)
       .then((data) => {
-        if (active) setResult({ id: trackId, data });
+        if (active) setResult({ id, data });
       })
       .catch((e) => {
         if (active) setError(errorText(e));
@@ -130,15 +156,19 @@ export function useSheet(trackId?: string) {
       window.removeEventListener("storage", changed);
       window.removeEventListener("basis:lyrics-changed", onChange);
     };
-  }, [trackId, version]);
-  const data = result?.id === trackId ? result?.data : undefined;
+  }, [trackId, version, id, reading]);
+  const data = result?.id === id ? result?.data : undefined;
   const save = useCallback(
     async (patch: Partial<ListeningNotes>) => {
       if (!data || !trackId)
         throw new Error(tr("Reopen the track to load your notes."));
-      const next = await listening.notes(trackId, { ...data.notes, ...patch });
-      if (current.current === trackId) {
-        setResult({ id: trackId, data: next });
+      const next = await listening.notes(
+        trackId,
+        { ...data.notes, ...patch },
+        reading,
+      );
+      if (current.current === id) {
+        setResult({ id, data: next });
         setError("");
       }
       try {
@@ -151,7 +181,7 @@ export function useSheet(trackId?: string) {
       }
       return next;
     },
-    [data, trackId],
+    [data, trackId, id, reading],
   );
   return { data, error, save };
 }
@@ -191,7 +221,7 @@ export function translationsFor(
   lines: LyricsLine[],
   translation: LyricsLine[],
 ) {
-  const map = new Map<number, string>();
+  const map = new Map<number, LyricsLine>();
   for (const row of translation) {
     const i = lineIndex(lines, row.timestampMs);
     const index =
@@ -203,8 +233,15 @@ export function translationsFor(
     if (
       lines[index] &&
       Math.abs(lines[index].timestampMs - row.timestampMs) <= 1500
-    )
-      map.set(index, row.text);
+    ) {
+      const existing = map.get(index);
+      if (
+        !existing ||
+        Math.abs(existing.timestampMs - lines[index].timestampMs) >
+          Math.abs(row.timestampMs - lines[index].timestampMs)
+      )
+        map.set(index, row);
+    }
   }
   return map;
 }

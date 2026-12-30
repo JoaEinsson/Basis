@@ -93,7 +93,7 @@ type PlayerContextValue = {
     startTrackId: string,
     mode?: QueueInsertMode,
     startIndex?: number,
-    cueMs?: number,
+    chapters?: (import("../../lib/bindings").Chapter | null)[],
   ) => Promise<boolean>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
@@ -159,6 +159,7 @@ export function PlayerProvider({
           if (
             current.loopRange?.[0] === event.loopRange?.[0] &&
             current.loopRange?.[1] === event.loopRange?.[1] &&
+            current.autoplay === event.autoplay &&
             current.stopAfter === event.stopAfter &&
             current.canUndo === event.canUndo &&
             current.status === event.status &&
@@ -294,7 +295,7 @@ export function PlayerProvider({
         startTrackId,
         mode = "replace",
         startIndex,
-        cueMs,
+        chapters,
       ) =>
         perform(() =>
           requestPlayCollection(
@@ -302,7 +303,7 @@ export function PlayerProvider({
             startTrackId,
             mode,
             startIndex,
-            cueMs,
+            chapters,
           ),
         ),
       pause: async () => {

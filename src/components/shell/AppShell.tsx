@@ -1,5 +1,6 @@
 import { tr, viewTitle } from "../../lib/i18n";
 import { MetadataEditor } from "../library/MetadataEditor";
+import { fieldApi } from "../../lib/tauri";
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,6 +34,7 @@ import {
 import {
   chooseLibraryRoot,
   getLibraryStatus,
+  getRecentLibraries,
   listViews,
   onLibraryChanged,
   onLibraryScanProgress,
@@ -70,6 +72,10 @@ import {
 } from "./LibraryContext";
 import { WindowChrome } from "./WindowChrome";
 
+function libraryKey(library: LibrarySummary) {
+  return library.libraryId + ":" + library.rootInstanceHash;
+}
+
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -83,7 +89,30 @@ export function AppShell() {
       pinned: [],
       warnings: [],
     });
+  const [customFields, setCustomFields] = useState<
+    Record<string, import("../../lib/bindings").FieldDefinition>
+  >({});
+  const [fieldRevision, refreshFields] = useState(0);
+  const fieldLibrary = library?.rootInstanceHash;
+  useEffect(() => {
+    if (!fieldLibrary) return;
+    let active = true;
+    void fieldApi
+      .list()
+      .then((fields) => {
+        if (active) setCustomFields(fields ?? {});
+      })
+      .catch(() => {
+        if (active) setCustomFields({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [fieldLibrary, fieldRevision]);
   const [choosingLibrary, setChoosingLibrary] = useState(false);
+  const [recentLibraries, setRecentLibraries] = useState<string[]>([]);
+  const openedRoot = useRef<string | null>(null);
+  const [libraryRevision, setLibraryRevision] = useState(0);
   const canvasRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const setPaletteOpen = useNavigationStore((state) => state.setPaletteOpen);
@@ -94,16 +123,22 @@ export function AppShell() {
   const routeDirection = useRouteDirection(location.key, location.pathname);
 
   const refreshViews = useCallback(async () => {
+    const root = openedRoot.current;
     const next = await listViews();
-    setCatalog(next);
+    if (openedRoot.current === root) setCatalog(next);
   }, []);
 
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
     void onLibraryChanged((event) => {
-      if (!active) return;
       if (
+        !active ||
+        (openedRoot.current && openedRoot.current !== libraryKey(event.summary))
+      )
+        return;
+      if (
+        event.summary.status === "failed" ||
         event.kinds.some(
           (kind) =>
             kind === "audio" ||
@@ -113,7 +148,12 @@ export function AppShell() {
         )
       )
         setLibrary(event.summary);
-      setLibraryError(event.error);
+      setLibraryError(event.error && tr(event.error));
+      if (
+        event.changedPaths?.includes(".musiclib/fields.json") ||
+        (event.kinds.includes("views") && event.kinds.includes("playlists"))
+      )
+        refreshFields((r) => r + 1);
       if (event.kinds.includes("views") || event.kinds.includes("workspace")) {
         void refreshViews().catch((cause: unknown) => {
           if (active) {
@@ -159,11 +199,21 @@ export function AppShell() {
 
   useEffect(() => {
     let active = true;
+    void getRecentLibraries()
+      .then((paths) => {
+        if (active && !openedRoot.current) setRecentLibraries(paths);
+      })
+      .catch(() => {
+        if (active && !openedRoot.current)
+          setLibraryError(tr("Could not load recent folders."));
+      });
     void Promise.allSettled([getLibraryStatus(), listViews()]).then(
       ([libraryResult, viewResult]) => {
-        if (!active) return;
+        if (!active || openedRoot.current) return;
         if (libraryResult.status === "fulfilled") {
           setLibrary(libraryResult.value);
+          if (libraryResult.value?.status === "failed")
+            setLibraryError((error) => error ?? tr("Music folder unavailable"));
         } else {
           setLibraryError(tr("Could not restore the music folder."));
         }
@@ -176,7 +226,11 @@ export function AppShell() {
     );
     let unlisten: (() => void) | undefined;
     void onLibraryScanProgress((event) => {
-      if (!active) return;
+      if (
+        !active ||
+        (openedRoot.current && openedRoot.current !== libraryKey(event.summary))
+      )
+        return;
       setScan(event);
       setLibrary((previous) =>
         previous?.rootInstanceHash === event.summary.rootInstanceHash &&
@@ -190,7 +244,7 @@ export function AppShell() {
         window.dispatchEvent(
           new CustomEvent("basis:library-projection-changed"),
         );
-      setLibraryError(event.error);
+      setLibraryError(event.error && tr(event.error));
     }).then((stop) => {
       if (active) unlisten = stop;
       else stop();
@@ -237,38 +291,66 @@ export function AppShell() {
 
   useCanvasRestoration(canvasRef, location.key);
 
-  const chooseLibrary = useCallback(async () => {
-    setChoosingLibrary(true);
-    setLibraryError(null);
-    try {
-      const selected = await chooseLibraryRoot();
-      if (selected === null) return;
-      setLibrary(selected);
-      setScan({
-        summary: selected,
-        progress: {
-          discovered: 0,
-          indexed: 0,
-          skippedUnchanged: 0,
-          failed: 0,
-          currentPath: null,
-          currentTitle: null,
-          complete: false,
-        },
-        error: null,
-      });
-      await refreshViews();
-      navigate("/home");
-    } catch (error) {
-      setLibraryError(
-        error instanceof Error
-          ? error.message
-          : tr("Basis could not open the selected music folder."),
-      );
-    } finally {
-      setChoosingLibrary(false);
-    }
-  }, [navigate, refreshViews]);
+  const chooseLibrary = useCallback(
+    async (recent?: string) => {
+      setChoosingLibrary(true);
+      try {
+        const selected = await chooseLibraryRoot(recent);
+        if (selected === null) return;
+        setCustomFields({});
+        openedRoot.current = libraryKey(selected);
+        setLibraryError(null);
+        setRecentLibraries((paths) =>
+          [
+            selected.rootPath,
+            ...paths.filter((path) => path !== selected.rootPath),
+          ].slice(0, 10),
+        );
+        useNavigationStore.setState(useNavigationStore.getInitialState());
+        setLibraryRevision((n) => n + 1);
+        setLibrary(selected);
+        setScan({
+          summary: selected,
+          progress: {
+            discovered: 0,
+            indexed: 0,
+            skippedUnchanged: 0,
+            failed: 0,
+            currentPath: null,
+            currentTitle: null,
+            complete: false,
+          },
+          error: null,
+        });
+        setCatalog({ views: [], pinned: [], warnings: [] });
+        navigate("/home");
+        await refreshViews();
+        // A small index can finish before the command response reaches this window.
+        const latest = await getLibraryStatus();
+        if (
+          latest &&
+          libraryKey(latest) === libraryKey(selected) &&
+          latest.status !== "scanning"
+        ) {
+          setLibrary(latest);
+          setScan((previous) =>
+            previous?.progress.complete || previous?.error ? previous : null,
+          );
+          if (latest.status === "failed")
+            setLibraryError((error) => error ?? tr("Music folder unavailable"));
+        }
+      } catch (error) {
+        setLibraryError(
+          error instanceof Error
+            ? error.message
+            : tr("Basis could not open the selected music folder."),
+        );
+      } finally {
+        setChoosingLibrary(false);
+      }
+    },
+    [navigate, refreshViews],
+  );
 
   const context = useMemo(
     () => ({
@@ -276,8 +358,10 @@ export function AppShell() {
       scan,
       libraryError,
       views,
+      customFields,
       viewWarnings,
       choosingLibrary,
+      recentLibraries,
       chooseLibrary,
       refreshViews,
       pinned,
@@ -285,12 +369,14 @@ export function AppShell() {
     [
       chooseLibrary,
       choosingLibrary,
+      recentLibraries,
       library,
       libraryError,
       refreshViews,
       pinned,
       scan,
       views,
+      customFields,
       viewWarnings,
     ],
   );
@@ -308,7 +394,7 @@ export function AppShell() {
   const activeViewId = viewIdForLocation(location.pathname);
   return (
     <LibraryContext.Provider value={context}>
-      <ThemeProvider enabled={library !== null}>
+      <ThemeProvider enabled={library !== null} key={libraryRevision}>
         <PlayerProvider>
           <DesktopProvider>
             <DesktopPresentation>
@@ -473,6 +559,15 @@ export function AppShell() {
                     {libraryError && location.pathname !== "/onboarding" && (
                       <div className="shell-error-banner" role="alert">
                         <span>{libraryError}</span>
+                        {library?.status === "failed" && (
+                          <button
+                            type="button"
+                            disabled={choosingLibrary}
+                            onClick={() => void chooseLibrary(library.rootPath)}
+                          >
+                            {tr("Retry")}
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={choosingLibrary}

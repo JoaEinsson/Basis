@@ -12,6 +12,8 @@ const ZOMBIE_TICKS: u32 = 3;
 ///
 /// [`Vox::new_with_config`]: crate::Vox::new_with_config
 pub struct VoxConfig {
+    /// Optional local analysis cache. Read on the decode thread only.
+    pub gain_lookup: Option<crate::GainLookup>,
     pub endpoint: Option<String>,
     /// Output ring-buffer size, in milliseconds of audio. Larger values are
     /// more robust to scheduling jitter; smaller values reduce latency.
@@ -37,6 +39,7 @@ impl Default for VoxConfig {
     fn default() -> Self {
         VoxConfig {
             endpoint: None,
+            gain_lookup: None,
             buffer_ms: BUFFER_MS,
             tap_capacity: SAMPLE_TAP_CAPACITY,
             watchdog_tick: WATCHDOG_TICK_DURATION,

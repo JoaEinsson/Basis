@@ -9,7 +9,11 @@ pub(crate) struct VoxResampler {
     resampler: Fft<f32>,
     output_buf: Vec<f32>,
     input_rate: u32,
+    output_rate: u32,
     channels: usize,
+    delay: usize,
+    consumed: u64,
+    emitted: u64,
 }
 
 impl VoxResampler {
@@ -35,6 +39,10 @@ impl VoxResampler {
         let output_buf = vec![0.0f32; resampler.output_frames_max() * channels];
 
         Ok(Some(Self {
+            delay: resampler.output_delay(),
+            consumed: 0,
+            emitted: 0,
+            output_rate,
             resampler,
             output_buf,
             input_rate,
@@ -66,51 +74,50 @@ impl VoxResampler {
                 .map_err(|e| VoxError::Resampler(e.to_string()))?;
 
             pending.drain(..samples_needed);
-            output(&self.output_buf[..out_frames * self.channels]);
+            self.consumed += frames_needed as u64;
+            let skip = self.delay.min(out_frames);
+            self.delay -= skip;
+            self.emitted += (out_frames - skip) as u64;
+            if skip < out_frames {
+                output(&self.output_buf[skip * self.channels..out_frames * self.channels]);
+            }
         }
 
         Ok(())
     }
 
-    /// Flush a trailing partial block at EOF. Pads to a full chunk so `process`
-    /// consumes it, but emits only the frames matching real input (≈ ratio ×
-    /// leftover) so no resampled silence leaks out — the gap that hit rate-changed
-    /// gapless transitions. The leftover is always < one chunk (see `process`).
+    /// A fixed-input FFT can retain frames even after a full input block.
+    /// Drain that backlog and the filter delay, cutting off at the real EOF.
     pub fn flush<F>(&mut self, pending: &mut Vec<f32>, mut output: F) -> Result<(), VoxError>
     where
         F: FnMut(&[f32]),
     {
-        if pending.is_empty() {
-            return Ok(());
-        }
-
-        // Real audio frames present *before* padding — bounds what we emit.
-        let real_frames = pending.len() / self.channels;
-        let expected_frames =
-            (self.resampler.resample_ratio() * real_frames as f64).ceil() as usize;
-
-        // Pad to a full chunk so process() actually consumes the partial tail.
-        let samples_needed = self.resampler.input_frames_next() * self.channels;
-        pending.resize(samples_needed, 0.0);
-
+        self.process(pending, &mut output)?;
+        let input = self.consumed + (pending.len() / self.channels) as u64;
+        let target = (input * u64::from(self.output_rate)).div_ceil(u64::from(self.input_rate));
+        let mut left = target.saturating_sub(self.emitted);
         let channels = self.channels;
-        let mut emitted = 0usize;
-        self.process(pending, |block| {
-            if emitted >= expected_frames {
-                return; // remaining output is resampled silence — drop it
-            }
-            let avail = block.len() / channels;
-            let take = avail.min(expected_frames - emitted);
-            if take > 0 {
-                output(&block[..take * channels]);
-                emitted += take;
-            }
-        })
+        while left > 0 {
+            pending.resize(self.resampler.input_frames_next() * channels, 0.);
+            self.process(pending, |pcm| {
+                let frames = left.min((pcm.len() / channels) as u64);
+                if frames > 0 {
+                    output(&pcm[..frames as usize * channels]);
+                    left -= frames;
+                }
+            })?;
+        }
+        pending.clear();
+        self.reset();
+        Ok(())
     }
 
     /// Clear internal state after a discontinuity (e.g. a seek).
     pub fn reset(&mut self) {
         self.resampler.reset();
+        self.delay = self.resampler.output_delay();
+        self.consumed = 0;
+        self.emitted = 0;
     }
 
     pub fn input_rate(&self) -> u32 {
@@ -216,6 +223,23 @@ mod tests {
             out_samples > 22050,
             "2x upsample should roughly double frames"
         );
+    }
+
+    #[test]
+    fn flush_keeps_filter_tail_even_on_exact_input_chunks() {
+        for frames in [1024, 2048, 44_100, 88_200] {
+            let mut rs = VoxResampler::new(44100, 48000, 1).unwrap().unwrap();
+            let mut pending = vec![0.; frames];
+            pending[frames - 12] = 1.;
+            let mut pcm = Vec::new();
+            rs.process(&mut pending, |b| pcm.extend_from_slice(b))
+                .unwrap();
+            rs.flush(&mut pending, |b| pcm.extend_from_slice(b))
+                .unwrap();
+            assert_eq!(pcm.len(), (frames * 48000).div_ceil(44100));
+            assert!(pcm[pcm.len() - 24..].iter().any(|v| v.abs() > 0.4));
+            rs.flush(&mut pending, |_| panic!("tail repeated")).unwrap();
+        }
     }
 
     #[test]

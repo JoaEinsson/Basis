@@ -64,6 +64,7 @@ import {
   useOptions,
   usePreview,
   useSheet,
+  useSecondary,
 } from "../components/listening/model";
 
 export function NowPlaying() {
@@ -93,6 +94,7 @@ export function NowPlaying() {
     return () => clearTimeout(timer);
   }, [leaving]);
   const sheet = useSheet(track?.id);
+  const secondary = useSecondary(track?.id, sheet);
   const immersion = useImmersion(Boolean(track) && !mini);
   const [zoom, setZoom] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -147,6 +149,8 @@ export function NowPlaying() {
           !paths.some(
             (path) =>
               path === lrc ||
+              path === lrc.slice(0, -3) + "vtt" ||
+              path === lrc.slice(0, -3) + "srt" ||
               path === ".musiclib/lyrics/" + lrc ||
               path ===
                 ".musiclib/lyrics/preferences/" + track.relPath + ".json" ||
@@ -211,10 +215,18 @@ export function NowPlaying() {
   }, [requestVersion, track?.id, visible, lyricsVisible]);
 
   const lines = resolution?.document?.lines;
-  const offset = resolution?.offsetMs ?? 0;
+  const offset =
+    (resolution?.offsetMs ?? 0) -
+    (snapshot?.currentTrack?.chapter?.startMs ?? 0);
   const translations = useMemo(
-    () => translationsFor(lines ?? [], sheet.data?.translations ?? []),
-    [lines, sheet.data?.translations],
+    () =>
+      translationsFor(
+        lines ?? [],
+        options.placement === "hidden"
+          ? []
+          : (secondary.data?.translations ?? []),
+      ),
+    [lines, secondary.data?.translations, options.placement],
   );
   const activeLine = useProgress(visible && lyricsVisible, (ms) =>
     lineIndex(lines ?? [], ms - offset),
@@ -498,7 +510,7 @@ export function NowPlaying() {
       },
       { once: true },
     );
-  }, [showLyrics, trackId, centered]);
+  }, [showLyrics, trackId, centered, options.layout]);
 
   if (!snapshot || !track) {
     return (
@@ -580,11 +592,13 @@ export function NowPlaying() {
     <article
       className="page now-playing-view"
       data-centered={centered || undefined}
+      data-placement={options.placement}
       data-align={alignment}
       data-soft={(options.blur && following) || undefined}
       style={
         {
           "--lyric-scale": options.scale,
+          "--secondary-scale": options.secondaryScale,
           "--lyric-font": "var(--mv-font-" + options.font + ")",
           "--lyric-spacing": options.spacing,
           "--lyric-weight": "var(--mv-font-weight-" + options.weight + ")",
@@ -624,6 +638,7 @@ export function NowPlaying() {
             if (requestTrack.current === track.id) setPanel(null);
           }}
           sheet={sheet}
+          secondary={secondary}
           resolution={resolution}
           index={activeLine}
           seek={seekLine}
@@ -712,6 +727,7 @@ export function NowPlaying() {
       <div
         className="now-playing-layout"
         data-artwork-only={!showLyrics || undefined}
+        data-reverse={(showLyrics && options.layout === "reverse") || undefined}
       >
         {[leaving, track].map((item, i) => {
           if (!item) return null;
@@ -724,6 +740,7 @@ export function NowPlaying() {
               aria-hidden={outgoing || undefined}
               inert={outgoing || undefined}
               data-leaving={outgoing || undefined}
+              data-entering={(!outgoing && !!leaving) || undefined}
               onAnimationEnd={(e) => {
                 if (outgoing && e.target === e.currentTarget)
                   setLeaving(undefined);
@@ -1011,23 +1028,35 @@ export function NowPlaying() {
                           type="button"
                           onClick={() => seekLine(index)}
                         >
-                          {index === activeLine && line.words?.length ? (
-                            <Words line={line} offset={offset} />
-                          ) : (
-                            line.text || "♪"
-                          )}
-                          {visible &&
-                            following &&
-                            snapshot.status === "playing" &&
-                            index === Math.max(0, activeLine) && (
-                              <Interlude
-                                lines={lines!}
-                                index={activeLine}
-                                offset={offset}
-                              />
+                          <span dir="auto">
+                            {index === activeLine && line.words?.length ? (
+                              <Words line={line} offset={offset} />
+                            ) : (
+                              line.text || "♪"
                             )}
+                            {visible &&
+                              following &&
+                              snapshot.status === "playing" &&
+                              index === Math.max(0, activeLine) && (
+                                <Interlude
+                                  lines={lines!}
+                                  index={activeLine}
+                                  offset={offset}
+                                />
+                              )}
+                          </span>
                           {translations.has(index) && (
-                            <small>{translations.get(index)}</small>
+                            <small dir="auto">
+                              {index === activeLine &&
+                              translations.get(index)?.words?.length ? (
+                                <Words
+                                  line={translations.get(index)!}
+                                  offset={offset}
+                                />
+                              ) : (
+                                translations.get(index)?.text
+                              )}
+                            </small>
                           )}
                         </button>
                       );
@@ -1316,7 +1345,7 @@ function LyricsQuietState({
 }) {
   return (
     <div className="lyrics-unavailable">
-      <p>{message}</p>
+      <p>{tr(message)}</p>
       {retry && (
         <button type="button" onClick={retry}>
           <RefreshCw aria-hidden="true" size={16} /> {tr("Retry")}

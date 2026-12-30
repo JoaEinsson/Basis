@@ -1,5 +1,11 @@
 import { AddTracksDialog } from "../components/playlists/AddTracksDialog";
+import {
+  ImportPlaylist,
+  ExportPlaylist,
+} from "../components/playlists/Transfer";
 import { message } from "../lib/i18n";
+import { fieldKeys, customLabel } from "../lib/customFields";
+import { useCustomFields } from "../components/shell/LibraryContext";
 import { tr } from "../lib/i18n";
 import { playlistWindow, queueLimit } from "../lib/playlistPlayback";
 import {
@@ -10,7 +16,6 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
-  FileDown,
   SlidersHorizontal,
   ArrowUp,
   CircleAlert,
@@ -21,7 +26,10 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { displayTrackTitle } from "../components/library/format";
+import {
+  displayTrackTitle,
+  formatDuration,
+} from "../components/library/format";
 import { TrackList } from "../components/library/TrackList";
 import {
   itemFromTrack,
@@ -39,7 +47,6 @@ import {
 } from "../components/ui";
 import {
   createPlaylist,
-  exchangePlaylist,
   choosePlaylistTrack,
   listPlaylists,
   parseLibraryQuery,
@@ -120,26 +127,21 @@ function PlaylistIndex() {
           <h1 id="playlists-title">{tr("Playlists")}</h1>
         </div>
         <div className="page-actions">
-          <Button
-            onClick={() => {
-              setError(null);
+          <ImportPlaylist
+            onError={(e) => {
               setNotice("");
-              void exchangePlaylist(null)
-                .then(async (result) => {
-                  if (!result) return;
-                  await refresh();
-                  setFolder("");
-                  setNotice(
-                    result[1]
-                      ? message("Imported · {0} unavailable", result[1])
-                      : tr("Imported"),
-                  );
-                })
-                .catch((e) => setError(String(e)));
+              setError(e);
             }}
-          >
-            {tr("Import Playlist")}
-          </Button>
+            onImport={async (skipped) => {
+              await refresh();
+              setFolder("");
+              setNotice(
+                skipped
+                  ? message("Imported · {0} unavailable", skipped)
+                  : tr("Imported"),
+              );
+            }}
+          />
           <Button variant="primary" onClick={() => setCreating(true)}>
             <Plus aria-hidden="true" size={16} /> {tr("New playlist")}
           </Button>
@@ -377,6 +379,7 @@ function RuleMode({
 }
 
 function PlaylistDetail({ id }: { id: string }) {
+  const defs = useCustomFields();
   const navigate = useNavigate();
   const player = usePlayer();
   const [page, setPage] = useState(0);
@@ -481,31 +484,6 @@ function PlaylistDetail({ id }: { id: string }) {
     if (!resolved) return;
     try {
       if (resolved.playlist.type === "static") {
-        const chapters = resolved.items.filter((r) => r.track);
-        const selected = row == null ? chapters[0] : resolved.items[row];
-        if (selected?.track && selected.item.cue_ms != null) {
-          const files = chapters
-            .slice(chapters.indexOf(selected))
-            .filter(
-              (r, i, a) =>
-                !i ||
-                r.item.cue_ms == null ||
-                r.item.path !== a[i - 1].item.path,
-            )
-            .slice(0, queueLimit);
-          if (
-            await player.playCollection(
-              files.map((f) => f.track!.id),
-              selected.track.id,
-              "replace",
-              0,
-              selected.item.cue_ms,
-            )
-          ) {
-            if (row === undefined) navigate("/now-playing");
-          }
-          return;
-        }
         const window = playlistWindow(resolved.items, row);
         if (!window) return;
         const played = await player.playCollection(
@@ -513,6 +491,7 @@ function PlaylistDetail({ id }: { id: string }) {
           window.ids[window.startIndex],
           "replace",
           window.startIndex,
+          window.chapters,
         );
         if (played && row === undefined) navigate("/now-playing");
         return;
@@ -565,13 +544,7 @@ function PlaylistDetail({ id }: { id: string }) {
         <div className="page-actions">
           {(playlist.type === "smart" ||
             !playlist.items.some((i) => i.cue_ms != null)) && (
-            <Button
-              onClick={() =>
-                void exchangePlaylist(id).catch((e) => setError(String(e)))
-              }
-            >
-              <FileDown aria-hidden size={16} /> {tr("Export Playlist")}
-            </Button>
+            <ExportPlaylist key={id} id={id} />
           )}
           <Button onClick={() => setRenaming(true)}>
             <Pencil aria-hidden="true" size={16} /> {tr("Rename")}
@@ -683,6 +656,11 @@ function PlaylistDetail({ id }: { id: string }) {
                   <option value="album">{tr("album")}</option>
                   <option value="lastPlayed">{tr("last played")}</option>
                   <option value="playCount">{tr("play count")}</option>
+                  {fieldKeys(defs).map((f) => (
+                    <option key={f} value={f}>
+                      {customLabel(f, defs)}
+                    </option>
+                  ))}
                 </select>
               </label>
               <button
@@ -1034,6 +1012,14 @@ export function StaticPlaylistEditor({
                             items[row.index] = {
                               ...next,
                               cue_ms: items[row.index].cue_ms,
+                              cue_end_ms: items[row.index].cue_end_ms,
+                              hint:
+                                items[row.index].cue_ms != null
+                                  ? {
+                                      ...next.hint,
+                                      title: items[row.index].hint.title,
+                                    }
+                                  : next.hint,
                             };
                             return onSave({ ...playlist, items });
                           })
@@ -1186,11 +1172,10 @@ export function staticPlaylistItemPresentation(
             ),
       subtitle:
         (resolvedItem.item.cue_ms != null
-          ? Math.floor(resolvedItem.item.cue_ms / 60000) +
-            ":" +
-            String(Math.floor(resolvedItem.item.cue_ms / 1000) % 60).padStart(
-              2,
-              "0",
+          ? formatDuration(resolvedItem.item.cue_ms) +
+            " – " +
+            formatDuration(
+              resolvedItem.item.cue_end_ms ?? resolvedItem.track.durationMs,
             ) +
             " · "
           : "") + (resolvedItem.track.artist ?? tr("Unknown artist")),

@@ -1,8 +1,8 @@
 # Basis roadmap
 
-The 0.8.1–0.16.1 sequence builds on v0.8.0. Source is at 0.16.1. See [STATUS.md](STATUS.md)
-for current implementation and verification. Release numbers here identify
-development scope. Publishing and tagging are separate operations.
+The working tree covers 0.17.0–0.22.0 on top of 0.16.1. See [STATUS.md](STATUS.md)
+for implementation evidence and remaining checks. Version numbers below
+identify development scope. Publishing and tagging are separate operations.
 
 ## Release sequence
 
@@ -19,9 +19,17 @@ development scope. Publishing and tagging are separate operations.
 | 0.16.0 | English and Brazilian Portuguese, accessibility and resource checks, Linux packaging, Flatpak evaluation and documentation |
 | 0.16.1 | Playlist and selection improvements, MusicBrainz field replacement, streamlined Insights and Windows Open With registration |
 
-## Planned work toward 1.0
+## Library, playback and integrations
 
 ### 0.17.0 — Library integrity and format compatibility
+
+Detect external moves and renames. Preserve listening history, favorites,
+ratings, playlists, lyrics and edits when reconnecting a track. Review
+ambiguous matches. Diagnose damaged data, back up and restore `.musiclib`,
+and recover interrupted writes without overwriting the only good copy.
+Keep the index intact on disconnect. Let the user reopen recent folders
+with one active library at a time. Standalone playback outside the library
+requires a separate product decision.
 
 Include custom fields in the backup, restore and relinking plan before
 exposing them in the editor. The 0.16.1 reader rejects unknown keys in the
@@ -36,7 +44,12 @@ saved views and smart playlists that reference new fields, too. An unsupported
 rule must never silently broaden results or be dropped on save. Verify recovery
 after an interrupted write, backup restoration, relinking and a clean reindex.
 
-### 0.18.0 — User-defined metadata
+### 0.18.0 — Metadata and user-defined fields
+
+Match recordings with Chromaprint and AcoustID. Review MusicBrainz albums by
+edition, country, release year and track position. Offer alternate covers and
+resolutions, optional artist photos and biographies, filename extraction,
+detailed credits and multi-level undo. Preview changes before saving.
 
 Make custom fields a core part of the metadata editor before 1.0.
 
@@ -54,6 +67,31 @@ Acceptance check: create a list field named “Humor”, assign “Calmo” to
 several tracks, group by it and save a matching smart playlist. Rename the
 field, reopen the library on another device and rebuild the index. The same
 tracks must still match and the original audio files must remain unchanged.
+
+### 0.19.0 — Audio
+
+Analyze missing ReplayGain locally. Add per-output and custom EQ presets,
+pitch-preserving speed, CUE boundaries, AIFF, WavPack, APE, playback details
+and Bluetooth recovery. Evaluate exclusive WASAPI and bit-perfect playback.
+
+### 0.20.0 — Lyrics and Now Playing
+
+Check provider APIs and licenses. Extend translation layouts, pronunciation
+and transliteration, word timing, typography, layouts, the sync editor and
+track transitions. Preserve reduced motion and offline editing.
+
+### 0.21.0 — Offline discovery
+
+Rediscover old favorites, less played tracks by favorite artists and music
+from the same season in past years. Suggest full albums and daily mixes.
+Reduce shuffle repetition, offer optional queue continuation, and show
+monthly and annual statistics and an annual recap. Use local history only.
+
+### 0.22.0 — Integrations and distribution
+
+Streamline Last.fm and Discord. Add global shortcuts, optional paired LAN
+remote control with revocation, player and playlist imports, export copies to
+external devices, file manager integration and Flatpak. Evaluate Flathub.
 
 ## Earlier cycle references
 

@@ -1,11 +1,208 @@
 # Current status
 
-The source covers [0.8.1 through 0.16.1](ROADMAP.md#release-sequence).
+The working tree includes [0.17 through 0.22](ROADMAP.md#release-sequence)
+on top of 0.16.1. Release metadata is prepared for 0.22.0.
 Packaging, publishing and tagging are separate. See the
 [earlier implementation evidence](legacy/history/STATUS_through_0.15.md),
 [architecture](ARCHITECTURE.md) and [release runbook](RELEASE_AND_SIGNING.md).
 
-## Working tree
+## 0.17.0 library integrity
+
+Settings → Library now offers recent folders, integrity checks, backup,
+restore and missing-track review. Windows tests with temporary folders
+covered drive replacement, interrupted restore, ambiguous moves, return
+at the original path and rebuilding the index after a confirmed move.
+Further Windows tests covered a second move and reuse of the same path,
+an undo-only field value, and a target with an unindexed favorite. Conflicts
+with an existing lyric edit or a different recording preserved the original
+notes, field assignments and path mappings. After
+restore and a clean index, CUE titles, repetitions, boundaries and the
+Humor → Calmo playlist still matched. Integrity checks identified both
+dependent files for missing or mistyped fields. Invalid snapshots were
+refused and the previous tree was retained when restoring a good one.
+Windows (`node scripts/check-field-compat.mjs`) and Ubuntu under WSL
+compiled an isolated v0.16.1 editor and tested both writer orders. On Windows, the probe uses
+a short temporary path for the original SQLite reader. The old editor preserved
+the new fields, saved view and smart playlist byte for byte. Reopening and a
+clean reindex preserved the standard edits and playlist results.
+Headless Edge covered
+pt-BR at 640 × 560 and English at 1160 × 720 with simulated native commands.
+In Ubuntu's WebKitGTK the Portuguese integrity check reported six healthy
+data files. Reindexing retained all four disposable tracks.
+An isolated Windows release build with WebView2 selected a four-track
+folder in pt-BR, created a backup, switched to English, opened a one-track
+folder and returned via Recent folders. With the test folder temporarily
+unavailable at startup, the app kept both shortcuts. Reconnecting restored
+the paused queue without a restart. After confirming restore, the six files
+in both the restored tree and `.basis-recovery/` matched the backup by SHA-256.
+Rebuilding kept both Calmo matches and the four original WAV hashes.
+Static playlists now share one SQLite read transaction for paths and
+suggestions. A [10,000-track probe](PERFORMANCE.md#missing-playlist-entries)
+and regression tests cover missing, ambiguous and repeated references.
+Album detail now uses the toolbar for Back. A Windows regression test with
+two albums preserved Home ordering after creating and editing a sibling LRC.
+Adding a WAV promoted the album and removing it restored the previous order.
+Check physical drive removal and installed builds on Windows and Arch/KDE.
+
+Standalone playback outside the library still requires a separate decision.
+
+## 0.18.0 metadata
+
+Edit details now includes typed personal fields, batch preview, dependent
+views and playlists, and extraction from filenames. The query engine uses
+stable field IDs for filters, sorting, columns, grouping and smart playlists.
+Temporary Windows libraries covered Humor → Calmo, a label change, reindex,
+restore and ten undo steps for standard edits. MusicBrainz → Album editions
+includes track pairing, release selection and artwork previews. Headless Edge
+exercised the edit and review screens in both languages and themes with
+simulated IPC, including track credits, AcoustID and artist profiles.
+Windows passed 185 frontend tests, 154 Rust unit tests, the updater signature
+test, Clippy, types, lint and build. A later parallel test exposed a race
+between artist and album previews. The fix retains previews by library ID
+and digest under the same memory limit. Live requests returned album editions,
+an archive thumbnail, 11 recording credits, five articles and an attributed
+Commons photo. Provider requests occasionally returned busy. The synthetic
+11,025 Hz fingerprint matched FFmpeg. Backup, rebuild, undo and relinking
+used temporary libraries. A Windows → Ubuntu/WSL → Windows round trip with
+separate fixtures passed in both directions. Only the music tree and a test
+marker crossed the boundary. Each destination rebuilt SQLite twice, checked
+the renamed field, view, playlist order and original WAV bytes. Test AcoustID
+with configured credentials and check packaged desktop dialogs separately.
+
+## 0.19.0 audio
+
+Audio settings include named EQ presets, output-specific curves and local
+ReplayGain with cancellation. Track information shows the active stream.
+Headless Edge used simulated IPC in pt-BR Nocturne and English Paper for
+these flows. Windows desktop tests with synthetic files passed for gain,
+AIFF 16/24-bit, WavPack PCM, silent APE, seeking and overlap. Two seconds of
+440 Hz measured 439.67–440 Hz across 50%, 125% and 200% tempo in DSP tests.
+All 11 Windows audio checks passed, including CUE seeks and handoff, forced
+output loss with a stale resume request, and non-silent APE samples compared
+with FFmpeg. Edge simulated CUE queue and playlist behavior in both locales.
+191 web tests, 160 Rust tests, the signature check, 30 Voxio tests, Clippy,
+TypeScript, ESLint and web build passed. Shared WASAPI is documented in
+ARCHITECTURE. Under WSLg, ALSA's Pulse plugin reported transient I/O errors
+before its first buffer. After the startup fix all nine native playback
+checks passed twice, including natural continuation. Two Windows tests
+forced an output rebuild. A stale Resume and a late suggestion after
+Stop both left the replacement output paused until explicit playback.
+Windows and Ubuntu imported a two-file CUE with INDEX 00 and INDEX 01
+in different files. In the Windows release build the preview matched
+three entries, the playlist showed all three titles and ranges and the
+middle chapter played with a duration of 12 seconds. A separate
+muted audio check on Windows and WSLg confirmed gapless handoff from a
+1,200 ms tail to the first 600 ms of the next recording.
+Physical Bluetooth loss and Arch/KDE remain open.
+
+## 0.20.0 lyrics
+
+The local SRT/WebVTT source, reading layers and sync editor passed 192 web
+tests, 163 Rust tests, signature verification, Clippy, TypeScript, ESLint and
+web build. Edge with simulated IPC covered the compact editor, reverse layout
+and stacked/parallel readings in pt-BR Nocturne and English Paper. WebView2
+loaded two WebVTT markers offline. Clicking the second while paused sought
+to 0:30 of 1:25. Closing and reopening restored the same paused position.
+The Windows file dialogs exported both markers as LRC and reimported them
+over a changed draft without saving a lyric edit. Check Linux pickers and
+synchronized presentation on a second display.
+On Ubuntu under WSL, WebKitGTK loaded a local WebVTT beside a
+silent WAV, followed successive lines and revealed timing controls on hover.
+The active line remained visible after a half-second offset and reset.
+Windows playback resolution and offline search tests distinguished
+multi-dot filenames, including ambiguous and unique legacy LRC mirrors.
+LRCLIB is still the only online source. Other services need approved access
+to full lyrics.
+
+## 0.21.0 discovery
+
+Home opens five local selections. Insights now includes a monthly and
+annual recap. Queue continuation is off by default. Windows passed 194 web
+tests, 166 Rust tests, the signature test, Clippy, types, lint and build.
+Edge with simulated IPC covered both locales and themes, the compact queue,
+album suggestions and calendar controls. The queue test also passed after
+tightening undo and resume handling. On Windows the muted native audio test
+reached the end of a temporary queue and started the next daily selection.
+Slow discovery could miss the decoder handoff. Tests now cover a result
+withheld until after the decoder stopped, cancellation, empty results and
+a two-second timeout. All ten native player tests passed on Windows and
+in three consecutive WSLg runs. One earlier WSLg run timed out connecting
+to PulseAudio before the chapter test opened its output.
+The [synthetic catalog check](PERFORMANCE.md#022-discovery) measured the
+daily selection and album suggestions at 1,000 through 100,000 tracks on
+Ubuntu under WSL. Check sparse libraries and HDD performance on Arch/KDE.
+
+## 0.22.0 integrations
+
+Settings includes global shortcuts, Last.fm authorization on return,
+optional Discord details and a phone remote. Playlists previews imports
+and copies tracks to a new folder. Windows registered and released a
+temporary global shortcut. HTTPS loopback tests exercised pairing, origin
+checks, desktop confirmation and revocation with a simulated transport.
+Edge with simulated IPC covered desktop pairing, import, copy and shortcuts.
+Two mobile viewports covered reload during pairing, playback and revocation.
+Test an actual phone, KDE portal assignments, removable storage and accounts
+separately.
+
+File selection keeps repeated paths in order and expands folders in one
+read transaction. Windows and Ubuntu tested a folder containing literal
+`%` and `_`, nested tracks, an outside file and both sides of the 200-track
+limit. Oversized selections offer a new pick without replacing the queue.
+The file picker retains paths for Refresh without a second OS event.
+WebKitGTK on a private Ubuntu display handled a repeated file and an
+unavailable path, a second request with 201 entries and a three-track
+folder in English and pt-BR. All three WAV hashes stayed unchanged.
+Folder selection and Refresh appear only for unresolved paths.
+An Ubuntu second launch timed out waiting for the first window and panicked.
+After separating D-Bus replies from window work, two runs of four folder
+opens returned in 103–150 ms per launch. A private D-Bus test held the
+first callback open, filled the queue, rejected overflow and malformed
+input, then verified ordered delivery and recovery. It passed three
+times independently and again in the full Ubuntu suite.
+
+The [50,000-entry import probe](PERFORMANCE.md#playlist-import-preview)
+previewed repeated references in 826 ms on Ubuntu and 1.39 s on Windows.
+Both refused oversized metadata without writing a playlist and checked smart export
+order, validation of personal fields, CUE boundaries and skipped entries
+in an Apple XML library. Run a copy to a removable drive on the target PC.
+
+The [Flatpak preview](RELEASE_AND_SIGNING.md#flatpak-preview) compiled
+offline with GNOME SDK 50. WSL used a separate export with the icon validator
+mounted at its expected location. The 12 MB bundle installed into a temporary
+profile with a byte-identical executable after the playlist, file selection
+and D-Bus changes. On a private X11 display, the installed app in pt-BR
+showed two copies of the selected track and one unavailable path, refused
+201 entries and handled four consecutive folder launches in the same window.
+The three WAV hashes were unchanged. This WSL session lacked the Flatpak
+session helper and used a preselected test folder. Verify portal access on KDE.
+An earlier WebKitGTK build
+detected a seventh WAV while the sixth was playing. Enabling continuation
+added the new track and playback advanced to it. MPRIS confirmed its title.
+Pause held at 3.445 s across two polls and Play advanced to 5.237 s.
+Earlier installs covered package-managed updates, persistent pt-BR and local
+WebVTT. Ubuntu's native build showed offline lyrics in both languages.
+
+The Windows x64 release build produced an unsigned local NSIS installer.
+Its CRC passed. The extracted executable matched the build byte for byte
+after Tauri set the bundle marker from `UNK` to `NSS`. Installation, shell
+registration and signed upgrade remain separate checks.
+
+204 frontend tests, TypeScript, ESLint, Prettier, the production web build,
+rustfmt, Clippy, ten release tests and the version check passed. Windows
+passed 192 Rust unit tests and Ubuntu under WSL passed 190. The Linux suite
+and both Clippy configurations passed after updating zbus and zvariant
+for 0.22.0. Both platforms
+passed updater signature verification. Windows reproduced and fixed failures on long
+paths for SQLite and atomic session writes, plus playlist imports where
+the root differed in capitalization. The original sandbox paths now pass.
+Linux Clippy also checked the Flatpak feature set. Production pnpm and
+Cargo audits passed with 14 allowed Cargo warnings. AppStream and desktop
+file validation passed on Ubuntu.
+The web tests cover the English and pt-BR parameters sent to ten native
+file and folder commands. The queue tests now supply a waveform response
+even when a slow run crosses the 450 ms loading delay.
+
+## Playback defaults
 
 The waveform and 24 FPS visualizer default to on. Saved choices take priority.
 Edge with synthetic levels verified motion and stable artwork on pause/resume
@@ -68,7 +265,11 @@ Check live playback and first-track load on the Arch/KDE notebook next.
    and playlist navigation. Exercise inaccessible drives, low space and interrupted
    writes. Check live MusicBrainz, cover and lyric selection, then work offline,
    adjust timing, restart and verify cancellation after rapid skips.
-2. With test accounts, authorize Last.fm and ListenBrainz, play to threshold,
+2. Pair a phone on the same LAN, confirm the code, pause, resume and revoke.
+   Check that a revoked tab cannot control playback. Copy a playlist to
+   removable storage and compare the exported files with the originals.
+   With test credentials, identify a track through AcoustID. With test
+   accounts, authorize Last.fm and ListenBrainz, play to threshold,
    retry after reconnect and verify exactly one entry. Check private listening,
    artist/folder exclusions, favorite mirroring, Discord presence, credential
    storage and disconnect. No live accounts were used here.

@@ -37,8 +37,13 @@ pub async fn desktop_minimize(
 
 #[tauri::command]
 #[specta::specta]
-pub fn desktop_startup(app: AppHandle, enabled: Option<bool>) -> Result<bool, String> {
-    crate::desktop::startup::registration(&app, enabled).map_err(|e| e.to_string())
+pub fn desktop_startup(app: AppHandle, enabled: Option<bool>) -> Result<Option<bool>, String> {
+    if crate::local_settings::PACKAGE_MANAGED {
+        return Ok(None);
+    }
+    crate::desktop::startup::registration(&app, enabled)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -91,15 +96,20 @@ pub async fn desktop_open_files(
     state: State<'_, AppState>,
     desktop: State<'_, Arc<DesktopService>>,
     choose: bool,
+    portuguese: bool,
 ) -> Result<OpenFilesReview, String> {
-    if choose {
+    let paths = if choose {
         let (sender, receiver) = mpsc::sync_channel(1);
         app.dialog()
             .file()
-            .set_title("Open audio files")
+            .set_title(if portuguese {
+                "Abrir arquivos de áudio"
+            } else {
+                "Open audio files"
+            })
             .add_filter(
-                "Audio",
-                &["mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav"],
+                if portuguese { "Áudio" } else { "Audio" },
+                crate::library::scanner::AUDIO_EXTENSIONS,
             )
             .pick_files(move |paths| {
                 let _ = sender.send(paths);
@@ -111,18 +121,18 @@ pub async fn desktop_open_files(
         if let Some(paths) = paths {
             let paths = paths
                 .into_iter()
+                .take(MAX_OPEN_TRACKS + 1)
                 .map(PathBuf::try_from)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())?;
-            desktop.receive_files(&app, paths);
+            desktop.store_files(paths.clone(), false)?;
+            paths
         } else {
-            return Ok(OpenFilesReview {
-                tracks: vec![],
-                unavailable: vec![],
-            });
+            return Ok(OpenFilesReview::default());
         }
-    }
-    let paths = desktop.pending_files()?;
+    } else {
+        desktop.pending_files()?
+    };
     let library = state.active_library()?;
     tauri::async_runtime::spawn_blocking(move || files::review(library, paths))
         .await
@@ -148,6 +158,7 @@ pub async fn desktop_reveal_track(
         .active_library()?
         .ok_or("Choose a music folder first")?;
     tauri::async_runtime::spawn_blocking(move || {
+        library.check_drive()?;
         let track = library
             .database
             .tracks_by_ids(&[track_id])?

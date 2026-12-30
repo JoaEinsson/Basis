@@ -77,6 +77,9 @@ pub fn updater_set_automatic_checks(
 pub fn linux_desktop_integration_status(
     app: tauri::AppHandle,
 ) -> Result<LinuxDesktopIntegration, String> {
+    if local_settings::PACKAGE_MANAGED {
+        return Ok(unsupported_linux_integration());
+    }
     linux_desktop_integration_status_impl(&app)
 }
 
@@ -85,6 +88,9 @@ pub fn linux_desktop_integration_status(
 pub async fn linux_desktop_integration_install(
     app: tauri::AppHandle,
 ) -> Result<LinuxDesktopIntegration, String> {
+    if local_settings::PACKAGE_MANAGED {
+        return Ok(unsupported_linux_integration());
+    }
     tauri::async_runtime::spawn_blocking(move || linux_desktop_integration_install_impl(&app))
         .await
         .map_err(|e| e.to_string())?
@@ -95,6 +101,9 @@ pub async fn linux_desktop_integration_install(
 pub async fn linux_desktop_integration_remove(
     app: tauri::AppHandle,
 ) -> Result<LinuxDesktopIntegration, String> {
+    if local_settings::PACKAGE_MANAGED {
+        return Ok(unsupported_linux_integration());
+    }
     tauri::async_runtime::spawn_blocking(move || linux_desktop_integration_remove_impl(&app))
         .await
         .map_err(|e| e.to_string())?
@@ -265,7 +274,6 @@ fn linux_desktop_integration_remove_impl(
     Err("Desktop integration is only available on Linux.".to_string())
 }
 
-#[cfg(not(target_os = "linux"))]
 fn unsupported_linux_integration() -> LinuxDesktopIntegration {
     LinuxDesktopIntegration {
         supported: false,

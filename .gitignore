@@ -3,6 +3,7 @@ node_modules/
 .pnpm-store/
 dist/
 src-tauri/target/
+src-tauri/vendor/voxio/target/
 src-tauri/target-*/
 src-tauri/gen/
 

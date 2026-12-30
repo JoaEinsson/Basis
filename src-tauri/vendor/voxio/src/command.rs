@@ -3,7 +3,7 @@ use crate::{
     error::{Result, VoxError},
     event::{EndReason, StartReason, VoxEvent},
     output::AudioBinding,
-    resampler::VoxResampler,
+    rate::PlaybackRate,
     scan,
     state::SharedState,
 };
@@ -30,9 +30,10 @@ pub(crate) enum SeekPosition {
     Relative(f64),
 }
 
+type PlaySource = (String, Option<(u32, Option<u32>)>);
 pub(crate) enum VoxCommand {
-    Play(String, Option<f64>),
-    QueueNext(String),
+    Play(PlaySource, Option<f64>),
+    QueueNext(PlaySource),
     ClearNext,
     Seek(SeekPosition),
     Pause,
@@ -66,9 +67,6 @@ fn seek_prefill(pending_seek: &Option<f64>) -> Prefill {
     }
 }
 
-fn effective_rate(rate: u32, speed: u32) -> u32 {
-    (rate as u64 * speed as u64 / 100).clamp(1, u32::MAX as u64) as u32
-}
 fn blend(out: f32, incoming: f32, index: usize, total: usize) -> f32 {
     let f = (index as f32 / total.max(1) as f32).min(1.);
     out * (1. - f) + incoming * f
@@ -77,7 +75,7 @@ fn blend(out: f32, incoming: f32, index: usize, total: usize) -> f32 {
 // interleaved layout before mixing, even when their source formats differ.
 fn read_block(
     decoder: &mut VoxDecoder,
-    resampler: &mut Option<VoxResampler>,
+    resampler: &mut Option<PlaybackRate>,
     pending: &mut Vec<f32>,
     channels: usize,
     gain: f32,
@@ -106,7 +104,7 @@ struct QueuedSource {
     mixed: usize,
     fade_len: usize,
     decoder: VoxDecoder,
-    resampler: Option<VoxResampler>,
+    resampler: Option<PlaybackRate>,
     input_channels: usize,
 }
 
@@ -121,10 +119,10 @@ struct VoxWorker {
 
     current: Option<VoxDecoder>,
     next: Option<QueuedSource>,
-    resampler: Option<VoxResampler>,
+    resampler: Option<PlaybackRate>,
     pending: Vec<f32>,
     input_channels: usize,
-    deferred_next: Option<String>,
+    deferred_next: Option<PlaySource>,
     rg_mode: ReplayGainMode,
     gain: f32,
     speed: u32,
@@ -261,9 +259,16 @@ impl VoxWorker {
     /// Recompute linear gain from `current`'s ReplayGain tags
     fn update_gain(&mut self) {
         self.gain = match &self.current {
-            Some(d) => d.info.replaygain.linear_gain(self.rg_mode),
+            Some(d) => d
+                .info
+                .replaygain
+                .supplemented(d.measured)
+                .linear_gain(self.rg_mode),
             None => 1.0,
         };
+        self.state
+            .track_gain
+            .store(self.gain.to_bits(), std::sync::atomic::Ordering::Release);
     }
 
     /// Adopt the latest stream rebind: swap in the new ring buffer and format,
@@ -284,18 +289,20 @@ impl VoxWorker {
         self.pending.clear();
 
         if let Some(next) = self.next.as_mut() {
-            next.resampler = VoxResampler::new(
-                effective_rate(next.decoder.info.sample_rate, self.speed),
+            next.resampler = PlaybackRate::new(
+                next.decoder.info.sample_rate,
                 self.output_rate,
                 next.input_channels,
+                self.speed,
             )?;
         }
 
         if let Some(current) = self.current.as_ref() {
-            self.resampler = VoxResampler::new(
-                effective_rate(current.info.sample_rate, self.speed),
+            self.resampler = PlaybackRate::new(
+                current.info.sample_rate,
                 self.output_rate,
                 current.info.channels,
+                self.speed,
             )?;
             self.handle_seek(resume_at)?;
         }
@@ -322,8 +329,8 @@ impl VoxWorker {
         }
 
         let mut pending_seek: Option<f64> = None;
-        let mut pending_next: Option<String> = None;
-        let mut pending_play: Option<String> = None;
+        let mut pending_next: Option<PlaySource> = None;
+        let mut pending_play: Option<PlaySource> = None;
 
         loop {
             match self.rx.try_recv() {
@@ -404,17 +411,27 @@ impl VoxWorker {
                     self.speed = speed;
                     self.state.dsp.set_speed(speed);
                     if let Some(decoder) = self.current.as_ref() {
-                        self.resampler = VoxResampler::new(
-                            effective_rate(decoder.info.sample_rate, speed),
+                        self.resampler = PlaybackRate::new(
+                            decoder.info.sample_rate,
                             self.output_rate,
                             self.input_channels,
+                            speed,
                         )?;
                         self.handle_seek(at)?;
                     }
                 }
             }
             VoxCommand::ReplayGain(mode) => {
-                self.rg_mode = mode;
+                if mode != self.rg_mode {
+                    self.rg_mode = mode;
+                    for decoder in self
+                        .current
+                        .iter_mut()
+                        .chain(self.next.iter_mut().map(|next| &mut next.decoder))
+                    {
+                        lookup_gain(&self.state, decoder, mode);
+                    }
+                }
                 self.update_gain();
             }
             VoxCommand::Stop => {
@@ -431,7 +448,7 @@ impl VoxWorker {
         Ok(Flow::Continue)
     }
 
-    fn handle_play(&mut self, path: String, prefill: Prefill) -> Result<()> {
+    fn handle_play(&mut self, (path, range): PlaySource, prefill: Prefill) -> Result<()> {
         self.state.start_seek();
         self.state.reset_samples();
         self.pending.clear();
@@ -446,18 +463,20 @@ impl VoxWorker {
             });
         }
 
-        match VoxDecoder::open(&path) {
-            Ok(decoder) => {
+        match VoxDecoder::open_range(&path, range) {
+            Ok(mut decoder) => {
+                lookup_gain(&self.state, &mut decoder, self.rg_mode);
                 let info = decoder.info.clone();
                 let duration = decoder.playable_duration().unwrap_or(0.0);
 
                 self.state.set_duration_secs(duration);
                 self.begin_track(&decoder);
                 self.input_channels = info.channels;
-                self.resampler = VoxResampler::new(
-                    effective_rate(info.sample_rate, self.speed),
+                self.resampler = PlaybackRate::new(
+                    info.sample_rate,
                     self.output_rate,
                     info.channels,
+                    self.speed,
                 )?;
                 self.current = Some(decoder);
                 self.update_gain();
@@ -489,16 +508,22 @@ impl VoxWorker {
         Ok(())
     }
 
-    fn set_next(&mut self, path: String) {
-        if self.next.as_ref().is_some_and(|q| q.decoder.path() == path) {
+    fn set_next(&mut self, (path, range): PlaySource) {
+        if self
+            .next
+            .as_ref()
+            .is_some_and(|q| q.decoder.path() == path && q.decoder.range == range)
+        {
             return;
         }
         self.next = None;
-        let queued = VoxDecoder::open(&path).and_then(|decoder| {
-            let resampler = VoxResampler::new(
-                effective_rate(decoder.info.sample_rate, self.speed),
+        let queued = VoxDecoder::open_range(&path, range).and_then(|mut decoder| {
+            lookup_gain(&self.state, &mut decoder, self.rg_mode);
+            let resampler = PlaybackRate::new(
+                decoder.info.sample_rate,
                 self.output_rate,
                 decoder.info.channels,
+                self.speed,
             )?;
             Ok(QueuedSource {
                 ahead: Default::default(),
@@ -533,7 +558,7 @@ impl VoxWorker {
     fn handle_seek(&mut self, target_secs: f64) -> Result<()> {
         self.seeked = true;
         if let Some(next) = self.next.take() {
-            self.set_next(next.decoder.path().to_owned())
+            self.set_next((next.decoder.path().to_owned(), next.decoder.range))
         }
         self.state.start_seek();
 
@@ -650,7 +675,12 @@ impl VoxWorker {
                     &mut outgoing,
                 )?;
                 if !ended {
-                    let gain = next.decoder.info.replaygain.linear_gain(self.rg_mode);
+                    let gain = next
+                        .decoder
+                        .info
+                        .replaygain
+                        .supplemented(next.decoder.measured)
+                        .linear_gain(self.rg_mode);
                     while next.ahead.len() < outgoing.len() {
                         let mut incoming = Vec::new();
                         match read_block(
@@ -931,6 +961,18 @@ impl VoxWorker {
 
     fn get_elapsed(&self) -> f64 {
         self.state.get_samples() as f64 / (self.output_rate as f64 * self.output_channels as f64)
+    }
+}
+
+fn lookup_gain(state: &SharedState, decoder: &mut VoxDecoder, mode: ReplayGainMode) {
+    let tags = decoder.info.replaygain;
+    if mode != ReplayGainMode::Off && (tags.track_gain_db.is_none() || tags.album_gain_db.is_none())
+    {
+        decoder.measured = state
+            .gain_lookup
+            .get()
+            .and_then(|lookup| lookup(decoder.path()))
+            .unwrap_or_default();
     }
 }
 

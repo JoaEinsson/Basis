@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Basis</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg viewBox="0 0 30 36" aria-hidden="true">
+          <path
+            d="M2 4H18A7 7 0 0 1 18 18H2M18 18A7 7 0 0 1 18 32H2M2 9H13L21 18 13 27H2"
+          /></svg
+        >Basis
+      </header>
+      <section id="pair">
+        <h1 id="prompt"></h1>
+        <strong id="code"></strong>
+      </section>
+      <section id="controls" hidden>
+        <h1 id="title"></h1>
+        <p id="artist"></p>
+        <progress id="progress" max="1" value="0"></progress>
+        <div class="time">
+          <span id="position"></span><span id="duration"></span>
+        </div>
+        <div class="buttons">
+          <button id="previous">
+            <svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 8 12l11 7z" /></svg>
+          </button>
+          <button id="toggle">
+            <svg viewBox="0 0 24 24"><path id="icon" d="M7 4v16l13-8z" /></svg>
+          </button>
+          <button id="next">
+            <svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l11 7-11 7z" /></svg>
+          </button>
+        </div>
+        <div class="buttons volume">
+          <button id="quieter">−</button><button id="mute"></button
+          ><button id="louder">+</button>
+        </div>
+      </section>
+      <p role="status" id="status"></p>
+    </main>
+  </body>
+</html>

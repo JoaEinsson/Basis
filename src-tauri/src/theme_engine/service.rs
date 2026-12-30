@@ -200,6 +200,7 @@ pub fn delete_theme(root: &Path, id: &str) -> Result<ThemeSelectionDto, String> 
     let path = theme_path(root, id)?;
     if path.exists() {
         read_custom_theme(&path)?;
+        let _write = crate::portable::backup::writer()?;
         fs::remove_file(&path).map_err(|error| format!("Could not delete theme {id}: {error}"))?;
     }
     if workspace.theme.light_selection == id {
@@ -366,7 +367,7 @@ fn load_custom_themes(root: &Path) -> Result<(Vec<ThemeDocument>, Vec<String>), 
     Ok((documents, warnings))
 }
 
-fn read_custom_theme(path: &Path) -> Result<ThemeDocument, String> {
+pub(crate) fn read_custom_theme(path: &Path) -> Result<ThemeDocument, String> {
     let mut document: ThemeDocument =
         crate::portable::workspace::read_json(path, "Theme", MAX_THEME_BYTES)?;
     migrate_theme(&mut document)?;
@@ -437,7 +438,7 @@ fn apply_contrast_policy(
 ) {
     let accent = token_text(tokens, "color.accent.primary").unwrap_or("#49d9c7");
     let on_accent = token_text(tokens, "color.accent.onAccent").unwrap_or("#ffffff");
-    if contrast_ratio(accent, on_accent).map_or(true, |ratio| ratio < 4.5) {
+    if contrast_ratio(accent, on_accent).is_none_or(|ratio| ratio < 4.5) {
         let safe = safe_on_accent(accent);
         tokens.insert(
             "color.accent.onAccent".to_owned(),
@@ -457,7 +458,7 @@ fn apply_contrast_policy(
         ));
     }
     let focus = token_text(tokens, "color.focus.ring").unwrap_or("#a5f4e6");
-    if contrast_ratio(canvas, focus).map_or(true, |ratio| ratio < 3.0) {
+    if contrast_ratio(canvas, focus).is_none_or(|ratio| ratio < 3.0) {
         tokens.insert(
             "color.focus.ring".to_owned(),
             ThemeTokenValue::Text(safe_on_accent(canvas)),
@@ -469,7 +470,7 @@ fn apply_contrast_policy(
     }
     let selection = token_text(tokens, "color.selection.background").unwrap_or("#123734");
     let selection_text = token_text(tokens, "color.selection.foreground").unwrap_or("#f4f5f7");
-    if contrast_ratio(selection, selection_text).map_or(true, |ratio| ratio < 3.0) {
+    if contrast_ratio(selection, selection_text).is_none_or(|ratio| ratio < 3.0) {
         tokens.insert(
             "color.selection.foreground".to_owned(),
             ThemeTokenValue::Text(safe_on_accent(selection)),
@@ -585,6 +586,7 @@ fn validate_metadata_json_value(value: &serde_json::Value) -> Result<(), String>
 }
 
 fn write_atomic_backup(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let _write = crate::portable::backup::writer()?;
     let backup = path.with_extension("json.bak");
     let parent = backup
         .parent()

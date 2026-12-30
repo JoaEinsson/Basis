@@ -191,17 +191,16 @@ describe("Now Playing lyrics", () => {
         durationMs: 5000000,
       },
     });
-    expect(await screen.findByText("Row 3456")).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    expect(
+      (await screen.findByText("Row 3456")).closest("button"),
+    ).toHaveAttribute("aria-current", "true");
     expect(
       view.container.querySelectorAll(".lyrics-line").length,
     ).toBeLessThanOrEqual(200);
     fireEvent.click(screen.getByText("Later lines"));
     expect(screen.getByText("Row 3600")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Resume follow"));
-    expect(screen.getByText("Row 3456")).toHaveAttribute(
+    expect(screen.getByText("Row 3456").closest("button")).toHaveAttribute(
       "aria-current",
       "true",
     );
@@ -315,8 +314,12 @@ describe("Now Playing lyrics", () => {
     fireEvent.click(screen.getByText("Save lyrics"));
     expect(await screen.findByRole("alert")).toHaveTextContent("line 2");
     expect(mocks.listening.parse).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("Import LRC"));
+    fireEvent.click(screen.getByText("Import timed text"));
     await waitFor(() => expect(draft).toHaveValue("[00:03.000]Local text"));
+    fireEvent.click(screen.getByLabelText("Undo timing change"));
+    expect(draft).toHaveValue(timed + "\nuntimed");
+    fireEvent.click(screen.getByLabelText("Redo timing change"));
+    expect(draft).toHaveValue("[00:03.000]Local text");
     fireEvent.click(screen.getByText("Export LRC"));
     await waitFor(() =>
       expect(mocks.listening.lrc).toHaveBeenLastCalledWith(
@@ -332,6 +335,7 @@ describe("Now Playing lyrics", () => {
           edited: "[00:03.000]Local text",
           revision: null,
         }),
+        null,
       ),
     );
     await waitFor(() =>
@@ -359,12 +363,81 @@ describe("Now Playing lyrics", () => {
     expect(screen.queryByText(/Up next/)).toBeNull();
   });
 
+  it("edits a timed reading separately and respects its display preference", async () => {
+    const primary = {
+      revision: null,
+      edited: null,
+      translation: "[00:01]Translated",
+      bookmarks: [],
+    };
+    const translated = { timestampMs: 1000, text: "Translated" };
+    const spoken = {
+      timestampMs: 1000,
+      text: "Spoken",
+      words: [{ timestampMs: 1000, text: "Spoken" }],
+    };
+    mocks.listening.notes.mockImplementation(async (_id, patch, reading) =>
+      reading
+        ? {
+            notes: patch ?? { ...primary, translation: null },
+            lines: [],
+            translations: patch ? [spoken] : [],
+          }
+        : { notes: primary, lines: [], translations: [translated] },
+    );
+    mocks.listening.parse.mockResolvedValue([spoken]);
+    renderNowPlaying();
+    expect(await screen.findByText("Translated")).toBeVisible();
+    const options = () => {
+      fireEvent.click(screen.getByLabelText("Now Playing options"));
+      fireEvent.click(screen.getByRole("tab", { name: "Lyrics" }));
+    };
+    options();
+    fireEvent.change(screen.getByRole("combobox", { name: /Secondary text/ }), {
+      target: { value: "pronunciation" },
+    });
+    expect(screen.queryByText("Translated")).toBeNull();
+    const edit = screen.getByRole("button", { name: "Edit pronunciation" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    fireEvent.click(edit);
+    const draft = screen.getByLabelText("Timed lyrics");
+    expect(draft).toHaveValue("[00:01.000]\n[00:02.000]");
+    fireEvent.change(draft, { target: { value: "[00:01]Spoken" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocks.listening.notes).toHaveBeenLastCalledWith(
+        snapshot().currentTrack?.track.id,
+        expect.objectContaining({ translation: "[00:01]Spoken", edited: null }),
+        "pronunciation",
+      ),
+    );
+    expect(await screen.findByText("Spoken")).toHaveAttribute(
+      "data-current-word",
+      "true",
+    );
+    options();
+    fireEvent.change(screen.getByRole("combobox", { name: /Placement/ }), {
+      target: { value: "hidden" },
+    });
+    expect(screen.queryByText("Spoken")).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: /Secondary text/ }), {
+      target: { value: "translation" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: /Placement/ }), {
+      target: { value: "parallel" },
+    });
+    expect(await screen.findByText("Translated")).toBeInTheDocument();
+    expect(
+      screen.getByText("Translated").closest("[data-placement]"),
+    ).toHaveAttribute("data-placement", "parallel");
+  });
+
   it("opens the editor from the options tabs and returns to playback", async () => {
     renderNowPlaying();
     await screen.findByText("First line");
     fireEvent.click(screen.getByLabelText("Now Playing options"));
     fireEvent.click(screen.getByRole("tab", { name: "Lyrics" }));
-    fireEvent.click(screen.getByText("Edit or import LRC"));
+    fireEvent.click(screen.getByText("Edit or import lyrics"));
     expect(
       screen.getByRole("slider", { name: "Editor position" }),
     ).toHaveAttribute("aria-valuetext", "00:01.500");

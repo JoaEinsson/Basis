@@ -1,14 +1,10 @@
 // Basis Linux single-instance transport. Compatible with the Tauri 2 callback.
 use crate::SingleInstanceCallback;
-use dbus::{
-    blocking::{stdintf::org_freedesktop_dbus::RequestNameReply, Connection},
-    channel::{MatchingReceiver, Sender},
-    message::MatchRule,
-};
+use dbus::blocking::{stdintf::org_freedesktop_dbus::RequestNameReply, Connection};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        mpsc, Arc,
     },
     time::Duration,
 };
@@ -18,13 +14,14 @@ use tauri::{
 };
 
 struct Running(Arc<AtomicBool>);
-const INTERFACE: &str = "org.SingleInstance.DBus";
-const METHOD: &str = "ExecuteCallback";
+#[path = "launch.rs"]
+mod launch;
 
 pub fn init<R: Runtime>(
     mut callback: Box<SingleInstanceCallback<R>>,
     dbus_id: Option<String>,
 ) -> TauriPlugin<R> {
+    let (ready, initialized) = mpsc::sync_channel(1);
     plugin::Builder::new("single-instance")
         .setup(move |app, _| {
             let mut name = dbus_id.unwrap_or_else(|| app.config().identifier.clone());
@@ -50,30 +47,22 @@ pub fn init<R: Runtime>(
                         .map(|s| s.to_string_lossy().into_owned())
                         .collect();
                     let cwd = std::env::current_dir()?.to_string_lossy().into_owned();
-                    let (): () = proxy.method_call(INTERFACE, METHOD, (args, cwd))?;
+                    let result: Result<(), dbus::Error> =
+                        proxy.method_call(launch::INTERFACE, launch::METHOD, (args, cwd));
                     app.cleanup_before_exit();
+                    if let Err(error) = result {
+                        // The primary may still handle a timed-out call. Never
+                        // resend it or start a second player against its state.
+                        eprintln!("Could not forward the launch request: {error}");
+                        std::process::exit(1);
+                    }
                     std::process::exit(0);
                 }
             }
             let handle = app.clone();
-            bus.start_receive(
-                MatchRule::new_method_call()
-                    .with_path(path)
-                    .with_interface(INTERFACE)
-                    .with_member(METHOD),
-                Box::new(move |message, connection| {
-                    if let Ok((args, cwd)) = message.read2::<Vec<String>, String>() {
-                        if args.len() <= 1024
-                            && cwd.len() <= 16384
-                            && args.iter().all(|a| a.len() <= 16384)
-                        {
-                            callback(&handle, args, cwd);
-                        }
-                    }
-                    let _ = connection.send(message.method_return());
-                    true
-                }),
-            );
+            launch::listen(&bus, path, initialized, move |args, cwd| {
+                callback(&handle, args, cwd);
+            })?;
             let running = Arc::new(AtomicBool::new(true));
             app.manage(Running(running.clone()));
             std::thread::Builder::new()
@@ -85,10 +74,12 @@ pub fn init<R: Runtime>(
                 })?;
             Ok(())
         })
-        .on_event(|app, event| {
-            if let RunEvent::Exit = event {
-                destroy(app)
+        .on_event(move |app, event| match event {
+            RunEvent::Ready => {
+                let _ = ready.try_send(());
             }
+            RunEvent::Exit => destroy(app),
+            _ => {}
         })
         .build()
 }

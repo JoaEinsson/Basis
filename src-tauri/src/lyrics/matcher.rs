@@ -532,6 +532,7 @@ mod tests {
 
     fn track() -> TrackDto {
         TrackDto {
+            custom_fields: None,
             rating: None,
             labels: None,
             original_credit: None,

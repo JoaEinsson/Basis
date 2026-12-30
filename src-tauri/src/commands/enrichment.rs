@@ -21,6 +21,14 @@ use std::{
 };
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
+mod acoust;
+pub use acoust::*;
+mod albums;
+mod credits;
+mod profile;
+pub use albums::*;
+pub use credits::*;
+pub use profile::*;
 
 const LIMIT: u64 = 2 * 1024 * 1024;
 static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
@@ -106,6 +114,8 @@ fn fetch(url: &str, art: bool) -> Result<Vec<u8>, String> {
                 continue;
             }
             StatusCode::NOT_FOUND if art => return Err("No front cover for this edition".into()),
+            StatusCode::NOT_FOUND => return Err("No matches".into()),
+            StatusCode::BAD_REQUEST => return Err("Check the search terms".into()),
             StatusCode::OK => {}
             _ => return Err("Lookup failed".into()),
         }
@@ -123,12 +133,22 @@ fn fetch(url: &str, art: bool) -> Result<Vec<u8>, String> {
     Err("Provider busy. Try again later.".into())
 }
 fn search_url(q: &MetadataQuery) -> Result<String, String> {
+    if q.title.trim().is_empty() {
+        return Err("Enter a track title".into());
+    }
+    query_url(
+        "recording",
+        &[
+            ("recording", &q.title),
+            ("artist", &q.artist),
+            ("release", &q.album),
+        ],
+        "8",
+    )
+}
+fn query_url(endpoint: &str, terms: &[(&str, &str)], limit: &str) -> Result<String, String> {
     let mut parts = vec![];
-    for (key, v) in [
-        ("recording", &q.title),
-        ("artist", &q.artist),
-        ("release", &q.album),
-    ] {
+    for (key, v) in terms {
         let value = v.trim();
         if value.len() > 512 || value.chars().any(char::is_control) {
             return Err("Check the search terms".into());
@@ -141,15 +161,12 @@ fn search_url(q: &MetadataQuery) -> Result<String, String> {
             ));
         }
     }
-    if q.title.trim().is_empty() {
-        return Err("Enter a track title".into());
-    }
     Ok(reqwest::Url::parse_with_params(
-        "https://musicbrainz.org/ws/2/recording/",
+        &format!("https://musicbrainz.org/ws/2/{endpoint}/"),
         [
             ("query", parts.join(" AND ").as_str()),
             ("fmt", "json"),
-            ("limit", "8"),
+            ("limit", limit),
         ],
     )
     .map_err(|_| "Invalid query")?
@@ -273,6 +290,16 @@ fn parse(v: &Value, q: &MetadataQuery) -> Result<Vec<Suggestion>, String> {
 }
 fn lookup(dir: &Path, q: MetadataQuery, refresh: bool) -> Result<Suggestions, String> {
     let url = search_url(&q)?;
+    let (items, cached) = cached_response(dir, &url, refresh, false, |v| parse(v, &q))?;
+    Ok(Suggestions { items, cached })
+}
+fn cached_response<T>(
+    dir: &Path,
+    url: &str,
+    refresh: bool,
+    art: bool,
+    parse: impl Fn(&Value) -> Result<T, String>,
+) -> Result<(T, bool), String> {
     let key = blake3::hash(url.as_bytes()).to_hex();
     let path = dir.join(format!("{key}.json"));
     if !refresh
@@ -283,24 +310,18 @@ fn lookup(dir: &Path, q: MetadataQuery, refresh: bool) -> Result<Suggestions, St
             .is_some_and(|a| a < Duration::from_secs(7 * 86400))
     {
         if let Ok(v) = read_json::<Value>(&path, "MusicBrainz", LIMIT) {
-            if let Ok(items) = parse(&v, &q) {
-                return Ok(Suggestions {
-                    items,
-                    cached: true,
-                });
+            if let Ok(items) = parse(&v) {
+                return Ok((items, true));
             }
         }
     }
     let v: Value =
-        serde_json::from_slice(&fetch(&url, false)?).map_err(|_| "Invalid MusicBrainz response")?;
-    let items = parse(&v, &q)?;
+        serde_json::from_slice(&fetch(url, art)?).map_err(|_| "Invalid MusicBrainz response")?;
+    let items = parse(&v)?;
     if write_bounded_json(&path, &v, LIMIT).is_ok() {
         Cache::Metadata.maintain(dir);
     }
-    Ok(Suggestions {
-        items,
-        cached: false,
-    })
+    Ok((items, false))
 }
 #[tauri::command]
 #[specta::specta]

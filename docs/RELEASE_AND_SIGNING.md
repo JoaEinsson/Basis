@@ -259,7 +259,7 @@ Record only IDs/versions/results, never key material.
 - Maintainer documentation covers secret names and release steps. Public notes
   contain only changes relevant to users.
 
-## Linux distribution review for 0.16.0
+## Linux distribution
 
 Keep the signed x86-64 AppImage and opt-in XDG integration. On Arch/KDE,
 test install, replacement, relaunch and removal with an unrelated desktop
@@ -267,10 +267,35 @@ entry present. Check startup and Open With registrations, user data, icons
 and the stable executable path. The repack step drops nested Wayland/EGL
 client libraries before signing. Run the AppImage validator on that output.
 
-Defer Flatpak distribution. A prototype must demonstrate persistent access
-to the chosen music folder, writes under `.musiclib/`, recursive watching
-after restart, audio output, MPRIS, Secret Service and optional Discord IPC.
-Use the [Flatpak sandbox and portal guidance](https://docs.flatpak.org/en/latest/sandbox-permissions.html)
-when scoping permissions. Test these against a confined build without broad
-host access. A Flatpak would need package-managed updates and its own release
-pipeline. Keep it separate from the AppImage updater manifest.
+### Flatpak preview
+
+Use the manual **Flatpak preview** workflow or build locally on Linux with
+Flatpak, flatpak-builder, appstream-compose, elfutils, debugedit, Git, curl and the usual web
+and Rust toolchains. With Flathub configured for the current user, run
+
+```sh
+flatpak install --user flathub org.gnome.Platform//50 org.gnome.Sdk//50 org.freedesktop.Sdk.Extension.rust-stable//25.08
+bash scripts/build-flatpak.sh
+```
+
+The final line prints the local bundle path. The script prepares the web
+build and locked Cargo sources outside the sandbox. It verifies the pinned
+[Flathub shared modules](https://github.com/flathub/shared-modules/tree/34add58f536223b780a3c9f077980cdaa51fc81f/libayatana-appindicator)
+archive for the tray. The SDK compiles Basis offline with the portal picker.
+The workflow uploads a test artifact only. Keep it out of GitHub Releases
+and the signed updater manifest. Flatpak manages updates itself.
+
+Test in a disposable desktop profile. Install the resulting bundle with
+`flatpak install --user ./Basis.flatpak` and run
+`flatpak run io.github.joaeinsson.basis`. Pick a temporary folder, edit a
+track, restart and confirm portal access to the folder and its `.musiclib/`.
+Add a nested track and check the watcher. Test audio, MPRIS, shortcut
+consent, the tray, Secret Service, optional Discord, copy and Open With.
+Review [sandbox permissions](https://docs.flatpak.org/en/latest/sandbox-permissions.html)
+if any access fails. Keep broad host and home access disabled.
+
+For [Flathub submission](https://docs.flathub.org/docs/for-app-authors/requirements),
+replace the local source directory with pinned public sources, generate
+offline dependency lists for both toolchains, build the frontend inside the
+sandbox, verify the app ID and metadata, and pass Flathub's linter. No store
+submission is part of this workflow.

@@ -1,10 +1,15 @@
 import { ImagePlus, WandSparkles } from "lucide-react";
 import { tr, message } from "../../lib/i18n";
 import { MetadataLookup } from "./MetadataLookup";
+import { PersonalFields } from "./PersonalFields";
+import { Credits } from "./Credits";
+import { useLibraryContext } from "../shell/LibraryContext";
+import { FilenameTool } from "./FilenameTool";
 import { useEffect, useState } from "react";
 import type { Sheet, Details, CoverPreview } from "../../lib/bindings";
 import {
   editorEvent,
+  creditsEvent,
   keys,
   fields,
   patch,
@@ -20,17 +25,44 @@ import { ArtworkPlaceholder } from "./ArtworkPlaceholder";
 
 export function MetadataEditor() {
   const [ids, setIds] = useState<string[]>([]);
+  const [direct, setDirect] = useState(false);
   useEffect(() => {
-    const open = (e: Event) => setIds((e as CustomEvent<string[]>).detail);
+    const open = (e: Event) => {
+      setDirect(false);
+      setIds((e as CustomEvent<string[]>).detail);
+    };
+    const show = (e: Event) => {
+      setDirect(true);
+      setIds([(e as CustomEvent<string>).detail]);
+    };
     window.addEventListener(editorEvent, open);
-    return () => window.removeEventListener(editorEvent, open);
+    window.addEventListener(creditsEvent, show);
+    return () => {
+      window.removeEventListener(editorEvent, open);
+      window.removeEventListener(creditsEvent, show);
+    };
   }, []);
   return ids.length ? (
-    <Editor key={ids.join()} ids={ids} close={() => setIds([])} />
+    <Editor
+      key={ids.join() + direct}
+      ids={ids}
+      direct={direct}
+      close={() => setIds([])}
+    />
   ) : null;
 }
 
-function Editor({ ids, close }: { ids: string[]; close: () => void }) {
+function Editor({
+  ids,
+  close,
+  direct,
+}: {
+  ids: string[];
+  close: () => void;
+  direct: boolean;
+}) {
+  const { library } = useLibraryContext();
+  const [credits, setCredits] = useState(direct);
   const [sheet, setSheet] = useState<Sheet>();
   const [rows, setRows] = useState<Details[]>([]);
   const [error, setError] = useState("");
@@ -40,6 +72,7 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
   const [page, setPage] = useState(0);
   const [index, setIndex] = useState(-1);
   const [discard, setDiscard] = useState(false);
+  const [personal, setPersonal] = useState(false);
   function load(s: Sheet) {
     setSheet(s);
     setRows(s.tracks);
@@ -140,6 +173,12 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
     });
   }
   const cover = first?.changes.cover;
+  if (credits && first)
+    return (
+      <Credits rows={group} back={direct ? close : () => setCredits(false)} />
+    );
+  if (personal)
+    return <PersonalFields rows={group} back={() => setPersonal(false)} />;
   return (
     <Dialog
       ariaLabelledBy="metadata-title"
@@ -260,6 +299,7 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
                   <MetadataLookup
                     key={index}
                     rows={group}
+                    library={library}
                     onCover={(image) => {
                       setPreview(image);
                       change("cover", image.digest);
@@ -310,6 +350,12 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
                         {tr("Restore cover")}
                       </Button>
                     )}
+                    <Button variant="text" onClick={() => setCredits(true)}>
+                      {tr("Credits")}
+                    </Button>
+                    <Button variant="text" onClick={() => setPersonal(true)}>
+                      {tr("Custom fields")}
+                    </Button>
                   </div>
                   <details className="batch-tools">
                     <summary>
@@ -342,6 +388,13 @@ function Editor({ ids, close }: { ids: string[]; close: () => void }) {
                         </Button>
                       )}
                     </div>
+                    <FilenameTool
+                      key={index}
+                      rows={group}
+                      apply={(updates) =>
+                        transform((row) => updates.get(row.id) ?? row)
+                      }
+                    />
                   </details>
                   <div className="metadata-fields">
                     {keys

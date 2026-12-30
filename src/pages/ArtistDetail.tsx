@@ -3,6 +3,7 @@ import { ArrowLeft, Play, Shuffle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { AlbumGrid } from "../components/library/AlbumGrid";
+import { ArtistHeader } from "../components/library/ArtistHeader";
 import { TrackList } from "../components/library/TrackList";
 import { PlaylistPicker } from "../components/playlists/PlaylistPicker";
 import { usePlayer } from "../components/player/PlayerContext";
@@ -86,8 +87,7 @@ export function ArtistDetail() {
       >
         <ArrowLeft aria-hidden="true" size={17} /> {tr("Back")}
       </button>
-      <header className="artist-header">
-        <h1>{detail.artist.name}</h1>
+      <ArtistHeader key={detail.artist.artistKey} artist={detail.artist}>
         <p className="detail-metadata">
           {message(
             detail.artist.albumCount === 1 ? "{0} album" : "{0} albums",
@@ -116,7 +116,7 @@ export function ArtistDetail() {
             <Shuffle aria-hidden="true" size={17} /> {tr("Shuffle")}
           </button>
         </div>
-      </header>
+      </ArtistHeader>
       {detail.albums.length > 0 && (
         <section className="detail-section" aria-labelledby="artist-albums">
           <h2 id="artist-albums">{tr("Albums")}</h2>

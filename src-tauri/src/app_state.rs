@@ -15,6 +15,7 @@ use crate::{
 pub struct AppState {
     inner: Arc<Mutex<Option<ActiveLibrary>>>,
     scan_generation: Arc<AtomicU64>,
+    switching: Arc<Mutex<()>>,
     searches: [Arc<AtomicU64>; 2],
 }
 
@@ -27,7 +28,20 @@ pub struct ActiveLibrary {
     pub progress: ScanProgress,
 }
 
+impl ActiveLibrary {
+    pub fn check_drive(&self) -> Result<(), String> {
+        crate::portable::manifest::existing_manifest(&self.root, Some(self.summary.library_id))?;
+        Ok(())
+    }
+}
+
 impl AppState {
+    pub(crate) fn lock_switch(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        self.switching
+            .try_lock()
+            .map_err(|_| "A library change is already in progress.".into())
+    }
+
     pub fn begin_search(&self, palette: bool) -> impl Fn() -> bool + Send + 'static {
         let counter = self.searches[usize::from(palette)].clone();
         let generation = counter.fetch_add(1, Ordering::SeqCst) + 1;
@@ -97,6 +111,10 @@ impl AppState {
         };
         library.summary.status = LibraryStatus::Failed;
         Ok(Some(library.summary.clone()))
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.scan_generation.load(Ordering::SeqCst)
     }
 
     pub fn is_generation_current(&self, generation: u64) -> bool {

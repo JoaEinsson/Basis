@@ -13,6 +13,22 @@ const MAX_MATERIALIZED_TRACKS: usize = 10_000;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn player_analyze_gain(
+    state: State<'_, AppState>,
+    jobs: State<'_, crate::player::gain::Jobs>,
+    library_id: Uuid,
+    root_hash: String,
+    action: crate::player::gain::GainAction,
+) -> Result<crate::player::gain::GainProgress, String> {
+    let jobs = jobs.inner().clone();
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || jobs.request(state, library_id, root_hash, action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn player_set_muted(
     app: AppHandle,
     player: State<'_, Arc<PlayerService>>,
@@ -65,13 +81,13 @@ pub async fn player_play_collection(
             .map_err(|error| format!("Playback collection worker failed: {error}"))??;
     if state
         .active_library()?
-        .map_or(true, |active| active.root != root)
+        .is_none_or(|active| active.root != root)
     {
         return Err("Music folder changed".into());
     }
     player
         .inner()
-        .play_collection(&app, tracks, start, mode, selection.cue_ms.unwrap_or(0))
+        .play_collection(&app, tracks, start, mode, selection.chapters)
 }
 
 #[tauri::command]
@@ -172,6 +188,18 @@ pub fn player_reorder_queue(
     target_index: u32,
 ) -> Result<PlayerSnapshot, String> {
     player.reorder_queue(&app, queue_id, target_index)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn player_audio_details(
+    player: State<'_, Arc<PlayerService>>,
+    id: Uuid,
+) -> Result<Option<crate::player::sound::PlaybackDetails>, String> {
+    let player = Arc::clone(player.inner());
+    tauri::async_runtime::spawn_blocking(move || player.playback_details(id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

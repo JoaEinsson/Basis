@@ -81,6 +81,15 @@ impl Waveform {
     /// decoded, so a damaged file still yields bins and duration for the
     /// renderable prefix. `Err` only when nothing usable decodes.
     pub fn generate(path: &str, opts: &WaveformOptions) -> Result<Waveform> {
+        Self::generate_range(path, opts, None)
+    }
+
+    /// Analyze only the selected chapter, using the same bounds as playback.
+    pub fn generate_range(
+        path: &str,
+        opts: &WaveformOptions,
+        range: Option<(u32, Option<u32>)>,
+    ) -> Result<Waveform> {
         if opts.bins == 0 {
             return Ok(Waveform {
                 bins: Vec::new(),
@@ -88,7 +97,7 @@ impl Waveform {
             });
         }
 
-        let mut decoder = VoxDecoder::open(path)?;
+        let mut decoder = VoxDecoder::open_range(path, range)?;
         let channels = decoder.info.channels.max(1);
         let sample_rate = decoder.info.sample_rate;
         let mut hp = opts

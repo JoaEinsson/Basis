@@ -8,32 +8,55 @@ export const commands = {
 	appHealth: () => __TAURI_INVOKE<AppHealth>("app_health"),
 	integrationsAction: (request: IntegrationAction) => typedError<IntegrationStatus, string>(__TAURI_INVOKE("integrations_action", { request })),
 	metadataLookup: (query: MetadataQuery, refresh: boolean) => typedError<Suggestions, string>(__TAURI_INVOKE("metadata_lookup", { query, refresh })),
+	metadataEditions: (album: string, artist: string) => typedError<AlbumEdition[], string>(__TAURI_INVOKE("metadata_editions", { album, artist })),
+	metadataEdition: (release: string) => typedError<EditionTrack[], string>(__TAURI_INVOKE("metadata_edition", { release })),
+	metadataArtwork: (release: string) => typedError<ArchivePicture[], string>(__TAURI_INVOKE("metadata_artwork", { release })),
+	metadataPicture: (release: string, image: string, size: number) => typedError<CoverPreview, string>(__TAURI_INVOKE("metadata_picture", { release, image, size })),
 	metadataLookupCover: (release: string) => typedError<CoverPreview, string>(__TAURI_INVOKE("metadata_lookup_cover", { release })),
+	metadataCredits: (recording: string) => typedError<TrackCredit[], string>(__TAURI_INVOKE("metadata_credits", { recording })),
+	artistProfile: (libraryId: string, rootHash: string, key: string) => typedError<ProfileSheet, string>(__TAURI_INVOKE("artist_profile", { libraryId, rootHash, key })),
+	artistProfileSave: (libraryId: string, rootHash: string, name: string, revision: string | null, edit: ProfileEdit) => typedError<ProfileSheet, string>(__TAURI_INVOKE("artist_profile_save", { libraryId, rootHash, name, revision, edit })),
+	artistBiographies: (language: WikiLanguage, name: string) => typedError<Biography[], string>(__TAURI_INVOKE("artist_biographies", { language, name })),
+	artistPhoto: (picture: string) => typedError<ArtistPhoto, string>(__TAURI_INVOKE("artist_photo", { picture })),
+	artistSource: (source: ArtistSource) => typedError<null, string>(__TAURI_INVOKE("artist_source", { source })),
+	acoustSettings: (action: AcoustAction) => typedError<boolean, string>(__TAURI_INVOKE("acoust_settings", { action })),
+	identifyTrack: (libraryId: string, rootHash: string, id: string, path: string, requestId: string) => typedError<Suggestions, string>(__TAURI_INVOKE("identify_track", { libraryId, rootHash, id, path, requestId })),
+	cancelIdentification: (requestId: string) => __TAURI_INVOKE<void>("cancel_identification", { requestId }),
+	creditsRead: (libraryId: string, rootHash: string, id: string) => typedError<CreditSheet, string>(__TAURI_INVOKE("credits_read", { libraryId, rootHash, id })),
+	creditsApply: (libraryId: string, rootHash: string, id: string, path: string, revision: string | null, action: CreditAction) => typedError<CreditSheet, string>(__TAURI_INVOKE("credits_apply", { libraryId, rootHash, id, path, revision, action })),
+	fieldsList: () => typedError<{ [key in string]: FieldDefinition }, string>(__TAURI_INVOKE("fields_list")),
+	fieldsRead: (ids: string[]) => typedError<FieldSheet, string>(__TAURI_INVOKE("fields_read", { ids })),
+	fieldsApply: (libraryId: string, rootHash: string, ids: string[], revision: string | null, action: FieldAction) => typedError<FieldSheet, string>(__TAURI_INVOKE("fields_apply", { libraryId, rootHash, ids, revision, action })),
 	metadataRead: (ids: string[]) => typedError<Sheet, string>(__TAURI_INVOKE("metadata_read", { ids })),
 	metadataApply: (edits: EditedTrack[], revision: string | null, undo: boolean) => typedError<Sheet, string>(__TAURI_INVOKE("metadata_apply", { edits, revision, undo })),
-	metadataCover: () => typedError<{
+	metadataCover: (portuguese: boolean) => typedError<{
 	digest: string,
 	image: string,
-} | null, string>(__TAURI_INVOKE("metadata_cover")),
+} | null, string>(__TAURI_INVOKE("metadata_cover", { portuguese })),
 	listeningNotes: (trackId: string, changes: {
 	revision: string | null,
 	edited: string | null,
 	translation: string | null,
 	bookmarks: Bookmark[],
-} | null) => typedError<ListeningSheet_Serialize, string>(__TAURI_INVOKE("listening_notes", { trackId, changes })),
-	listeningLrc: (contents: string | null) => typedError<string | null, string>(__TAURI_INVOKE("listening_lrc", { contents })),
+} | null, reading: "pronunciation" | "transliteration" | null) => typedError<ListeningSheet_Serialize, string>(__TAURI_INVOKE("listening_notes", { trackId, changes, reading })),
+	listeningLrc: (contents: string | null, portuguese: boolean) => typedError<string | null, string>(__TAURI_INVOKE("listening_lrc", { contents, portuguese })),
 	listeningParse: (text: string) => typedError<LyricsLine_Serialize[], string>(__TAURI_INVOKE("listening_parse", { text })),
 	listeningLoop: (queueId: string, range: [number, number] | null) => typedError<null, string>(__TAURI_INVOKE("listening_loop", { queueId, range })),
 	listeningLevels: () => typedError<(number | null)[], string>(__TAURI_INVOKE("listening_levels")),
 	listeningWaveform: (trackId: string) => typedError<number[], string>(__TAURI_INVOKE("listening_waveform", { trackId })),
 	listeningDisplay: (floating: boolean, action: DisplayAction, top: boolean) => typedError<boolean, string>(__TAURI_INVOKE("listening_display", { floating, action, top })),
 	desktopState: () => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_state")),
+	desktopGlobalShortcuts: (keys: {
+	enabled: boolean,
+	bindings: ShortcutBinding[],
+} | null, configure: boolean) => typedError<GlobalStatus, string>(__TAURI_INVOKE("desktop_global_shortcuts", { keys, configure })),
+	phoneRemote: (request: RemoteAction) => typedError<RemoteStatus, string>(__TAURI_INVOKE("phone_remote", { request })),
 	desktopMinimize: () => typedError<null, string>(__TAURI_INVOKE("desktop_minimize")),
-	desktopStartup: (enabled: boolean | null) => typedError<boolean, string>(__TAURI_INVOKE("desktop_startup", { enabled })),
+	desktopStartup: (enabled: boolean | null) => typedError<boolean | null, string>(__TAURI_INVOKE("desktop_startup", { enabled })),
 	desktopSetPreferences: (preferences: DesktopPreferences) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_set_preferences", { preferences })),
 	desktopSetMini: (mini: boolean) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_set_mini", { mini })),
 	desktopSleepTimer: (minutes: number | null) => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_sleep_timer", { minutes })),
-	desktopOpenFiles: (choose: boolean) => typedError<OpenFilesReview_Serialize, string>(__TAURI_INVOKE("desktop_open_files", { choose })),
+	desktopOpenFiles: (choose: boolean, portuguese: boolean) => typedError<OpenFilesReview_Serialize, string>(__TAURI_INVOKE("desktop_open_files", { choose, portuguese })),
 	desktopDropTarget: () => typedError<null, string>(__TAURI_INVOKE("desktop_drop_target")),
 	desktopDismissFiles: () => typedError<null, string>(__TAURI_INVOKE("desktop_dismiss_files")),
 	desktopFileRegistration: (enabled: boolean | null) => typedError<FileRegistration, string>(__TAURI_INVOKE("desktop_file_registration", { enabled })),
@@ -45,13 +68,14 @@ export const commands = {
 	linuxDesktopIntegrationStatus: () => typedError<LinuxDesktopIntegration, string>(__TAURI_INVOKE("linux_desktop_integration_status")),
 	linuxDesktopIntegrationInstall: () => typedError<LinuxDesktopIntegration, string>(__TAURI_INVOKE("linux_desktop_integration_install")),
 	linuxDesktopIntegrationRemove: () => typedError<LinuxDesktopIntegration, string>(__TAURI_INVOKE("linux_desktop_integration_remove")),
-	libraryChooseRoot: () => typedError<{
+	libraryChooseRoot: (recent: string | null, portuguese: boolean) => typedError<{
 	libraryId: string,
 	rootInstanceHash: string,
 	rootPath: string,
 	trackCount: number,
 	status: LibraryStatus,
-} | null, string>(__TAURI_INVOKE("library_choose_root")),
+} | null, string>(__TAURI_INVOKE("library_choose_root", { recent, portuguese })),
+	libraryRecentRoots: () => typedError<string[], string>(__TAURI_INVOKE("library_recent_roots")),
 	libraryStatus: () => typedError<{
 	libraryId: string,
 	rootInstanceHash: string,
@@ -60,6 +84,15 @@ export const commands = {
 	status: LibraryStatus,
 } | null, string>(__TAURI_INVOKE("library_status")),
 	libraryRebuild: () => typedError<null, string>(__TAURI_INVOKE("library_rebuild")),
+	libraryIntegrity: () => typedError<IntegrityReport, string>(__TAURI_INVOKE("library_integrity")),
+	libraryBackup: (portuguese: boolean, libraryId: string, rootHash: string) => typedError<string | null, string>(__TAURI_INVOKE("library_backup", { portuguese, libraryId, rootHash })),
+	librarySelectBackup: (portuguese: boolean, libraryId: string, rootHash: string) => typedError<{
+	token: string,
+	path: string,
+} | null, string>(__TAURI_INVOKE("library_select_backup", { portuguese, libraryId, rootHash })),
+	libraryRestoreBackup: (token: string, confirm: boolean) => typedError<string | null, string>(__TAURI_INVOKE("library_restore_backup", { token, confirm })),
+	libraryMissingTracks: (libraryId: string, rootHash: string, after: string | null) => typedError<MissingPage, string>(__TAURI_INVOKE("library_missing_tracks", { libraryId, rootHash, after })),
+	libraryReconnect: (libraryId: string, rootHash: string, pairs: TrackMatch[]) => typedError<string, string>(__TAURI_INVOKE("library_reconnect", { libraryId, rootHash, pairs })),
 	artworkThumbnail: (artworkKey: string, dimension: number) => typedError<string | null, string>(__TAURI_INVOKE("artwork_thumbnail", { artworkKey, dimension })),
 	lyricsResolve: (trackId: string, allowNetwork: boolean, requestId: number) => typedError<LyricsResolution_Serialize, string>(__TAURI_INVOKE("lyrics_resolve", { trackId, allowNetwork, requestId })),
 	lyricsCancel: (requestId: number) => __TAURI_INVOKE<void>("lyrics_cancel", { requestId }),
@@ -77,6 +110,7 @@ export const commands = {
 	at: number | null,
 	id: string,
 } | null) => typedError<LibraryReport_Serialize, string>(__TAURI_INVOKE("library_insights", { kind, from, until, page, cursor })),
+	libraryDiscovery: (mix: Mix) => typedError<Discovery_Serialize, string>(__TAURI_INVOKE("library_discovery", { mix })),
 	queryParse: (input: string) => typedError<Expr, string>(__TAURI_INVOKE("query_parse", { input })),
 	queryExecute: (request: QueryRequest) => typedError<QueryPage_Serialize, string>(__TAURI_INVOKE("query_execute", { request })),
 	searchGlobal: (request: SearchRequest, palette: boolean) => typedError<GlobalSearchResults_Serialize, string>(__TAURI_INVOKE("search_global", { request, palette })),
@@ -100,11 +134,23 @@ export const commands = {
 	output: string | null,
 	replayGain: Level,
 	equalizer: [number, number, number, number, number, number, number, number, number, number],
+	presets?: EqCurve[],
+	deviceCurves?: EqCurve[],
 	speed: number,
 	crossfadeMs: number,
 	fadeMs: number,
 	bypass: boolean,
 } | null) => typedError<SoundState, string>(__TAURI_INVOKE("player_sound", { settings })),
+	playerAudioDetails: (id: string) => typedError<{
+	device: string,
+	sampleRate: number,
+	channels: number,
+	gainDb: number | null,
+	speed: number,
+	equalizer: boolean,
+	bypass: boolean,
+} | null, string>(__TAURI_INVOKE("player_audio_details", { id })),
+	playerAnalyzeGain: (libraryId: string, rootHash: string, action: GainAction) => typedError<GainProgress, string>(__TAURI_INVOKE("player_analyze_gain", { libraryId, rootHash, action })),
 	playerPause: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_pause")),
 	playerResume: () => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_resume")),
 	playerSeek: (positionMs: number | null) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_seek", { positionMs })),
@@ -118,12 +164,26 @@ export const commands = {
 	playerReorderQueue: (queueId: string, targetIndex: number) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_reorder_queue", { queueId, targetIndex })),
 	playerQueueAction: (action: QueueAction) => typedError<PlayerSnapshot_Serialize, string>(__TAURI_INVOKE("player_queue_action", { action })),
 	playlistsList: () => typedError<PlaylistCatalog_Serialize, string>(__TAURI_INVOKE("playlists_list")),
-	playlistExchange: (exportId: string | null) => typedError<[string, number] | null, string>(__TAURI_INVOKE("playlist_exchange", { exportId })),
-	playlistRelink: () => typedError<{
+	playlistExchange: (exportId: string, portuguese: boolean) => typedError<null, string>(__TAURI_INVOKE("playlist_exchange", { exportId, portuguese })),
+	previewImport: (portuguese: boolean) => typedError<{
+	token: string,
+	lists: ImportOption[],
+} | null, string>(__TAURI_INVOKE("preview_import", { portuguese })),
+	finishImport: (token: string, index: number | null) => typedError<string | null, string>(__TAURI_INVOKE("finish_import", { token, index })),
+	playlistCopy: (id: string, action: CopyAction, portuguese: boolean) => typedError<{
+	id: string,
+	total: number,
+	done: number,
+	running: boolean,
+	folder: string | null,
+	error: string | null,
+} | null, string>(__TAURI_INVOKE("playlist_copy", { id, action, portuguese })),
+	playlistRelink: (portuguese: boolean) => typedError<{
 	cue_ms?: number | null,
+	cue_end_ms?: number | null,
 	path: string,
 	hint: TrackHint,
-} | null, string>(__TAURI_INVOKE("playlist_relink")),
+} | null, string>(__TAURI_INVOKE("playlist_relink", { portuguese })),
 	playlistsCreate: (draft: PlaylistDraft_Deserialize) => typedError<Playlist_Serialize, string>(__TAURI_INVOKE("playlists_create", { draft })),
 	playlistsUpdate: (playlist: Playlist_Deserialize) => typedError<Playlist_Serialize, string>(__TAURI_INVOKE("playlists_update", { playlist })),
 	playlistsDelete: (id: string) => typedError<null, string>(__TAURI_INVOKE("playlists_delete", { id })),
@@ -149,12 +209,15 @@ export const events = {
 	libraryChanged: makeEvent<LibraryChangedEvent>("library://changed"),
 	libraryScanProgress: makeEvent<LibraryScanEvent>("library://scan-progress"),
 	playerError: makeEvent<PlayerErrorEvent>("player://error"),
+	playerOutputChanged: makeEvent<OutputChangedEvent>("player://output-changed"),
 	playerQueueChanged: makeEvent<PlayerQueueChangedEvent_Deserialize>("player://queue-changed"),
 	playerState: makeEvent<PlayerStateEvent_Deserialize>("player://state"),
 	playerTrackChanged: makeEvent<PlayerTrackChangedEvent_Deserialize>("player://track-changed"),
 };
 
 /* Types */
+export type AcoustAction = { action: "status" } | { action: "applicationPage" } | { action: "userPage" } | { action: "save"; client: string; user: string } | { action: "remove" };
+
 export type AlbumDetailDto = AlbumDetailDto_Serialize | AlbumDetailDto_Deserialize;
 
 export type AlbumDetailDto_Deserialize = {
@@ -178,10 +241,29 @@ export type AlbumDto = {
 	unknown: boolean,
 };
 
+export type AlbumEdition = {
+	id: string,
+	title: string,
+	artist: string,
+	details: string,
+};
+
 export type AppHealth = {
 	appName: string,
 	version: string,
 	status: string,
+};
+
+export type ArchivePicture = {
+	id: string,
+	types: string[],
+	sizes: number[],
+};
+
+export type Article = {
+	language: WikiLanguage,
+	page: number,
+	title: string,
 };
 
 export type ArtistDetailDto = ArtistDetailDto_Serialize | ArtistDetailDto_Deserialize;
@@ -205,21 +287,72 @@ export type ArtistDto = {
 	trackCount: number,
 };
 
+export type ArtistPhoto = {
+	credit: PhotoCredit,
+	preview: CoverPreview,
+};
+
+export type ArtistProfile = {
+	bio: string,
+	article: Article | null,
+	photo: string | null,
+	credit: PhotoCredit | null,
+};
+
+export type ArtistSource = { source: "wikipedia"; language: WikiLanguage; page: number } | { source: "commons"; page: number } | { source: "license"; code: string };
+
+export type BackupPreview = {
+	token: string,
+	path: string,
+};
+
+export type Biography = {
+	article: Article,
+	bio: string,
+	picture: string | null,
+};
+
 export type Bookmark = {
 	positionMs: number,
 	label: string,
 	lyric: boolean,
 };
 
+export type Chapter = {
+	startMs: number,
+	endMs: number | null,
+	title: string | null,
+};
+
 export type CollectionStart = {
 	trackId: string,
 	index: number | null,
-	cueMs: number | null,
+	chapters: (Chapter | null)[] | null,
+};
+
+export type CopyAction = "start" | "status" | "cancel" | "reveal";
+
+export type CopyStatus = {
+	id: string,
+	total: number,
+	done: number,
+	running: boolean,
+	folder: string | null,
+	error: string | null,
 };
 
 export type CoverPreview = {
 	digest: string,
 	image: string,
+};
+
+export type CreditAction = { action: "replace"; items: TrackCredit[] } | { action: "undo" };
+
+export type CreditSheet = {
+	path: string,
+	revision: string | null,
+	items: TrackCredit[],
+	undo: TrackCredit[] | null,
 };
 
 export type DesktopPreferences = {
@@ -249,6 +382,18 @@ export type Details = {
 	artworkKey: string | null,
 };
 
+export type Discovery = Discovery_Serialize | Discovery_Deserialize;
+
+export type Discovery_Deserialize = {
+	tracks: TrackDto_Deserialize[],
+	albums: AlbumDto[],
+};
+
+export type Discovery_Serialize = {
+	tracks: TrackDto_Serialize[],
+	albums: AlbumDto[],
+};
+
 export type DisplayAction = "open" | "close" | "lock" | "unlock" | "status";
 
 export type EditableTheme = {
@@ -265,7 +410,17 @@ export type EditedTrack = {
 	changes: { [key in string]: string },
 };
 
+export type EditionTrack = {
+	fields: { [key in string]: string },
+	seconds: number | null,
+};
+
 export type EntityKind = "track" | "album" | "artist" | "folder" | "genre";
+
+export type EqCurve = {
+	key: string,
+	bands: [number, number, number, number, number, number, number, number, number, number],
+};
 
 export type EventTrack = {
 	path: string,
@@ -273,6 +428,32 @@ export type EventTrack = {
 };
 
 export type Expr = { kind: "and"; items: Expr[] } | { kind: "or"; items: Expr[] } | { kind: "not"; item: Expr } | { kind: "text"; value: string } | { kind: "predicate"; field: QueryField; op: QueryOperator; value: QueryValue };
+
+export type FieldAction = { action: "create"; definition: FieldDefinition; value: FieldValue | null } | { action: "update"; id: string; definition: FieldDefinition } | { action: "remove"; id: string } | { action: "assign"; id: string; value: FieldValue | null } | { action: "undo" };
+
+export type FieldDefinition = {
+	name: string,
+	kind: FieldKind,
+};
+
+export type FieldInfo = {
+	id: string,
+	definition: FieldDefinition,
+	used: number,
+	views: string[],
+	playlists: string[],
+};
+
+export type FieldKind = "text" | "number" | "date" | "list" | "boolean";
+
+export type FieldSheet = {
+	revision: string | null,
+	fields: FieldInfo[],
+	values: { [key in string]: FieldValue }[],
+	undo: string | null,
+};
+
+export type FieldValue = string | number | null | boolean | string[];
 
 export type FileRegistration = {
 	supported: boolean,
@@ -283,6 +464,18 @@ export type FolderDto = {
 	path: string,
 	name: string,
 	trackCount: number,
+};
+
+export type GainAction = "status" | "start" | "cancel";
+
+export type GainProgress = {
+	running: boolean,
+	cancelled: boolean,
+	processed: number,
+	total: number,
+	analyzed: number,
+	failed: number,
+	error: boolean,
 };
 
 export type GenreDto = {
@@ -314,6 +507,12 @@ export type GlobalSearchResults_Serialize = {
 	views: NamedSearchResult[],
 };
 
+export type GlobalStatus = {
+	portal: boolean,
+	keys: Keys,
+	issue: string | null,
+};
+
 export type HistoryCursor = {
 	at: number | null,
 	id: string,
@@ -331,7 +530,19 @@ export type HistoryEventType = "recent" | "played" | "skipped" | "favorite_set";
 
 export type HistoryPayload = ({ seconds: number | null }) & { value?: never } | ({ value: boolean }) & { seconds?: never };
 
-export type IntegrationAction = { action: "status" } | { action: "begin"; key: string; secret: string } | { action: "finish" } | { action: "cancel" } | { action: "listenBrainz"; token: string } | { action: "discord"; application: string } | { action: "disconnect"; service: Service } | { action: "profile"; service: Service } | { action: "configure"; sharing: Sharing } | { action: "retry" } | { action: "clear" };
+export type ImportOption = {
+	name: string,
+	matched: number,
+	skipped: number,
+	sample: string[],
+};
+
+export type ImportPreview = {
+	token: string,
+	lists: ImportOption[],
+};
+
+export type IntegrationAction = { action: "status" } | { action: "begin"; key: string; secret: string } | { action: "createKey" } | { action: "reopen" } | { action: "finish" } | { action: "cancel" } | { action: "listenBrainz"; token: string } | { action: "discord"; application: string } | { action: "disconnect"; service: Service } | { action: "profile"; service: Service } | { action: "configure"; sharing: Sharing } | { action: "retry" } | { action: "clear" };
 
 export type IntegrationStatus = {
 	sharing: Sharing,
@@ -341,6 +552,17 @@ export type IntegrationStatus = {
 	pending: number,
 	authorizing: boolean,
 	issue: string | null,
+};
+
+export type IntegrityReport = {
+	files: number,
+	scanFailures: number,
+	issues: string[],
+};
+
+export type Keys = {
+	enabled: boolean,
+	bindings: ShortcutBinding[],
 };
 
 export type LayoutKind = "grid" | "list" | "table";
@@ -359,7 +581,7 @@ export type LibraryChangedEvent = {
 export type LibraryReport = LibraryReport_Serialize | LibraryReport_Deserialize;
 
 export type LibraryReport_Deserialize = {
-	summary?: ListeningSummary | null,
+	summary?: ListeningSummary_Deserialize | null,
 	total: number,
 	rows: ReportRow_Deserialize[],
 	albums: Ranking[],
@@ -369,7 +591,7 @@ export type LibraryReport_Deserialize = {
 };
 
 export type LibraryReport_Serialize = {
-	summary?: ListeningSummary | null,
+	summary?: ListeningSummary_Serialize | null,
 	total: number,
 	rows: ReportRow_Serialize[],
 	albums: Ranking[],
@@ -425,7 +647,9 @@ export type ListeningSheet_Serialize = {
 	translations: LyricsLine_Serialize[],
 };
 
-export type ListeningSummary = {
+export type ListeningSummary = ListeningSummary_Serialize | ListeningSummary_Deserialize;
+
+export type ListeningSummary_Deserialize = {
 	seconds: number | null,
 	previousSeconds: number | null,
 	plays: number,
@@ -435,6 +659,22 @@ export type ListeningSummary = {
 	genres: ([string, number])[],
 	months: ([string, number])[],
 	hours: ([string, number])[],
+	activeDays: number,
+	topTracks: RankedTrack_Deserialize[],
+};
+
+export type ListeningSummary_Serialize = {
+	seconds: number | null,
+	previousSeconds: number | null,
+	plays: number,
+	skips: number,
+	discoveries: number,
+	completeAlbums: number,
+	genres: ([string, number])[],
+	months: ([string, number])[],
+	hours: ([string, number])[],
+	activeDays: number,
+	topTracks: RankedTrack_Serialize[],
 };
 
 export type LyricHit = {
@@ -547,7 +787,7 @@ export type LyricsSelection = {
 	durationSeconds: number | null,
 };
 
-export type LyricsSource = "sidecar" | "embedded" | "portable" | "lrclib";
+export type LyricsSource = "sidecar" | "embedded" | "portable" | "subtitles" | "lrclib";
 
 export type MetadataQuery = {
 	title: string,
@@ -555,6 +795,18 @@ export type MetadataQuery = {
 	album: string,
 	durationMs: number | null,
 };
+
+export type MissingPage = {
+	tracks: MissingTrack[],
+	more: boolean,
+};
+
+export type MissingTrack = {
+	path: string,
+	candidates: string[],
+};
+
+export type Mix = "daily" | "rediscover" | "bSide" | "season" | "albums";
 
 export type NamedSearchResult = {
 	id: string,
@@ -573,11 +825,39 @@ export type OpenFilesReview = OpenFilesReview_Serialize | OpenFilesReview_Deseri
 export type OpenFilesReview_Deserialize = {
 	tracks: TrackDto_Deserialize[],
 	unavailable: string[],
+	limitExceeded: boolean,
 };
 
 export type OpenFilesReview_Serialize = {
 	tracks: TrackDto_Serialize[],
 	unavailable: string[],
+	limitExceeded: boolean,
+};
+
+export type OutputChangedEvent = {
+	available: boolean,
+};
+
+export type Phone = {
+	id: string,
+	address: string,
+	code: string | null,
+};
+
+export type PhotoCredit = {
+	page: number,
+	creator: string,
+	license: string,
+};
+
+export type PlaybackDetails = {
+	device: string,
+	sampleRate: number,
+	channels: number,
+	gainDb: number | null,
+	speed: number,
+	equalizer: boolean,
+	bypass: boolean,
 };
 
 export type PlaybackStatus = "idle" | "loading" | "playing" | "paused" | "error";
@@ -606,16 +886,19 @@ export type PlayerQueueItem = PlayerQueueItem_Serialize | PlayerQueueItem_Deseri
 export type PlayerQueueItem_Deserialize = {
 	queueId: string,
 	track: TrackDto_Deserialize,
+	chapter?: Chapter | null,
 };
 
 export type PlayerQueueItem_Serialize = {
 	queueId: string,
 	track: TrackDto_Serialize,
+	chapter?: Chapter | null,
 };
 
 export type PlayerSnapshot = PlayerSnapshot_Serialize | PlayerSnapshot_Deserialize;
 
 export type PlayerSnapshot_Deserialize = {
+	autoplay?: boolean,
 	stopAfter?: string | null,
 	canUndo?: boolean | null,
 	status: PlaybackStatus,
@@ -635,6 +918,7 @@ export type PlayerSnapshot_Deserialize = {
 };
 
 export type PlayerSnapshot_Serialize = {
+	autoplay?: boolean,
 	stopAfter?: string | null,
 	canUndo?: boolean | null,
 	status: PlaybackStatus,
@@ -656,6 +940,7 @@ export type PlayerSnapshot_Serialize = {
 export type PlayerStateEvent = PlayerStateEvent_Serialize | PlayerStateEvent_Deserialize;
 
 export type PlayerStateEvent_Deserialize = {
+	autoplay?: boolean,
 	stopAfter?: string | null,
 	canUndo?: boolean | null,
 	status: PlaybackStatus,
@@ -671,6 +956,7 @@ export type PlayerStateEvent_Deserialize = {
 };
 
 export type PlayerStateEvent_Serialize = {
+	autoplay?: boolean,
 	stopAfter?: string | null,
 	canUndo?: boolean | null,
 	status: PlaybackStatus,
@@ -719,7 +1005,17 @@ export type Playlist_Deserialize = ({ type: "static"; folder?: string | null; sc
 
 export type Playlist_Serialize = ({ type: "static"; folder?: string | null; schema_version: number; id: string; name: string; items: StaticPlaylistItem_Serialize[] }) & { query?: never; sort?: never } | ({ type: "smart"; folder?: string | null; schema_version: number; id: string; name: string; query: Expr; sort: QuerySort[] }) & { items?: never };
 
-export type QueryField = "title" | "artist" | "albumArtist" | "album" | "genre" | "rating" | "labels" | "composer" | "year" | "track" | "disc" | "duration" | "codec" | "sampleRate" | "bitDepth" | "channels" | "bitrate" | "path" | "addedAt" | "lastPlayed" | "lastRecent" | "playCount" | "favorite";
+export type ProfileEdit = { action: "replace"; profile: ArtistProfile } | { action: "undo" };
+
+export type ProfileSheet = {
+	revision: string | null,
+	current: ArtistProfile,
+	image: string | null,
+	undo: ArtistProfile | null,
+	undoImage: string | null,
+};
+
+export type QueryField = "title" | "artist" | "albumArtist" | "album" | "genre" | "rating" | "labels" | "composer" | "year" | "track" | "disc" | "duration" | "codec" | "sampleRate" | "bitDepth" | "channels" | "bitrate" | "path" | "addedAt" | "lastPlayed" | "lastRecent" | "playCount" | "favorite" | `custom:${"text" | "number" | "date" | "list" | "boolean"}:${string}`;
 
 export type QueryItems = QueryItems_Serialize | QueryItems_Deserialize;
 
@@ -762,15 +1058,40 @@ export type QuerySort = {
 
 export type QueryValue = string | number | null | boolean | string[] | (number | null)[];
 
-export type QueueAction = { action: "remove"; id: string } | { action: "undo" } | { action: "stop_after" } | { action: "save"; slot: number } | { action: "restore"; slot: number };
+export type QueueAction = { action: "remove"; id: string } | { action: "undo" } | { action: "stop_after" } | { action: "autoplay"; enabled: boolean } | { action: "save"; slot: number } | { action: "restore"; slot: number };
 
 export type QueueInsertMode = "replace" | "next" | "append";
+
+export type RankedTrack = RankedTrack_Serialize | RankedTrack_Deserialize;
+
+export type RankedTrack_Deserialize = {
+	track: TrackDto_Deserialize,
+	plays: number,
+};
+
+export type RankedTrack_Serialize = {
+	track: TrackDto_Serialize,
+	plays: number,
+};
 
 export type Ranking = {
 	key: string,
 	name: string,
 	credit: string | null,
 	plays: number,
+};
+
+export type Reading = "pronunciation" | "transliteration";
+
+export type RemoteAction = { action: "status" } | { action: "start"; address: string } | { action: "stop" } | { action: "invite" } | { action: "cancel" } | { action: "accept"; id: string } | { action: "revoke"; id: string };
+
+export type RemoteStatus = {
+	addresses: string[],
+	url: string | null,
+	fingerprint: string | null,
+	qr: string[] | null,
+	pending: Phone | null,
+	devices: Phone[],
 };
 
 export type RepeatMode = "off" | "track" | "queue";
@@ -852,6 +1173,8 @@ export type Sharing = {
 	private: boolean,
 	nowPlaying: boolean,
 	mirrorFavorites: boolean,
+	discordAlbum?: boolean,
+	discordProgress?: boolean,
 	excludedArtists: string[],
 	excludedFolders: string[],
 };
@@ -875,6 +1198,8 @@ export type Sound = {
 	output: string | null,
 	replayGain: Level,
 	equalizer: [number, number, number, number, number, number, number, number, number, number],
+	presets?: EqCurve[],
+	deviceCurves?: EqCurve[],
 	speed: number,
 	crossfadeMs: number,
 	fadeMs: number,
@@ -890,12 +1215,14 @@ export type StaticPlaylistItem = StaticPlaylistItem_Serialize | StaticPlaylistIt
 
 export type StaticPlaylistItem_Deserialize = {
 	cue_ms?: number | null,
+	cue_end_ms?: number | null,
 	path: string,
 	hint: TrackHint,
 };
 
 export type StaticPlaylistItem_Serialize = {
 	cue_ms?: number | null,
+	cue_end_ms?: number | null,
 	path: string,
 	hint: TrackHint,
 };
@@ -951,6 +1278,13 @@ export type TimedWord = {
 	text: string,
 };
 
+export type TrackCredit = {
+	name: string,
+	role: string,
+	detail: string,
+	artistId: string | null,
+};
+
 export type TrackDestinations = {
 	albumKey: string | null,
 	artistKey: string | null,
@@ -960,6 +1294,7 @@ export type TrackDestinations = {
 export type TrackDto = TrackDto_Serialize | TrackDto_Deserialize;
 
 export type TrackDto_Deserialize = {
+	customFields?: { [key in string]: string[] } | null,
 	rating?: number | null,
 	labels?: string | null,
 	originalCredit?: string | null,
@@ -991,6 +1326,7 @@ export type TrackDto_Deserialize = {
 };
 
 export type TrackDto_Serialize = {
+	customFields?: { [key in string]: string[] } | null,
 	rating?: number | null,
 	labels?: string | null,
 	originalCredit?: string | null,
@@ -1030,12 +1366,18 @@ export type TrackHint = {
 	track_no: number | null,
 };
 
+export type TrackMatch = {
+	from: string,
+	to: string,
+};
+
 export type UpdateCheckPermit = {
 	allowed: boolean,
 	policy: UpdatePolicy,
 };
 
 export type UpdatePolicy = {
+	packageManaged?: boolean,
 	automaticChecksEnabled: boolean,
 	lastCheckAt: string | null,
 	automaticCheckDue: boolean,
@@ -1062,6 +1404,8 @@ export type ViewLayout = {
 	cover_size: number | null,
 	visible_fields: QueryField[],
 };
+
+export type WikiLanguage = "en" | "pt";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

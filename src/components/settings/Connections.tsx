@@ -1,6 +1,6 @@
-import { RefreshCw, Trash2, Plug, RotateCw } from "lucide-react";
+import { RefreshCw, Trash2, Plug, RotateCw, ExternalLink } from "lucide-react";
 import { tr, message } from "../../lib/i18n";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   IntegrationAction,
   IntegrationStatus,
@@ -8,6 +8,8 @@ import type {
   Sharing,
 } from "../../lib/bindings";
 import { integrationAction } from "../../lib/tauri";
+import { AcoustSettings } from "./AcoustSettings";
+import { PhoneRemote } from "./PhoneRemote";
 import {
   ActionMenu,
   Dialog,
@@ -41,19 +43,28 @@ export function Connections() {
       alive = false;
     };
   }, []);
-  async function act(input: IntegrationAction) {
-    if (busy) return;
+  const inFlight = useRef(false);
+  const act = useCallback(async (input: IntegrationAction) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError("");
     try {
       set(await integrationAction(input));
-      choose(undefined);
+      if (input.action !== "createKey") choose(undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
-  }
+  }, []);
+  useEffect(() => {
+    if (!status?.authorizing) return;
+    const finish = () => void act({ action: "finish" });
+    window.addEventListener("focus", finish);
+    return () => window.removeEventListener("focus", finish);
+  }, [status?.authorizing, act]);
   function configure(patch: Partial<Sharing>) {
     if (status)
       void act({
@@ -107,6 +118,14 @@ export function Connections() {
                         onClick={() => void act({ action: "finish" })}
                       >
                         {tr("Finish authorization")}
+                      </Button>
+                      <Button
+                        variant="text"
+                        disabled={busy}
+                        onClick={() => void act({ action: "reopen" })}
+                      >
+                        <ExternalLink size={15} aria-hidden />
+                        {tr("Reopen browser")}
                       </Button>
                       <Button
                         disabled={busy}
@@ -193,6 +212,17 @@ export function Connections() {
                         />
                       </label>
                     )}
+                    {s === "lastFm" && (
+                      <Button
+                        type="button"
+                        variant="text"
+                        disabled={busy}
+                        onClick={() => void act({ action: "createKey" })}
+                      >
+                        <ExternalLink size={15} aria-hidden />
+                        {tr("Get API key")}
+                      </Button>
+                    )}
                     <Button type="submit" variant="primary" disabled={busy}>
                       {s === "lastFm" ? tr("Authorize in browser") : tr("Save")}
                     </Button>
@@ -200,7 +230,29 @@ export function Connections() {
                 )}
               </div>
             ))}
+            <AcoustSettings />
+            <PhoneRemote />
           </div>
+          {status.discord && (
+            <>
+              <Toggle
+                disabled={busy}
+                checked={!!status.sharing.discordAlbum}
+                onChange={(e) => configure({ discordAlbum: e.target.checked })}
+              >
+                {tr("Show album on Discord")}
+              </Toggle>
+              <Toggle
+                disabled={busy}
+                checked={!!status.sharing.discordProgress}
+                onChange={(e) =>
+                  configure({ discordProgress: e.target.checked })
+                }
+              >
+                {tr("Show progress on Discord")}
+              </Toggle>
+            </>
+          )}
           {(status.lastFm || status.listenBrainz) && (
             <Toggle
               disabled={busy}

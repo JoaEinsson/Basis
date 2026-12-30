@@ -1,4 +1,6 @@
 import { message } from "../../lib/i18n";
+import { useCustomFields } from "../shell/LibraryContext";
+import { customLabel, columnText } from "../../lib/customFields";
 import { tr } from "../../lib/i18n";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AudioLines, MoreHorizontal } from "lucide-react";
@@ -44,6 +46,8 @@ export function TrackList({
   playingTrackId,
 }: TrackListProps) {
   const { tokens } = useTheme();
+  const defs = useCustomFields();
+  const custom = visibleFields.filter((f) => f.startsWith("custom:"));
   const scrollRef = useRef<HTMLDivElement>(null);
   const selectionAnchorRef = useRef<number | null>(null);
   const prevSelectedCountRef = useRef(selectedIds.length);
@@ -202,6 +206,13 @@ export function TrackList({
             >
               <button
                 className="track-row-main"
+                style={
+                  custom.length
+                    ? {
+                        gridTemplateColumns: `2rem minmax(0,2fr) ${visibleFields.includes("album") ? "minmax(0,1fr)" : ""} repeat(${custom.length}, minmax(0,1fr)) ${visibleFields.includes("duration") ? "3.5rem" : ""}`,
+                      }
+                    : undefined
+                }
                 type="button"
                 data-layout={layout}
                 data-album={albumArtist !== undefined || undefined}
@@ -211,7 +222,7 @@ export function TrackList({
                   event.dataTransfer.effectAllowed = "copy";
                   event.dataTransfer.setData(
                     "application/x-basis-track",
-                    JSON.stringify(track),
+                    JSON.stringify({ ...track, customFields: undefined }),
                   );
                   event.dataTransfer.setData("text/plain", track.relPath);
                 }}
@@ -265,6 +276,20 @@ export function TrackList({
                       {track.album ?? tr("Unknown album")}
                     </span>
                   )}
+                {custom.map((field) => {
+                  const name = customLabel(field, defs),
+                    value = columnText(track, field);
+                  return (
+                    <span
+                      className="track-custom"
+                      key={field}
+                      title={name + " · " + value}
+                    >
+                      <small>{name}</small>
+                      <span>{value}</span>
+                    </span>
+                  );
+                })}
                 {visibleFields.includes("duration") && (
                   <span className="track-duration">
                     {formatDuration(track.durationMs)}

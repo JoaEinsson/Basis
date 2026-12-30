@@ -53,8 +53,9 @@ collection. Basis watches it for changes, so new albums appear without a restart
 You can switch languages in **Settings → Appearance**.
 **Open with** and `Ctrl+O` work with files indexed in the active library.
 
-**Audio formats** · MP3, FLAC, AAC, ALAC, Ogg Vorbis, Opus and WAV, including
-AAC and ALAC in M4A files.
+**Audio formats** · MP3, FLAC, AAC, ALAC, Ogg Vorbis, Opus, WAV, AIFF,
+lossless PCM WavPack and integer Monkey’s Audio (APE). M4A files can contain
+AAC or ALAC.
 
 ## Browsing your collection
 
@@ -73,8 +74,12 @@ Press `/` to search. Combine a name with filters to narrow the results.
 
 In **Tracks**, choose the columns, filters and sort order you want, then use
 **Save as View** to return to that layout. Smart playlists update as new tracks
-match their rules. You can also import M3U, M3U8 and CUE files or export a
-playlist as M3U8.
+match their rules. Add a field such as **Mood** in **Edit details** to use
+it in filters, columns, groups and smart playlists.
+
+**Playlists** imports M3U, M3U8, CUE, PLS, XSPF and Apple Music or iTunes XML.
+Check which tracks matched your library before saving. Export a playlist as
+M3U8 or copy it with its audio files to a new folder on a device.
 
 To correct a whole album, select the tracks with `Ctrl` or `Shift` and choose
 **Edit details**. MusicBrainz suggestions fill blanks by default. Turn on
@@ -83,14 +88,16 @@ review the differences before saving.
 
 ## Listening
 
+- **Discovery.** Open **Home** for a daily mix, old favorites and album
+  suggestions. **Insights** shows monthly and yearly listening statistics.
 - **Albums and mixes.** Set crossfade to zero for gapless playback, or overlap
   tracks by up to ten seconds. ReplayGain can use track or album gain.
 - **Now Playing.** Seek along the waveform or hover to preview a lyric.
   Open **Now Playing options → View** to switch to a plain progress bar
   or turn off the visualizer below the album.
 - **Lyrics.** Follow the current line, open floating lyrics or edit the timing
-  of individual words. Import and export LRC files, add a translation or
-  bookmark a line.
+  of individual words. Import LRC, SRT or WebVTT and export LRC. Show a
+  translation, pronunciation or transliteration below each line or beside it.
 - **Queue.** Save up to three sessions, undo a removal or stop after the current
   track. Basis restores your session paused.
 - **Themes.** Choose Nocturne, Paper or Chromatic, which picks its accent from
@@ -100,8 +107,10 @@ review the differences before saving.
 <summary>Audio settings and ten-band equalizer</summary>
 
 Choose an output device and compare presets with **Bypass audio processing**.
-Changing playback speed also changes pitch. A CUE chapter starts at its
-timestamp and plays through the rest of the recording.
+Save an EQ preset or use a separate curve for your headphones. **Analyze volume**
+measures missing ReplayGain locally. Choose **Track** or **Album** to use it.
+Playback speed ranges from 0.5× to 2× while keeping pitch steady. You can queue
+individual CUE chapters. Each ends at the next chapter or the end of the file.
 
 ![Audio settings in Paper with album ReplayGain, gapless playback and the Rock equalizer preset](assets/screenshots/audio.png)
 
@@ -122,12 +131,25 @@ timestamp and plays through the rest of the recording.
 | Listening history | `Ctrl+H` |
 | Settings | `Ctrl+,` |
 
-Customize playback shortcuts in **Settings → Desktop**. Media keys work
-while another app has focus.
+Customize playback shortcuts in **Settings → Desktop**. Turn on **Global
+shortcuts** to control playback from another app. Linux uses the desktop's
+shortcut settings.
 
 </details>
 
+## Control playback from your phone
+
+In **Settings → Connections → Phone remote**, select the network shared with
+your phone. Start the remote and scan the QR code. Basis creates a temporary
+certificate. Check its SHA-256 fingerprint against the one in Basis before
+connecting. Confirm the matching six-digit code on your computer. Stop the
+remote to disconnect all phones.
+
 ## Moving or backing up a library
+
+Use **Settings → Library** to check for missing tracks, reconnect moved
+files or back up and restore the data in `.musiclib/`. Back up the music
+itself separately.
 
 **Copy the entire music folder, including the hidden `.musiclib/` directory.**
 Keep the files in the same relative locations. Choose the copied folder in
@@ -151,14 +173,17 @@ services to connect.
 | --- | --- |
 | Lyrics | LRCLIB receives track details and duration when local sources have no match. Disable **Online lookup with LRCLIB** in **Settings → Lyrics**. |
 | Metadata and covers | MusicBrainz receives your search terms when you request a lookup. Cover Art Archive receives the release ID when you request artwork. |
+| Recording identification | AcoustID receives a fingerprint and track duration when you request identification. Personal fields stay in your library. |
+| Artist profiles | Wikipedia and Wikimedia Commons receive artist searches when you look up biographies or photos. |
 | Listening activity | After you connect a service, Last.fm and ListenBrainz can receive plays and timestamps. Discord can show the current track. **Private listening** pauses sharing and retries. |
+| Phone remote | Paired phones on your local network receive playback status. Private listening hides the title and artist. |
 | Updates | Basis checks GitHub Releases for new versions and verifies the update signature before installation. |
 
 [Connection setup and credential storage](docs/ARCHITECTURE.md#device-connections-013) · [Update and signing details](docs/RELEASE_AND_SIGNING.md)
 
 ## Build from source
 
-Install [Node.js 22](https://nodejs.org/), pnpm 11.17.0, stable Rust and the
+Install [Node.js 22](https://nodejs.org/), pnpm 11.17.0, Rust 1.97.1 or later and the
 [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 On Linux, include the ALSA and D-Bus development packages. The
 [CI workflow](.github/workflows/quality.yml) lists the Ubuntu dependencies.

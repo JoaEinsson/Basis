@@ -24,6 +24,16 @@ export function UpdatePanel() {
     };
   }, []);
 
+  if (updater.policy?.packageManaged)
+    return (
+      <section className="settings-section" id="settings-updates">
+        <h2>{tr("About and updates")}</h2>
+        <p>
+          {tr("Version")} {currentVersion ?? "…"} · Flatpak
+        </p>
+        <p>{tr("Update Basis in your software manager.")}</p>
+      </section>
+    );
   const busy = ["checking", "downloading", "installing"].includes(
     updater.status,
   );

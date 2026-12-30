@@ -26,6 +26,14 @@ pub(crate) struct MediaState {
     pub volume: f64,
 }
 
+// Souvlaki's D-Bus loop can wait a second after each property update.
+// Keep spare capacity for commands, metadata and volume on an idle bus.
+#[cfg(any(target_os = "linux", test))]
+fn defer_progress(previous_ms: f64, current_ms: f64, elapsed: Duration) -> bool {
+    elapsed < Duration::from_secs(2)
+        && (0.0..=elapsed.as_secs_f64() * 2000.0 + 500.0).contains(&(current_ms - previous_ms))
+}
+
 pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let hwnd = Some(
@@ -66,6 +74,8 @@ pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String>
         let mut cover = fallback.clone();
         #[cfg(target_os = "linux")]
         let mut last_volume = None;
+        #[cfg(target_os = "linux")]
+        let mut last_sent = std::time::Instant::now();
         loop {
             let event = receiver.recv_timeout(Duration::from_millis(500));
             let Some(player) = player.upgrade() else {
@@ -92,6 +102,20 @@ pub fn start(app: &AppHandle, player: &Arc<PlayerService>) -> Result<(), String>
                 && (state.track.is_none() || previous_metadata.is_some())
             {
                 continue;
+            }
+            #[cfg(target_os = "linux")]
+            {
+                if !command_received && state.status == PlaybackStatus::Playing {
+                    if let Some((status, pos, total, volume, id)) = previous_playback {
+                        if (status, state.position_ms, total, volume, id) == transport
+                            && previous_metadata.is_some()
+                            && defer_progress(pos, state.position_ms, last_sent.elapsed())
+                        {
+                            continue;
+                        }
+                    }
+                }
+                last_sent = std::time::Instant::now();
             }
             previous_playback = Some(transport);
             let track = state.track.as_ref();
@@ -324,6 +348,15 @@ fn cover_url(path: PathBuf) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mpris_coalesces_ticks_but_flushes_seeks_and_periodic_progress() {
+        let tick = Duration::from_millis(500);
+        assert!(defer_progress(1000.0, 1500.0, tick));
+        assert!(defer_progress(1000.0, 2000.0, tick));
+        assert!(!defer_progress(1000.0, 0.0, tick));
+        assert!(!defer_progress(1000.0, 11000.0, tick));
+        assert!(!defer_progress(1000.0, 3000.0, Duration::from_secs(2)));
+    }
     #[test]
     fn external_seek_is_bounded_and_nonplayback_events_do_not_seek() {
         assert_eq!(

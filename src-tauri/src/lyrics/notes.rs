@@ -93,11 +93,112 @@ fn sheet(notes: ListeningNotes) -> Result<ListeningSheet, String> {
     })
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum Reading {
+    Pronunciation,
+    Transliteration,
+}
+
+impl Reading {
+    fn directory(self) -> &'static str {
+        match self {
+            Self::Pronunciation => "pronunciation",
+            Self::Transliteration => "transliteration",
+        }
+    }
+}
+
+fn check_layer(dir: &str, notes: &ListeningNotes) -> Result<(), String> {
+    if dir != "listening" && (notes.edited.is_some() || !notes.bookmarks.is_empty()) {
+        return Err("Invalid reading".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn is_note(relative: &str) -> bool {
+    matches!(relative.rsplit_once('/'), Some(("lyrics/listening" | "lyrics/pronunciation" | "lyrics/transliteration", name)) if name.ends_with(".json"))
+}
+
+pub(crate) fn validate_saved(path: &Path) -> Result<String, String> {
+    let saved: Stored = serde_json::from_str(&read_limited(path, FILE_LIMIT)?)
+        .map_err(|_| "Invalid listening notes")?;
+    let key = blake3::hash(format!("{}\0{}", saved.rel_path, saved.recording).as_bytes());
+    if saved.schema != 1
+        || saved.notes.revision.is_none()
+        || crate::portable::paths::normalize_relative_path(&saved.rel_path)? != saved.rel_path
+        || path.file_stem().and_then(|s| s.to_str()) != Some(key.to_hex().as_str())
+    {
+        return Err("Invalid listening notes".into());
+    }
+    let dir = path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid lyrics folder")?;
+    check_layer(dir, &saved.notes)?;
+    sheet(saved.notes)?;
+    Ok(saved.rel_path)
+}
+
+pub(crate) fn reconnect(root: &Path, from: &str, track: &TrackDto) -> Result<(), String> {
+    for dir in [
+        "listening",
+        Reading::Pronunciation.directory(),
+        Reading::Transliteration.directory(),
+    ] {
+        reconnect_one(root, from, track, dir)?;
+    }
+    Ok(())
+}
+
+fn reconnect_one(root: &Path, from: &str, track: &TrackDto, dir: &str) -> Result<(), String> {
+    let (title, artist, album) = track.recording_credit();
+    let recording = serde_json::to_string(&(title, artist, album, track.duration_ms))
+        .map_err(|e| e.to_string())?;
+    let file = |p: &str| {
+        root.join(".musiclib/lyrics").join(dir).join(format!(
+            "{}.json",
+            blake3::hash(format!("{p}\0{recording}").as_bytes())
+        ))
+    };
+    let old = file(from);
+    if !old.try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let new = file(&track.rel_path);
+    if new.try_exists().map_err(|e| e.to_string())? {
+        return Err(crate::portable::relink::CONFLICT.into());
+    }
+    validate_saved(&old)?;
+    let mut data: Stored =
+        serde_json::from_str(&read_limited(&old, FILE_LIMIT)?).map_err(|e| e.to_string())?;
+    data.rel_path = track.rel_path.clone();
+    data.notes.revision = Some(Uuid::new_v4());
+    let bytes = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
+    if bytes.len() > FILE_LIMIT {
+        return Err("Listening notes are too large".into());
+    }
+    write_atomic_bytes(&new, &bytes)?;
+    // Both files are in the private staging copy.
+    fs::remove_file(old).map_err(|e| e.to_string())
+}
+
 pub(crate) fn notes_at(
     root: &Path,
     track: &TrackDto,
     changes: Option<ListeningNotes>,
 ) -> Result<ListeningSheet, String> {
+    notes_for(root, track, changes, None)
+}
+
+pub(crate) fn notes_for(
+    root: &Path,
+    track: &TrackDto,
+    changes: Option<ListeningNotes>,
+    reading: Option<Reading>,
+) -> Result<ListeningSheet, String> {
+    let layer = reading.map_or("listening", Reading::directory);
     let _lock = NOTE_WRITER
         .lock()
         .map_err(|_| "Listening notes unavailable")?;
@@ -107,7 +208,7 @@ pub(crate) fn notes_at(
         .map_err(|e| e.to_string())?;
     let key = blake3::hash(format!("{}\0{recording}", track.rel_path).as_bytes());
     let mut dir = root.to_path_buf();
-    for name in [".musiclib", "lyrics", "listening"] {
+    for name in [".musiclib", "lyrics", layer] {
         dir.push(name);
         match fs::symlink_metadata(&dir) {
             Ok(meta) => {
@@ -142,6 +243,7 @@ pub(crate) fn notes_at(
             {
                 return Err("Unsupported listening notes".into());
             }
+            check_layer(layer, &saved.notes)?;
             sheet(saved.notes)?
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => sheet(ListeningNotes::default())?,
@@ -153,6 +255,7 @@ pub(crate) fn notes_at(
     if notes.revision != current.notes.revision {
         return Err("Lyrics changed. Reopen the track before saving.".into());
     }
+    check_layer(layer, &notes)?;
     notes.revision = Some(Uuid::new_v4());
     let result = sheet(notes)?;
     let bytes = serde_json::to_vec(&Stored {

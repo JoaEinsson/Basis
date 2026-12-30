@@ -1,0 +1,142 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: dark;
+  --surface: #101316;
+  --ink: #f2f6f7;
+  --tint: #58dfcf;
+  --sub: #afbac0;
+  --track: #283137;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --surface: #f6f8f8;
+    --ink: #191e23;
+    --tint: #006f65;
+    --sub: #526166;
+    --track: #dae1e2;
+  }
+}
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 1rem system-ui;
+}
+main {
+  max-width: 30rem;
+  margin: auto;
+  padding: clamp(1rem, 7vw, 2.5rem);
+  text-align: center;
+}
+header,
+.buttons,
+.time {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+}
+header {
+  font-weight: 650;
+  justify-content: flex-start;
+}
+header svg {
+  color: var(--tint);
+}
+svg {
+  width: 1.65rem;
+  height: 1.9rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+section {
+  padding-top: clamp(2rem, 13svh, 9rem);
+}
+h1 {
+  font-size: clamp(1.4rem, 6vw, 2rem);
+  letter-spacing: -0.03em;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+p {
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+strong {
+  display: block;
+  letter-spacing: 0.12em;
+  font-size: 2.25rem;
+  margin-top: 2rem;
+  color: var(--tint);
+}
+button {
+  border: 0;
+  display: grid;
+  place-items: center;
+  font: inherit;
+  color: inherit;
+  background: none;
+  min-width: 3.7rem;
+  min-height: 3.7rem;
+  border-radius: 3rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:active {
+  background: var(--track);
+}
+button:disabled {
+  opacity: 0.5;
+}
+#toggle {
+  background: var(--tint);
+  color: var(--surface);
+  width: 4.7rem;
+  height: 4.7rem;
+}
+#toggle svg {
+  fill: currentColor;
+}
+progress {
+  appearance: none;
+  width: 100%;
+  height: 0.3rem;
+  border: 0;
+  border-radius: 1rem;
+  margin-top: 1.7rem;
+  overflow: hidden;
+  background: var(--track);
+  accent-color: var(--tint);
+}
+progress::-webkit-progress-bar {
+  background: var(--track);
+}
+progress::-webkit-progress-value {
+  background: var(--tint);
+}
+.time {
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+  font-size: 0.8rem;
+  margin: 0.35rem 0 1.3rem;
+}
+.volume {
+  font-size: 1.5rem;
+  margin-top: 1.8rem;
+}
+#mute {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+:focus-visible {
+  outline: 2px solid var(--tint);
+  outline-offset: 3px;
+}

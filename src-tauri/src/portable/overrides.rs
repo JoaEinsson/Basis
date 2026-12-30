@@ -70,7 +70,7 @@ pub struct Sheet {
     pub tracks: Vec<Details>,
     pub can_undo: bool,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Undo {
     before: BTreeMap<String, Fields>,
@@ -82,6 +82,96 @@ pub struct Catalog {
     revision: Option<Uuid>,
     tracks: BTreeMap<String, Fields>,
     undo: Option<Undo>,
+}
+
+// Keep the first undo in the legacy catalog. The sidecar has the older
+// batches for both revisions of an atomic catalog replacement. A crash on
+// either side of the rename leaves exactly one matching history.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditHistory {
+    schema: u32,
+    revisions: BTreeMap<Uuid, Vec<Undo>>,
+}
+const HISTORY: &str = ".musiclib/overrides/tracks/history.json";
+
+impl EditHistory {
+    fn load(root: &Path) -> Result<Self, String> {
+        let path = root.join(HISTORY);
+        if !path.try_exists().map_err(|e| e.to_string())? {
+            return Ok(Self {
+                schema: 1,
+                revisions: BTreeMap::new(),
+            });
+        }
+        resolve_inside_root(root, HISTORY)?;
+        let parsed: Self = read_json(&path, "Edit history", MAX_FILE)?;
+        if parsed.schema != 1 || parsed.revisions.len() > 2 {
+            return Err("Unsupported edit history".into());
+        }
+        for (revision, batches) in &parsed.revisions {
+            if revision.is_nil() || batches.len() > 9 {
+                return Err("Invalid edit history".into());
+            }
+            for batch in batches {
+                if batch.before.is_empty() || batch.before.len() > LIMIT {
+                    return Err("Invalid edit history".into());
+                }
+                for (path, fields) in &batch.before {
+                    if !super::relink::audio(path) {
+                        return Err("Invalid metadata path".into());
+                    }
+                    validate(fields)?;
+                }
+            }
+        }
+        Ok(parsed)
+    }
+    fn for_revision(root: &Path, revision: Option<Uuid>) -> Result<Vec<Undo>, String> {
+        let mut history = Self::load(root)?;
+        Ok(revision
+            .and_then(|id| history.revisions.remove(&id))
+            .unwrap_or_default())
+    }
+    fn prepare(
+        root: &Path,
+        old: Option<Uuid>,
+        next: Uuid,
+        previous: Vec<Undo>,
+        new: Vec<Undo>,
+    ) -> Result<(), String> {
+        if previous.is_empty() && new.is_empty() {
+            return Ok(());
+        }
+        let mut revisions = BTreeMap::from([(next, new)]);
+        if let Some(id) = old {
+            revisions.insert(id, previous);
+        }
+        write_bounded_json(
+            &root.join(HISTORY),
+            &Self {
+                schema: 1,
+                revisions,
+            },
+            MAX_FILE,
+        )
+    }
+}
+
+pub(super) fn check_history(root: &Path) -> Result<(), String> {
+    let history = EditHistory::load(root)?;
+    for digest in history
+        .revisions
+        .values()
+        .flatten()
+        .flat_map(|u| u.before.values())
+        .filter_map(|f| f.get("cover"))
+        .filter(|c| !c.is_empty())
+        .collect::<BTreeSet<_>>()
+    {
+        cover_bytes(root, digest)?;
+    }
+    Ok(())
 }
 
 fn validate(f: &Fields) -> Result<(), String> {
@@ -112,7 +202,7 @@ fn validate(f: &Fields) -> Result<(), String> {
     }
     Ok(())
 }
-fn valid_date(value: &str) -> bool {
+pub(crate) fn valid_date(value: &str) -> bool {
     let mut parts = value.split('-');
     let Some(year) = parts
         .next()
@@ -137,7 +227,7 @@ fn valid_date(value: &str) -> bool {
         && d.parse::<u8>()
             .is_ok_and(|n| time::Date::from_calendar_date(year, month, n).is_ok())
 }
-fn valid_digest(value: &str) -> bool {
+pub(super) fn valid_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn folder(root: &Path, part: &str) -> Result<PathBuf, String> {
@@ -181,7 +271,9 @@ pub fn stage_cover(library_id: Uuid, bytes: &[u8]) -> Result<CoverPreview, Strin
         STANDARD.encode(thumb.into_inner())
     );
     let mut staged = STAGED.lock().map_err(|_| "Artwork unavailable")?;
-    staged.retain(|(id, key, _)| *id == library_id && *key != digest);
+    // A late preview from a previous library must not evict every preview
+    // of the active one. Keep the same global count and byte limits.
+    staged.retain(|(id, key, _)| *id != library_id || *key != digest);
     while !staged.is_empty()
         && (staged.len() >= 16
             || staged.iter().map(|(_, _, b)| b.len()).sum::<usize>() + bytes.len()
@@ -193,7 +285,10 @@ pub fn stage_cover(library_id: Uuid, bytes: &[u8]) -> Result<CoverPreview, Strin
     Ok(CoverPreview { digest, image })
 }
 
-fn persist_cover(root: &Path, library_id: Uuid, digest: &str) -> Result<(), String> {
+pub(super) fn persist_cover(root: &Path, library_id: Uuid, digest: &str) -> Result<(), String> {
+    if !valid_digest(digest) {
+        return Err("Invalid artwork key".into());
+    }
     let path = folder(root, "artwork")?.join(format!("{digest}.webp"));
     if path.try_exists().map_err(|e| e.to_string())? {
         cover_bytes(root, digest)?;
@@ -266,6 +361,70 @@ impl Catalog {
             validate(fields)?;
         }
         Ok(catalog)
+    }
+
+    pub(super) fn visit_paths(
+        &self,
+        root: &Path,
+        mut visit: impl FnMut(&str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let previous = EditHistory::for_revision(root, self.revision)?;
+        for path in self.tracks.keys().chain(
+            self.undo
+                .iter()
+                .chain(&previous)
+                .flat_map(|edit| edit.before.keys()),
+        ) {
+            visit(path)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn reconnect(&mut self, root: &Path, from: &str, to: &str) -> Result<(), String> {
+        if self.tracks.contains_key(to)
+            || self
+                .undo
+                .as_ref()
+                .is_some_and(|u| u.before.contains_key(to))
+        {
+            return Err(super::relink::CONFLICT.into());
+        }
+        let mut changed = false;
+        if let Some(fields) = self.tracks.remove(from) {
+            self.tracks.insert(to.to_owned(), fields);
+            changed = true;
+        }
+        let previous = EditHistory::for_revision(root, self.revision)?;
+        let mut history = previous.clone();
+        for undo in self.undo.iter_mut().chain(history.iter_mut()) {
+            if undo.before.contains_key(to) {
+                return Err(super::relink::CONFLICT.into());
+            }
+            if let Some(fields) = undo.before.remove(from) {
+                undo.before.insert(to.to_owned(), fields);
+                changed = true;
+            }
+        }
+        if changed {
+            let next = Uuid::new_v4();
+            EditHistory::prepare(root, self.revision, next, previous, history)?;
+            self.revision = Some(next);
+            write_bounded_json(
+                &root.join(".musiclib/overrides/tracks/catalog.json"),
+                self,
+                MAX_FILE,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn cover_references(&self) -> impl Iterator<Item = &str> {
+        self.tracks
+            .values()
+            .chain(self.undo.iter().flat_map(|undo| undo.before.values()))
+            .filter_map(|f| f.get("cover"))
+            .filter(|v| !v.is_empty())
+            .map(String::as_str)
     }
 
     pub fn cover(&self, rel: &str) -> Option<&str> {
@@ -509,8 +668,21 @@ impl Catalog {
             }
             updated.push(item);
         }
-        self.revision = Some(Uuid::new_v4());
-        self.undo = Some(Undo { before });
+        let previous = EditHistory::for_revision(root, self.revision)?;
+        let mut history = previous.clone();
+        let next = Uuid::new_v4();
+        self.revision = Some(next);
+        if undo {
+            self.undo = history.pop();
+        } else {
+            if let Some(last) = self.undo.take() {
+                history.push(last);
+            }
+            if history.len() > 9 {
+                history.remove(0);
+            }
+            self.undo = Some(Undo { before });
+        }
         let dir = folder(root, "tracks")?;
         let db = &library.database;
         let session = db.scan_session(0)?;
@@ -520,6 +692,7 @@ impl Catalog {
         if Catalog::load(root)?.revision != revision {
             return Err("Metadata changed. Reopen the editor.".into());
         }
+        EditHistory::prepare(root, revision, next, previous, history)?;
         write_bounded_json(&dir.join("catalog.json"), self, MAX_FILE)?;
         session.commit()?;
         db.reproject_album_identities(library.summary.library_id)

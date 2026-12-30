@@ -1,4 +1,5 @@
-import { Search } from "lucide-react";
+import { Disc3, Search, AudioLines } from "lucide-react";
+import { AlbumLookup } from "./AlbumLookup";
 import { message as formatMessage, tr } from "../../lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import type {
@@ -9,7 +10,8 @@ import type {
   CoverPreview,
 } from "../../lib/bindings";
 import { fields, patch, value, type Field } from "../../lib/metadata";
-import { metadataApi } from "../../lib/tauri";
+import { acousticApi, metadataApi } from "../../lib/tauri";
+import type { LibrarySummary } from "../../lib/types";
 import { Button, TextInput, Toggle } from "../ui";
 
 type LookupResult = { row: Details; response?: Suggestions; error?: string };
@@ -50,14 +52,18 @@ function queryFor(row: Details): MetadataQuery {
   };
 }
 export function MetadataLookup({
+  library,
   rows,
   onChange,
   onCover,
 }: {
+  library?: LibrarySummary | null;
   rows: Details[];
   onChange: (updates: Details[]) => void;
   onCover: (image: CoverPreview) => void;
 }) {
+  const [albumMode, setAlbumMode] = useState(false);
+  const [byAudio, setByAudio] = useState(false);
   const [results, setResults] = useState<LookupResult[]>([]);
   const [current, setCurrent] = useState(0);
   const [selections, setSelections] = useState(new Map<string, Selection>());
@@ -71,9 +77,16 @@ export function MetadataLookup({
   const generation = useRef(0);
   const pause = useRef(false);
   const running = useRef(false);
+  const fingerprint = useRef<string | null>(null);
+  function stopFingerprint() {
+    const id = fingerprint.current;
+    fingerprint.current = null;
+    if (id) void acousticApi.cancel(id).catch(() => {});
+  }
   useEffect(
     () => () => {
       generation.current++;
+      stopFingerprint();
     },
     [],
   );
@@ -81,8 +94,10 @@ export function MetadataLookup({
     setCurrent(i);
     setMessage("");
   }
-  async function start(reload = false) {
-    if (running.current) return;
+  async function start(reload = false, acoustic = false) {
+    if (running.current || (acoustic && (!library || rows.length !== 1)))
+      return;
+    setByAudio(acoustic);
     running.current = true;
     pause.current = false;
     const id = ++generation.current;
@@ -98,14 +113,26 @@ export function MetadataLookup({
     for (const row of rows.slice(previous.length)) {
       let result: LookupResult = { row };
       try {
-        result.response = await metadataApi.lookup(
-          rows.length === 1 ? terms : queryFor(row),
-          reload,
-        );
+        if (acoustic && library) {
+          const requestId = crypto.randomUUID();
+          fingerprint.current = requestId;
+          result.response = await acousticApi.identify(
+            library,
+            row.id,
+            row.path,
+            requestId,
+          );
+        } else {
+          result.response = await metadataApi.lookup(
+            rows.length === 1 ? terms : queryFor(row),
+            reload,
+          );
+        }
       } catch (e) {
         result = { row, error: e instanceof Error ? e.message : String(e) };
       }
       if (id !== generation.current) return;
+      fingerprint.current = null;
       out.push(result);
       setResults(out.slice());
       if (pause.current || result.error) break;
@@ -204,183 +231,240 @@ export function MetadataLookup({
         <Search size={16} aria-hidden />
         MusicBrainz
       </summary>
-      {rows.length === 1 && (
-        <div className="metadata-fields">
-          {(["title", "artist", "album"] as const).map((k) => (
-            <label key={k}>
-              {fields[k]}
-              <TextInput
-                value={terms[k]}
-                onChange={(e) => setTerms({ ...terms, [k]: e.target.value })}
-              />
-            </label>
-          ))}
-        </div>
-      )}
       <div className="metadata-tools">
-        {status === "running" ? (
-          <Button
-            onClick={() => {
-              pause.current = true;
-            }}
-          >
-            {tr("Pause")}
-          </Button>
-        ) : (
-          <Button
-            variant="primary"
-            disabled={coverBusy}
-            onClick={() => void start()}
-          >
-            {status === "paused"
-              ? tr("Resume")
-              : rows.length === 1
-                ? tr("Search MusicBrainz")
-                : tr("Search ") + rows.length + tr(" tracks on MusicBrainz")}
-          </Button>
-        )}
-        {status === "done" && (
-          <Button variant="text" onClick={() => void start(true)}>
-            {tr("Refresh")}
-          </Button>
-        )}
-        {(status === "running" || status === "paused") && (
-          <Button
-            onClick={() => {
-              generation.current++;
-              running.current = false;
-              setStatus("ready");
-              setResults([]);
-              select(0);
-            }}
-          >
-            {tr("Cancel search")}
-          </Button>
-        )}
-        {status !== "ready" && (
-          <span role="status">
-            {results.length} / {rows.length}
-          </span>
-        )}
-      </div>
-      {results.some((r) => r.response?.items.length) && (
-        <div className="metadata-tools">
-          <Toggle
-            checked={replaceExisting}
-            onChange={(event) => {
-              setReplaceExisting(event.target.checked);
-              setMessage("");
-            }}
-          >
-            {tr("Replace existing values")}
-          </Toggle>
-          {rows.length > 1 && status === "done" && (
-            <Button onClick={fillMatches}>
-              {tr("Autofill matched tracks")}
-            </Button>
-          )}
-          {rows.length > 1 && message && <span role="status">{message}</span>}
-        </div>
-      )}
-      {results.length > 1 && (
-        <select
-          className="ui-input"
-          aria-label={tr("Track results")}
-          value={current}
-          onChange={(e) => select(Number(e.target.value))}
+        <Button
+          size="compact"
+          variant={albumMode ? "text" : "default"}
+          aria-pressed={!albumMode}
+          onClick={() => setAlbumMode(false)}
         >
-          {results.map(({ row, response }, i) => (
-            <option key={row.id} value={i}>
-              {row.path} · {response?.items.length ?? tr("Failed")}
-            </option>
-          ))}
-        </select>
-      )}
-      {item?.error && <p role="alert">{item.error}</p>}
-      {item?.response && !picks.length && (
-        <p role="status">{tr("No matches")}</p>
-      )}
-      {choice && row && (
+          {tr("Tracks")}
+        </Button>
+        <Button
+          size="compact"
+          variant={albumMode ? "default" : "text"}
+          disabled={status === "running" || coverBusy}
+          aria-pressed={albumMode}
+          onClick={() => setAlbumMode(true)}
+        >
+          <Disc3 aria-hidden size={16} />
+          {tr("Album editions")}
+        </Button>
+      </div>
+      {albumMode ? (
+        <AlbumLookup rows={rows} onChange={onChange} onCover={onCover} />
+      ) : (
         <>
-          <select
-            className="ui-input"
-            aria-label={tr("Recording and edition")}
-            value={edition}
-            onChange={(e) =>
-              setSelection({ edition: Number(e.target.value), excluded: [] })
-            }
-          >
-            {picks.map((r, i) => (
-              <option key={i} value={i}>
-                {r.score}/100 · {r.fields.artist} — {r.fields.title} ·{" "}
-                {r.edition} {r.fields.releaseId?.slice(0, 8)}
-              </option>
-            ))}
-          </select>
-          {item.response?.cached && <small>{tr("Cached result")}</small>}
-          {changes.map((k) => (
-            <label key={k} className="metadata-diff">
-              <span>{fields[k]}</span>
-              {selected.includes(k) ? (
-                <del>{value(row, k) || "—"}</del>
-              ) : (
-                <span>{value(row, k) || "—"}</span>
-              )}
-              <strong>{choice.fields[k]}</strong>
-              <input
-                type="checkbox"
-                disabled={!eligible.includes(k)}
-                checked={selected.includes(k)}
-                onChange={(e) =>
-                  setSelection({
-                    edition,
-                    excluded: e.target.checked
-                      ? excluded.filter((f) => k !== f)
-                      : [...excluded, k],
-                  })
-                }
-              />
-            </label>
-          ))}
+          {rows.length === 1 && (
+            <div className="metadata-fields">
+              {(["title", "artist", "album"] as const).map((k) => (
+                <label key={k}>
+                  {fields[k]}
+                  <TextInput
+                    value={terms[k]}
+                    onChange={(e) =>
+                      setTerms({ ...terms, [k]: e.target.value })
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+          )}
           <div className="metadata-tools">
-            {changes.length ? (
-              <>
+            {status === "running" ? (
+              byAudio ? null : (
                 <Button
-                  variant="text"
-                  disabled={!eligible.length}
-                  onClick={() =>
-                    setSelection({
-                      edition,
-                      excluded: allSelected
-                        ? changes
-                        : excluded.filter((k) => !eligible.includes(k)),
-                    })
-                  }
+                  onClick={() => {
+                    pause.current = true;
+                  }}
                 >
-                  {allSelected ? tr("Clear selection") : tr("Select all")}
+                  {tr("Pause")}
                 </Button>
-                <Button
-                  variant="primary"
-                  disabled={!selected.length}
-                  onClick={useFields}
-                >
-                  {tr("Use selection")}
-                </Button>
-              </>
+              )
             ) : (
-              <span>{tr("No changes")}</span>
-            )}
-            {release && (
-              <Button disabled={coverBusy} onClick={() => void chooseCover()}>
-                {rows.length === 1
-                  ? tr("Get cover")
-                  : tr("Use cover for selection")}
+              <Button
+                variant="primary"
+                disabled={coverBusy}
+                onClick={() => void start()}
+              >
+                {status === "paused"
+                  ? tr("Resume")
+                  : rows.length === 1
+                    ? tr("Search MusicBrainz")
+                    : tr("Search ") +
+                      rows.length +
+                      tr(" tracks on MusicBrainz")}
               </Button>
             )}
+            {library && rows.length === 1 && status !== "running" && (
+              <Button
+                disabled={coverBusy}
+                onClick={() => void start(false, true)}
+              >
+                <AudioLines size={16} aria-hidden />
+                {tr("Identify with AcoustID")}
+              </Button>
+            )}
+            {status === "done" && !byAudio && (
+              <Button variant="text" onClick={() => void start(true)}>
+                {tr("Refresh")}
+              </Button>
+            )}
+            {(status === "running" || status === "paused") && (
+              <Button
+                onClick={() => {
+                  generation.current++;
+                  stopFingerprint();
+                  running.current = false;
+                  setStatus("ready");
+                  setResults([]);
+                  select(0);
+                }}
+              >
+                {tr("Cancel search")}
+              </Button>
+            )}
+            {byAudio && status === "running" && (
+              <span role="status">{tr("Identifying…")}</span>
+            )}
+            {!byAudio && status !== "ready" && (
+              <span role="status">
+                {results.length} / {rows.length}
+              </span>
+            )}
           </div>
+          {results.some((r) => r.response?.items.length) && (
+            <div className="metadata-tools">
+              <Toggle
+                checked={replaceExisting}
+                onChange={(event) => {
+                  setReplaceExisting(event.target.checked);
+                  setMessage("");
+                }}
+              >
+                {tr("Replace existing values")}
+              </Toggle>
+              {rows.length > 1 && status === "done" && (
+                <Button onClick={fillMatches}>
+                  {tr("Autofill matched tracks")}
+                </Button>
+              )}
+              {rows.length > 1 && message && (
+                <span role="status">{message}</span>
+              )}
+            </div>
+          )}
+          {results.length > 1 && (
+            <select
+              className="ui-input"
+              aria-label={tr("Track results")}
+              value={current}
+              onChange={(e) => select(Number(e.target.value))}
+            >
+              {results.map(({ row, response }, i) => (
+                <option key={row.id} value={i}>
+                  {row.path} · {response?.items.length ?? tr("Failed")}
+                </option>
+              ))}
+            </select>
+          )}
+          {item?.error && <p role="alert">{item.error}</p>}
+          {item?.response && !picks.length && (
+            <p role="status">{tr("No matches")}</p>
+          )}
+          {choice && row && (
+            <>
+              <select
+                className="ui-input"
+                aria-label={tr("Recording and edition")}
+                value={edition}
+                onChange={(e) =>
+                  setSelection({
+                    edition: Number(e.target.value),
+                    excluded: [],
+                  })
+                }
+              >
+                {picks.map((r, i) => (
+                  <option key={i} value={i}>
+                    {r.score}/100 · {r.fields.artist} — {r.fields.title} ·{" "}
+                    {r.edition}{" "}
+                    {(byAudio
+                      ? r.fields.recordingId
+                      : r.fields.releaseId
+                    )?.slice(0, 8)}
+                  </option>
+                ))}
+              </select>
+              {item.response?.cached && <small>{tr("Cached result")}</small>}
+              {changes.map((k) => (
+                <label key={k} className="metadata-diff">
+                  <span>{fields[k]}</span>
+                  {selected.includes(k) ? (
+                    <del>{value(row, k) || "—"}</del>
+                  ) : (
+                    <span>{value(row, k) || "—"}</span>
+                  )}
+                  <strong>{choice.fields[k]}</strong>
+                  <input
+                    type="checkbox"
+                    disabled={!eligible.includes(k)}
+                    checked={selected.includes(k)}
+                    onChange={(e) =>
+                      setSelection({
+                        edition,
+                        excluded: e.target.checked
+                          ? excluded.filter((f) => k !== f)
+                          : [...excluded, k],
+                      })
+                    }
+                  />
+                </label>
+              ))}
+              <div className="metadata-tools">
+                {changes.length ? (
+                  <>
+                    <Button
+                      variant="text"
+                      disabled={!eligible.length}
+                      onClick={() =>
+                        setSelection({
+                          edition,
+                          excluded: allSelected
+                            ? changes
+                            : excluded.filter((k) => !eligible.includes(k)),
+                        })
+                      }
+                    >
+                      {allSelected ? tr("Clear selection") : tr("Select all")}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={!selected.length}
+                      onClick={useFields}
+                    >
+                      {tr("Use selection")}
+                    </Button>
+                  </>
+                ) : (
+                  <span>{tr("No changes")}</span>
+                )}
+                {release && (
+                  <Button
+                    disabled={coverBusy}
+                    onClick={() => void chooseCover()}
+                  >
+                    {rows.length === 1
+                      ? tr("Get cover")
+                      : tr("Use cover for selection")}
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
+          {rows.length === 1 && message && <p role="status">{message}</p>}
         </>
       )}
-      {rows.length === 1 && message && <p role="status">{message}</p>}
     </details>
   );
 }

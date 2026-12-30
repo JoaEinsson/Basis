@@ -6,8 +6,8 @@ recorded in [STATUS.md](STATUS.md); historical implementation evidence is in
 [the M0–P8 record](legacy/history/PROGRESS_M0_P8.md).
 
 The locked identity is **Basis**, package `basis`, bundle identifier
-`io.github.joaeinsson.basis`, version `0.6.0`, and repository
-`JoaEinsson/Basis`. `DECISIONS.md` is authoritative for all numbered decisions.
+`io.github.joaeinsson.basis`, and repository `JoaEinsson/Basis`.
+See the [numbered decisions](legacy/history/DECISIONS_MVP.md) and [current contract](PRODUCT_CONTRACT.md).
 `DESIGN_UX.md` is authoritative for interface composition and interaction.
 
 ## Selected stack
@@ -117,6 +117,47 @@ rescan events. Stability sampling shares a 125 ms interval across changed files.
 ## Recovery and long collections
 
 Startup opens only the most recent root and requires its existing manifest.
+Device settings retain at most ten canonical paths and their library IDs.
+The recent-folder command only accepts a saved path. It validates the manifest
+before opening an index or running the write probe. On the first reopen of
+a legacy path, an existing local index for a different ID at the same path
+blocks automatic adoption when the new ID lacks a matching index.
+Only the native folder picker can initialize a new library.
+
+A backup is a directory with a versioned `backup.json` digest and a copy of
+`.musiclib/`. The file list comes from a bounded, link-free walk. Validate
+the files and library ID again on restore. Exchange the staged tree under
+a portable writer lock and retain the previous tree in `.basis-recovery/`.
+A matching interrupted exchange can recover on reopen. The scanner and
+watcher exclude recovery data.
+
+SQLite records when a file went missing. A confirmed move suppresses only
+earlier hints for that path, so another file can reuse the name. Review
+also reads portable references, including previous destinations and undo
+entries, after a rebuild. User-confirmed connections share the restore
+transaction. Static playlists retain repeated entries, CUE boundaries and
+chapter titles. The same transaction updates edits, notes, LRC mirrors and
+preferences. Before the exchange, validation rejects a destination with
+its own logged activity or saved lyric edits, even if they are not yet
+indexed. A source note left behind by a recording mismatch cancels the
+whole batch.
+`relinks.json` maps old event paths by time so new plays at a reused path
+do not follow the earlier recording. Event logs remain append-only.
+
+Static playlist resolution reads indexed paths and candidate paths in
+one SQLite snapshot. A local index on normalized title and duration narrows
+the search before matching album, primary artist and optional disc and track
+numbers. The lookup stops at two paths. A unique match is a suggestion.
+Ambiguous entries remain unresolved for review. The same lookup supplies
+history projection and the missing-track review after a rebuild.
+
+The scanner checks the manifest before traversal and again before pruning.
+The watcher checks each batch and also checks after ten seconds of idle time
+in case an unmount produces no file event. A terminal error retains the index
+and offers a retry. Subtree refresh prunes unseen paths only after a successful
+walk. The shell invalidates the previous library's local navigation and ignores
+late events from other library ID and root hash pairs after a switch.
+
 An incomplete directory walk cannot prune unvisited tracks. Rebuild index
 rereads tags, rebuilds FTS and projects albums and history on the scan worker.
 An invalid workspace falls back to default navigation for reads only. Navigation
@@ -133,6 +174,9 @@ Rebuild reads bounded lines, including legacy logs up to 256 MiB.
 
 ## SQLite and projections
 
+- Windows uses the bundled SQLite `win32-longpath` VFS. For long local paths
+  the index and atomic writer resolve the existing parent directory before
+  creating the file and its siblings. Portable references stay relative.
 - Use versioned, transactional migrations and enable foreign keys.
 - `tracks` is the indexed source; FTS5 covers title, artists, album, genre,
   composer, and path.
@@ -207,6 +251,9 @@ Home reuses the Recently Added filter and sort for a six-album preview.
 Album sorting by `addedAt` uses the newest matching track per album
 (`MAX(t.added_at)`) with the existing stable path tie-breaker before pagination.
 The full Recently Added View still lists individual tracks.
+Directory notifications reconcile audio paths in place. Existing tracks keep
+their original `added_at`. A lyric sidecar and its parent directory notification
+alone do not invalidate the album projection or trigger an audio change.
 
 Global search is a Query Service projection, not a frontend-only FTS list. It
 returns entity-grouped results with deterministic ranking tiers and relationship
@@ -387,6 +434,10 @@ The native media-control bridge is a projection of `PlayerService`: Linux MPRIS
 and Windows SMTC callbacks enqueue bounded commands back into that same service,
 while metadata, playback state, position, volume where supported, and sanitized
 cached artwork flow outward. It never changes routes or focuses the window.
+On Linux, Souvlaki can wait a second for D-Bus traffic after consuming a
+single property change. Basis coalesces ordinary forward progress over two
+seconds so updates do not accumulate during playback. Commands, transport
+changes, track changes and large seeks bypass this delay.
 Browser-level media-key handling is intentionally absent so one physical key
 cannot dispatch both through WebView and the operating-system bridge.
 
@@ -448,8 +499,11 @@ request survives frontend mounting and is reviewed before materializing a queue.
 Outside/unindexed paths remain unavailable until the user explicitly chooses a
 root/indexes and refreshes the request. A Rust command resolves the indexed track and opens Explorer or
 FileManager1, falling back to xdg-open on the parent directory. No arbitrary
-frontend path is accepted. The Linux single-instance adapter uses dbus 0.9
-while preserving the Tauri 2 callback. See the vendored adapter's README.
+frontend path is accepted. The [Linux single-instance adapter](../src-tauri/vendor/tauri-plugin-single-instance/README.md)
+acknowledges a D-Bus call when it enters the eight-request queue. A separate
+worker waits for Tauri readiness and runs the callbacks in order. Invalid
+or excess requests return an error. A timeout never starts a second player
+or resends a request that the first instance could still process.
 Windows NSIS hooks manage the per-user Basis.Audio ProgID and OpenWithProgids
 values. The installer accepts an existing key only with the Basis ownership
 marker. Uninstall also checks the executable path. Linux keeps manual NoDisplay
@@ -478,12 +532,16 @@ cache. Presentation settings use device-local WebView storage.
 
 ## Lyrics and network
 
-Default resolution order: an edited LRC -> explicit portable user selection -> `.lrc` sidecar ->
-convenient embedded lyrics -> portable LRC mirror -> bounded app-data provider
-cache -> LRCLIB. The request uses metadata and duration; the response is bounded,
+Edited lyrics and an explicit saved selection take priority. The default
+local order is a sidecar LRC, embedded lyrics, the portable LRC mirror,
+then WebVTT or SRT. Basis checks the bounded provider cache before an
+optional LRCLIB lookup. The request uses metadata and duration. The response is bounded,
 untrusted text and is never rendered as HTML. Automatically selected synchronized
 lyrics are written atomically beside the audio when writable; otherwise they
-mirror the relative path under `.musiclib/lyrics/`.
+mirror the relative path under `.musiclib/lyrics/`. Only the audio extension
+is replaced. Playback and local search can read older truncated mirror
+names when the exact file is absent and no other audio filename in the
+directory could use that mirror. The fallback never renames a legacy file.
 
 Schema 1 files in `.musiclib/lyrics/listening/<hash>.json` hold local edits,
 a timed translation and up to 512 bookmarks or saved lines. The hash includes
@@ -492,8 +550,18 @@ recording identity independently of the SQLite track ID. Atomic writes require
 the previous revision and preserve malformed or newer files. Restore original
 removes only the edited LRC. Imported LRC files are bounded UTF-8 text.
 Enhanced word tags and repeated timestamps survive editing and export.
-Translations match the nearest original line within 1.5 seconds. The editor
-retains up to six interrupted drafts in memory until the WebView closes.
+The pronunciation and transliteration directories beside listening use the
+same schema and hash, with only the translation slot populated. Each has an
+independent revision. Backup validation and staged relinking cover all three.
+The secondary text matches the nearest original line within 1.5 seconds.
+Playback uses supplied word timestamps in both layers. The editor retains
+up to six interrupted drafts in memory until the WebView closes.
+
+The local subtitles source tries same-stem WebVTT then SRT. It can be moved
+or disabled like other local sources. Imports convert cue starts and WebVTT
+word times to LRC in the draft. Formatting and cue ends are not exported.
+The original file is never rewritten during import. The 1 MiB input and
+output limits and 20,000-line limit also apply to converted files.
 
 V1.3 user choices use schema-v1 JSON at
 `.musiclib/lyrics/preferences/<relative-audio-path>.json`. Each document carries
@@ -555,13 +623,36 @@ available initially and must not be implied. See `RELEASE_AND_SIGNING.md`.
 
 An edit replaces a sparse map per relative path in the bounded, atomic
 `.musiclib/overrides/tracks/catalog.json`. A revision guards stale editors.
-One previous batch supports undo. Missing fields inherit tags, empty strings
-clear them. The picker stages up to 16 sanitized covers for one library in memory,
-with a combined 32 MiB limit.
+The catalog retains the last batch for older readers. From 0.18, up to nine
+earlier batches live beside it in `history.json`. Write both the prior and
+next revision's history before replacing the catalog. Only an exact revision
+match enables the older batches. A write by 0.16.1 invalidates that chain.
+Undo applies to the same selection. Missing fields inherit tags, empty strings
+clear them. The picker stages up to 16 sanitized covers in memory, with a
+combined 32 MiB limit. Library ID and digest identify each preview so late
+responses from a previous library cannot replace the current selection.
 On acceptance its digest addresses a WebP in `.musiclib/overrides/artwork/`.
 The SQLite projection compares per-track stamps in addition to file stats.
 It preserves original title, artist and album for lyrics and note identity.
 Newer or malformed catalogs reject edits and scans fall back to file tags.
+
+### Library fields (0.17–0.18)
+
+The versioned `.musiclib/fields.json` contains definitions keyed by UUID,
+sparse values keyed by relative path, a revision and up to ten inverse edits.
+Missing keys mean unset. Numeric zero and false are values. Dates use ISO
+calendar dates and list entries preserve their spelling and order. The
+document is limited to 32 MiB and 128 definitions. A rename retains the UUID.
+The scanner and watcher project definitions and typed values to SQLite.
+Track pages fetch display values together. Query fields serialize as
+`custom:<kind>:<uuid>` for filters, sorting, grouping and columns. Validate
+the field and type before any query, including negations. Bind IDs and
+operands. Older readers reject the unknown field and refuse to replace
+or delete that view or smart playlist. Field removal and type changes are
+blocked while saved rules or layouts depend on them. Integrity checks,
+snapshot creation and restoration validate the same references as the
+editor, including sort, group and column fields. Each inspection reads
+the field definitions once and reports the affected view or playlist.
 
 ### Metadata lookup (0.11)
 
@@ -576,10 +667,34 @@ paths preserve excluded fields and changes made since lookup. Automatic batch
 fill requires a unique best score of at least 85 and skips conflicting IDs
 and manually selected alternative editions. A selected release UUID enables a separate
 [cover request](https://musicbrainz.org/doc/Cover_Art_Archive/API).
+
+Album editions use a separate explicit album and artist search. The selected
+release supplies disc and track positions. Missing or repeated positions,
+conflicting recording or release IDs and duration differences over five
+seconds require manual matching. An absent disc number defaults to one only
+for single-disc releases. The editor stages suggestions in the standard
+review flow. Personal fields never enter the request or the replacement set.
+Cover Art Archive choices use a release UUID, a numeric image ID and an
+allowlisted size. The client constructs the URL and ignores provider-supplied
+image links. Selecting an image for preview does not commit it.
 Revisit [Discogs](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use)
 if edition coverage warrants a second catalog with its own data-use terms.
-[AcoustID](https://acoustid.org/webservice) needs an application key and an
-explicit decision to introduce fingerprinting. Neither is enabled.
+[AcoustID](https://acoustid.org/webservice) is opt-in per identification.
+The OS credential store holds application and user keys. A cancellable
+worker decodes at most 120 seconds for a Chromaprint fingerprint. Only
+the fingerprint, duration, lookup options and credentials go to AcoustID.
+Candidate recordings return to the same tag review as MusicBrainz.
+
+Track credits live in `.musiclib/credits.json`, keyed by relative path.
+Reconnection moves their undo history too. A recording UUID can supply
+performers and contributors from MusicBrainz recording and work relations.
+Artist profiles live under `.musiclib/overrides/artists/` by artist UUID.
+Both stores check revisions and retain ten undo steps. Backup validation
+includes photos referenced by current and previous profiles. Opening an
+artist reads local data only. Explicit biography search requests a plain
+Wikipedia introduction in English or Portuguese. The separate photo action
+checks Commons attribution and license, then uses the local artwork pipeline.
+Source links are constructed from validated page IDs and license codes.
 
 ### Lyrics sources (0.12)
 
@@ -615,15 +730,108 @@ presence are transient. Artist and folder exclusions filter future activity
 and remove matching queued submissions. Private listening stops new activity
 and defers queued retries. An already sent request cannot be recalled.
 
+### Playback integrations and transfers (0.22)
+
+Returning to Settings after browser authorization retries Last.fm session
+exchange. The user can reopen the authorization page or retry manually.
+Discord's optional album and progress fields default to hidden. Position,
+seek and speed changes update the displayed timeline. Reconnecting Discord
+does not enqueue another scrobble.
+
+Windows owns a hotkey manager on the main thread. Changing a binding
+validates the other shortcut set and rolls back failed registrations.
+Linux asks the [Global Shortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html)
+for previously granted actions before restoring a session. The desktop
+owns the assignments. Both backends send bounded playback commands through
+the player without opening a window.
+
+Phone control starts only on request, on one selected private IPv4 address
+and a random port. The listener accepts same-subnet clients, uses TLS 1.3
+with a fresh self-signed certificate and displays its SHA-256 fingerprint.
+The phone removes the single-use QR invitation from the URL fragment.
+The invitation and pending confirmation each expire after two minutes.
+Only desktop approval of a matching six-digit code enables the client.
+At most four IP-bound sessions last up to twelve hours. The phone stores
+its token in tab session storage. Stopping the listener discards all access.
+Only same-origin authenticated POST requests control playback or read
+current state. Private listening and exclusions hide title and artist.
+The HTTP layer limits concurrent connections, timeouts and header size.
+No remote endpoint accepts a filesystem path.
+
+Imports read at most 16 MiB from a chosen M3U, CUE, PLS, XSPF or Apple
+Music/iTunes XML file. The preview resolves local paths against one SQLite
+snapshot, reading only title, artist, album, duration, disc and track number.
+It never follows remote URLs. A 64 MiB budget accounts for serialized items
+plus 128 bytes per entry, including repetitions across Apple playlists.
+This bounds preview expansion separately from the portable file size check.
+The one-use token binds the selection to the active root and library ID.
+Confirming creates an independent static playlist. Smart playlist export
+uses the same validated filter and order as playback to read paths directly.
+Device export stages new files outside the library, copies each distinct
+path once and writes repeated references into a relative M3U8. Cancellation
+discards the staging folder. M3U8 export refuses to flatten CUE chapters.
+
+The [Flatpak preview](RELEASE_AND_SIGNING.md#flatpak-preview) uses the
+desktop portal for folder selection. Its sandbox has no blanket home or
+host filesystem grant. The package manager owns updates. The Flatpak build
+omits the Tauri updater and uses the desktop entry supplied in the bundle.
+AppImage and Windows builds retain signed updater verification.
+
 ## Audio preferences
 
 PlayerService owns machine-local output and processing preferences. The
 AudioEngine adapter passes them to the pinned Voxio source in vendor/voxio.
 The decoder mixes optional overlap before the output callback. The incoming
-position includes audio already mixed. Playback rate changes pitch. Bypass
-keeps settings for comparison. An unavailable output requires manual resume.
+position includes audio already mixed. A streaming WSOLA stage handles
+0.5–2× tempo independently from sample rate conversion. The 1× path skips
+WSOLA and the converter drains its latency at EOF. AIFF uses Symphonia.
+The lossless adapter reads PCM WavPack blocks and Monkey's Audio frames,
+then emits bounded packets for playback, waveform and analysis.
+
+App-data sound-v2.json imports v1 on first use. Named preset values are
+copied to a shared curve or to the selected output's curve. Output recovery
+requires manual resume. The watchdog checks the selected device even when
+paused. The output callback stays silent after a device change until a new
+play request for that stream arrives. The settings panel refreshes the device
+list on output changes. The details dialog reads the active stream on demand.
+On Linux, an ALSA backend error before the first callback gets a 150 ms
+startup grace period. Explicit device loss and stream invalidation still
+trigger recovery immediately. CPAL handles buffer underruns and realtime
+scheduling warnings. The watchdog detects a stalled callback independently.
+
+Settings → Audio starts one cancellable background analysis per process.
+A library switch or new scan stops it. EBU R128 integrated loudness targets
+−18 LUFS with sample peak limiting. Analysis skips albums with both gain tags
+on every track. A mixed album includes all tracks when computing album gain.
+The disposable replay_gain table stores results per album transaction.
+Index triggers invalidate affected albums. The decoder checks path, size and
+mtime on file open or mode change and favors embedded values. Neither the
+output callback nor the disabled ReplayGain path needs database queries.
+
+Windows uses CPAL 0.18.2's shared WASAPI stream (host/wasapi/device.rs,
+AUDCLNT_SHAREMODE_SHARED). Voxio maps f32 samples into the device's default
+configuration with volume ramps. Even with effects bypassed this cannot
+guarantee bit-perfect output. Exclusive mode would require a separate
+stream implementation and hardware validation.
 
 ## Organization and reports
+
+Home requests only the selected discovery mix. Local date and track identity
+seed a deterministic daily selection from a bounded candidate set. Rediscover
+uses a 90-day break. B-sides exclude the last seven days. Seasonal history
+counts completed listens in the same local month of previous years. Album
+suggestions open the complete album. Calendar reports use local boundaries,
+distinct active days and top tracks grouped by library path.
+
+Shuffle looks ahead up to 24 entries to spread artists and albums. Optional
+queue continuation requests up to 12 unseen tracks off the playback thread.
+The session holds suggested entry IDs. A stale queue revision or play ID
+invalidates a pending batch. The engine event thread applies results and
+distinguishes a confirmed gapless transition from a decoder stop at natural
+end. After a stop it polls an outstanding query for up to two seconds without
+adding listening time. Only a still-valid suggestion can start on the same
+authorized output. A rebind requires explicit Play. Turning continuation off
+removes upcoming suggestions while preserving manual entries and the current song.
 
 Schema 7 indexes sparse portable ratings and labels and projects played and
 skipped event durations separately. Recent markers never add listening time.
@@ -632,11 +840,23 @@ indexed tracks with a qualifying play during the period. Monthly and hourly
 reports use local time. Session slots are machine-local per library and root,
 restore paused, re-resolve paths and preserve current volume and mute.
 
-Static playlist entries may carry a CUE start offset in milliseconds. CUE
-playback starts at the selected chapter and continues through the recording.
+CUE imports use the next greater INDEX 01 in the same recording as the end
+of each chapter, with EOF for the last chapter. When INDEX 00 precedes a
+FILE change, the pending track and title follow INDEX 01 into the new
+recording. Static playlists retain the bounds across reordering and queue
+saves. The decoder trims packets at both ends. Seeking, position and
+waveform use chapter time. Bookmarks and lyrics use the source recording clock.
 Folders are optional playlist metadata. UTF-8 exchanges only resolve indexed
 paths. M3U export refuses chapter loss. The desktop drop target is a separate
 window so native file handling cannot intercept in-app drag and drop.
+
+Open With and native drops notify the webview of a pending request. The
+file picker returns its review directly and retains the paths for Refresh.
+The worker checks the active library identity and resolves filesystem paths
+before opening a single SQLite read transaction. Folder expansion uses
+the relative path index and includes nested folders. One extra entry
+detects overflow so the user can reselect instead of replacing the queue
+with only the first 200 tracks.
 
 ## Interface language and access
 
@@ -646,10 +866,13 @@ interface strings and built-in view and token labels. User names, lyric text,
 query keys and portable files retain their original values. Changing language
 from the selector immediately saves the preference and reloads the webview.
 The selector is disabled during pending theme edits.
+The webview passes the resolved language to native file and folder commands.
+Rust supplies localized picker titles and file type labels. System buttons
+and the surrounding file manager follow the desktop language.
 The queue manages focus while open, including when entries are virtualized.
 
 The collection start request carries track ID, optional occurrence index and
-optional CUE offset together. The decoder receives the offset with the play
-command so it can seek before buffering. Playlist paths are matched against
+optional CUE chapter together. The decoder seeks before buffering.
+Playlist paths are matched against
 the active index. Windows drive paths from native dialogs and verbatim drive
 paths from canonicalization use the same form during exchange.

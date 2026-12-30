@@ -12,6 +12,33 @@ vi.mock("../../lib/tauri", () => ({
 
 import { UpdatePanel } from "./UpdatePanel";
 
+it("leaves package-managed updates to Flatpak", async () => {
+  render(
+    <UpdateContext.Provider
+      value={{
+        policy: {
+          packageManaged: true,
+          automaticChecksEnabled: false,
+          automaticCheckDue: false,
+          lastCheckAt: null,
+        },
+        status: "idle",
+        available: null,
+        error: null,
+        downloadedBytes: 0,
+        contentLength: null,
+        checkNow: vi.fn(),
+        setAutomaticChecks: vi.fn(),
+        installAvailable: vi.fn(),
+      }}
+    >
+      <UpdatePanel />
+    </UpdateContext.Provider>,
+  );
+  await screen.findByText(/0.1.0 · Flatpak/);
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+});
+
 it("requires explicit confirmation before installing an available update", async () => {
   const installAvailable = vi.fn();
   render(

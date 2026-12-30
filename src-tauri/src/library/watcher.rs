@@ -64,7 +64,15 @@ pub fn start_library_watcher(app: AppHandle, state: AppState, generation: u64) {
             _ => return,
         };
         if let Err(error) = watch_loop(&app, &state, generation, active) {
-            emit_error(&app, &state, generation, error);
+            if let Ok(Some(summary)) = state.mark_failed(generation) {
+                let _ = LibraryChangedEvent {
+                    summary,
+                    kinds: Vec::new(),
+                    changed_paths: Vec::new(),
+                    error: Some(error),
+                }
+                .emit(&app);
+            }
         }
     });
 }
@@ -101,7 +109,13 @@ fn watch_loop(
         .watch(&active.root, RecursiveMode::Recursive)
         .map_err(|error| format!("Could not watch the selected library: {error}"))?;
 
+    let mut checked = Instant::now();
     while state.is_generation_current(generation) {
+        // Removable media can disappear without a filesystem notification.
+        if checked.elapsed() >= Duration::from_secs(10) {
+            active.check_drive()?;
+            checked = Instant::now();
+        }
         let first = match receiver.recv_timeout(Duration::from_millis(250)) {
             Ok(Ok(event)) => event,
             Ok(Err(error)) => {
@@ -119,7 +133,14 @@ fn watch_loop(
         let mut paths = BTreeSet::new();
         let mut overflowed = collect_paths(&active.root, &first, &mut paths);
         let mut deadline = Instant::now() + DEBOUNCE;
+        let limit = Instant::now() + Duration::from_secs(5);
         loop {
+            if !state.is_generation_current(generation) {
+                return Ok(());
+            }
+            if Instant::now() >= limit {
+                break;
+            }
             let timeout = deadline.saturating_duration_since(Instant::now());
             match receiver.recv_timeout(timeout) {
                 Ok(Ok(event)) => {
@@ -162,6 +183,9 @@ fn collect_paths(root: &Path, event: &Event, paths: &mut BTreeSet<PathBuf>) -> b
         } else {
             root.join(path)
         };
+        if absolute.starts_with(root.join(crate::portable::backup::RECOVERY)) {
+            continue;
+        }
         if absolute == root.join(".musiclib/overrides/tracks/catalog.json") {
             overflowed = true;
         }
@@ -186,6 +210,7 @@ fn rescan_after_overflow(
         |_| {},
         || state.is_generation_current(generation),
     )?;
+    active.check_drive()?;
     rebuild_projection(&active.root, &active.database)?;
     let Some(summary) = state.refresh_summary(generation)? else {
         return Ok(());
@@ -222,6 +247,7 @@ fn process_paths(
     // A single burst can contain a directory and every file under it.
     // Sample the entire batch together, never sleep per song.
     let unstable = wait_until_stable(&paths, state, generation);
+    active.check_drive()?;
     let mut artwork = super::artwork::ArtworkBatch::new(&active.artwork_cache_dir);
     let mut indexed_trees: Vec<PathBuf> = Vec::new();
     for path in paths {
@@ -265,9 +291,8 @@ fn process_paths(
                 &mut artwork,
                 &path,
             )
-            .map(|_| {
+            .inspect(|_| {
                 indexed_trees.push(path.clone());
-                true
             })
         } else if is_supported_audio_path(&path) {
             reindex_audio_path(
@@ -279,7 +304,12 @@ fn process_paths(
             )
             .map(|outcome| outcome != super::scanner::IncrementalIndexOutcome::Unchanged)
         } else {
-            remove_indexed_path_prefix(&active.root, &active.database, &path).map(|_| true)
+            remove_indexed_path_prefix(
+                &active.root,
+                active.summary.library_id,
+                &active.database,
+                &path,
+            )
         };
         if matches!(result, Ok(false)) {
             continue;
@@ -292,6 +322,11 @@ fn process_paths(
         }
     }
 
+    if changed_paths.contains(crate::portable::fields::FILE) {
+        active.database.refresh_fields(&active.root)?;
+        kinds.insert(LibraryChangeKind::Audio);
+        kinds.insert(LibraryChangeKind::Playlists);
+    }
     if kinds.is_empty() {
         return Ok(());
     }
@@ -304,6 +339,7 @@ fn process_paths(
         }
     }
     if projection_changed {
+        active.check_drive()?;
         let result = if kinds.contains(&LibraryChangeKind::Audio) {
             rebuild_projection(&active.root, &active.database).map(|_| true)
         } else {
@@ -336,6 +372,9 @@ fn classify_path(root: &Path, path: &Path) -> Option<LibraryChangeKind> {
     if normalized.starts_with(".musiclib/overrides/") {
         return None;
     }
+    if normalized == ".musiclib/fields.json" {
+        return Some(LibraryChangeKind::Views);
+    }
     if normalized == ".musiclib/workspace.json" {
         return Some(LibraryChangeKind::Workspace);
     }
@@ -348,7 +387,10 @@ fn classify_path(root: &Path, path: &Path) -> Option<LibraryChangeKind> {
     if normalized == ".musiclib/playlists" || normalized.starts_with(".musiclib/playlists/") {
         return Some(LibraryChangeKind::Playlists);
     }
-    if normalized == ".musiclib/events" || normalized.starts_with(".musiclib/events/") {
+    if normalized == ".musiclib/relinks.json"
+        || normalized == ".musiclib/events"
+        || normalized.starts_with(".musiclib/events/")
+    {
         return Some(LibraryChangeKind::Events);
     }
     if normalized == ".musiclib/themes" || normalized.starts_with(".musiclib/themes/") {
@@ -357,8 +399,13 @@ fn classify_path(root: &Path, path: &Path) -> Option<LibraryChangeKind> {
     if normalized == ".musiclib/lyrics"
         || normalized.starts_with(".musiclib/lyrics/")
         || normalized.ends_with(".lrc")
+        || normalized.ends_with(".srt")
+        || normalized.ends_with(".vtt")
     {
         return Some(LibraryChangeKind::Lyrics);
+    }
+    if normalized.starts_with(".musiclib/") {
+        return None;
     }
     if is_supported_audio_path(path)
         || path.is_dir()
@@ -541,6 +588,10 @@ mod tests {
             Some(LibraryChangeKind::Audio)
         );
         assert_eq!(classify_path(&root, &root.join("cover.jpg")), None);
+        assert_eq!(
+            classify_path(&root, &root.join("album/track.lrc")),
+            Some(LibraryChangeKind::Lyrics)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

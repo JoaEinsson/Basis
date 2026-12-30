@@ -1,0 +1,43 @@
+app-id: io.github.joaeinsson.basis
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: basis
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --own-name=org.mpris.MediaPlayer2.basis
+  - --talk-name=org.freedesktop.FileManager1
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --filesystem=xdg-run/discord-ipc-0
+  - --filesystem=xdg-run/app/com.discordapp.Discord/discord-ipc-0
+  - --env=GTK_USE_PORTAL=1
+modules:
+  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
+  - name: basis
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/basis/cargo-home
+        CARGO_NET_OFFLINE: "true"
+        CARGO_BUILD_JOBS: "3"
+    build-commands:
+      - cargo build --manifest-path src-tauri/Cargo.toml --locked --offline --release --no-default-features --features flatpak,custom-protocol --bin basis
+      - install -Dm755 src-tauri/target/release/basis /app/bin/basis
+      - install -Dm644 packaging/flatpak/io.github.joaeinsson.basis.desktop /app/share/applications/io.github.joaeinsson.basis.desktop
+      - install -Dm644 packaging/flatpak/io.github.joaeinsson.basis.metainfo.xml /app/share/metainfo/io.github.joaeinsson.basis.metainfo.xml
+      - install -Dm644 src-tauri/icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/io.github.joaeinsson.basis.png
+      - install -Dm644 LICENSE /app/share/licenses/io.github.joaeinsson.basis/LICENSE
+      - desktop-file-validate /app/share/applications/io.github.joaeinsson.basis.desktop
+      - appstreamcli validate --no-net /app/share/metainfo/io.github.joaeinsson.basis.metainfo.xml
+    sources:
+      - type: dir
+        path: source

@@ -23,7 +23,7 @@ describe("local lyric timing", () => {
         { timestampMs: 2200, text: "deux" },
         { timestampMs: 4050, text: "late" },
       ]),
-    ).toEqual(new Map([[1, "deux"]]));
+    ).toEqual(new Map([[1, { timestampMs: 2200, text: "deux" }]]));
   });
   it("retimes words with the line and advances the caret", () => {
     const marked = markRow("[00:02]<00:02>A <00:03>B\nC", 0, 60599);

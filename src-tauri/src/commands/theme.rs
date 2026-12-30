@@ -116,7 +116,9 @@ pub fn theme_token_registry() -> Vec<ThemeTokenDescriptor> {
 }
 
 fn active_library(state: &State<'_, AppState>) -> Result<ActiveLibrary, String> {
-    state
+    let library = state
         .active_library()?
-        .ok_or_else(|| "Choose a music folder before managing portable themes".to_owned())
+        .ok_or_else(|| "Choose a music folder before managing portable themes".to_owned())?;
+    library.check_drive()?;
+    Ok(library)
 }

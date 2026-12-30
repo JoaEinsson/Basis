@@ -74,6 +74,10 @@ pub fn load_navigation(root: &Path) -> Result<NavigationCatalog, String> {
 pub fn save_view(root: &Path, view: ViewDefinition) -> Result<ViewDefinition, String> {
     view.validate()?;
     custom_view_uuid(&view.id)?;
+    let _guard = super::fields::RULES
+        .lock()
+        .map_err(|_| "Views unavailable")?;
+    super::fields::RuleFields::new(root).view(&view)?;
     ensure_workspace(root)?;
     let path = view_path(root, &view.id)?;
     if path.try_exists().map_err(|e| e.to_string())? {
@@ -108,6 +112,7 @@ pub fn delete_view(root: &Path, id: &str) -> Result<(), String> {
     let path = view_path(root, id)?;
     if path.try_exists().map_err(|e| e.to_string())? {
         read_view(&path)?;
+        let _write = super::backup::writer()?;
         fs::remove_file(&path)
             .map_err(|error| format!("Could not delete custom View {id}: {error}"))?;
     }
@@ -180,7 +185,7 @@ fn load_custom_views(
     Ok(views)
 }
 
-fn read_view(path: &Path) -> Result<ViewDefinition, String> {
+pub(super) fn read_view(path: &Path) -> Result<ViewDefinition, String> {
     let view: ViewDefinition =
         super::workspace::read_json(path, "Custom View", MAX_VIEW_FILE_BYTES)?;
     view.validate()?;

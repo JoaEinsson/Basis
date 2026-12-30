@@ -26,13 +26,54 @@ import {
   TextInput,
 } from "../ui";
 import { configure, useOptions, stamp, type Sheet, errorText } from "./model";
-import { listening } from "../../lib/tauri";
+import { listening, playbackDetails } from "../../lib/tauri";
+import type { PlaybackDetails } from "../../lib/bindings";
 import type {
   LyricsResolution,
   TrackDto,
   DisplayAction,
 } from "../../lib/types";
 import { Editor } from "./Editor";
+
+function LiveOutput({ id, device }: { id: string; device?: string | null }) {
+  const [data, setData] = useState<PlaybackDetails | null>();
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void playbackDetails(id)
+      .then((value) => {
+        if (active) setData(value);
+      })
+      .catch(() => {
+        if (active) setError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, device]);
+  if (error) return <span role="status">{tr("Output unavailable")}</span>;
+  if (!data) return device ? <span>{device}</span> : null;
+  const processing = data.bypass
+    ? [tr("Audio processing off")]
+    : [
+        data.speed !== 100 && (data.speed / 100).toFixed(2) + "×",
+        data.equalizer && tr("Equalizer"),
+        data.gainDb != null &&
+          "ReplayGain " +
+            (data.gainDb > 0 ? "+" : "") +
+            data.gainDb.toFixed(1) +
+            " dB",
+      ].filter(Boolean);
+  return (
+    <span className="stream-info">
+      <span>{data.device}</span>
+      <span>
+        {data.sampleRate / 1000} kHz · {data.channels} ch
+      </span>
+      {processing.length > 0 && <span>{processing.join(" · ")}</span>}
+    </span>
+  );
+}
 
 export function TrackInfo({
   track,
@@ -63,7 +104,7 @@ export function TrackInfo({
       }
     >
       <strong>{fields.join(" · ") || tr("Format unavailable")}</strong>
-      {device && <span>{device}</span>}
+      <LiveOutput key={track.id + ":" + device} id={track.id} device={device} />
       <span>{track.relPath}</span>
     </Popover>
   );
@@ -95,6 +136,7 @@ function Match({ text, query }: { text: string; query: string }) {
 
 export function Tools({
   sheet,
+  secondary,
   resolution,
   index,
   initial,
@@ -105,6 +147,7 @@ export function Tools({
   show,
 }: {
   sheet: Sheet;
+  secondary: Sheet;
   resolution: LyricsResolution | null;
   index: number;
   initial: Panel;
@@ -138,6 +181,13 @@ export function Tools({
   const doc = resolution?.document;
   const current = doc?.lines[index];
   const offset = resolution?.offsetMs ?? 0;
+  const start = item.chapter?.startMs ?? 0;
+  const contains = (time: number) =>
+    !item.chapter ||
+    (time >= start &&
+      time <
+        (item.chapter.endMs ??
+          (s.durationMs ? start + s.durationMs : Infinity)));
   async function run(fn: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -186,7 +236,9 @@ export function Tools({
       if (!notes) return;
       const positionMs = Math.max(
         0,
-        Math.round(lyric ? current!.timestampMs + offset : player.clock.read()),
+        Math.round(
+          lyric ? current!.timestampMs + offset : player.clock.read() + start,
+        ),
       );
       const title = lyric ? current!.text : label.trim() || stamp(positionMs);
       if (
@@ -224,17 +276,22 @@ export function Tools({
       </Toggle>
     );
   }
-  if ((panel === "Editor" || panel === "Translation") && notes)
+  if (
+    (panel === "Editor" && notes) ||
+    (panel === "Translation" && secondary.data)
+  )
     return (
       <Editor
-        translation={panel === "Translation"}
-        sheet={sheet}
+        key={panel === "Translation" ? o.secondary : "main"}
+        translation={panel === "Translation" ? o.secondary : undefined}
+        sheet={panel === "Translation" ? secondary : sheet}
         document={doc}
         offset={offset}
         close={close}
         changed={() => {
           if (!showLyrics) show(true);
-          refresh();
+          if (panel === "Editor") refresh();
+          else if (o.placement === "hidden") configure({ placement: "below" });
         }}
       />
     );
@@ -249,7 +306,11 @@ export function Tools({
               .map((text) => ({ text, timestampMs: 0 })) ?? [])
         )
           .map(({ text, timestampMs }, i) => ({ text, timestampMs, i }))
-          .filter((line) => line.text.toLocaleLowerCase().includes(query))
+          .filter(
+            (line) =>
+              (!doc?.lines.length || contains(line.timestampMs + offset)) &&
+              line.text.toLocaleLowerCase().includes(query),
+          )
       : [];
   return (
     <Dialog
@@ -302,13 +363,15 @@ export function Tools({
                 <Button
                   key={row.i}
                   variant="text"
-                  aria-label={stamp(row.timestampMs + offset) + " " + row.text}
+                  aria-label={
+                    stamp(row.timestampMs + offset - start) + " " + row.text
+                  }
                   onClick={() => {
                     seek(row.i);
                     close();
                   }}
                 >
-                  <time>{stamp(row.timestampMs + offset)}</time>
+                  <time>{stamp(row.timestampMs + offset - start)}</time>
                   <Match text={row.text} query={query} />
                 </Button>
               ) : (
@@ -349,6 +412,7 @@ export function Tools({
               }}
             >
               <option value="split">{tr("Cover and lyrics")}</option>
+              <option value="reverse">{tr("Lyrics first")}</option>
               <option value="cover">{tr("Cover only")}</option>
               <option value="focus">{tr("Centered lyrics")}</option>
             </SelectInput>
@@ -379,39 +443,62 @@ export function Tools({
               onClick={() => setPanel("Editor")}
             >
               <FilePenLine size={16} />
-              {tr("Edit or import LRC")}
+              {tr("Edit or import lyrics")}
             </Button>
             <Button
-              disabled={busy || !notes}
-              onClick={() =>
-                void run(async () => {
-                  const file = await listening.lrc();
-                  if (file) await sheet.save({ translation: file });
-                })
-              }
-            >
-              <Languages size={16} />
-              {tr("Import translation")}
-            </Button>
-            <Button
-              disabled={busy || !notes}
+              disabled={busy || !secondary.data}
               onClick={() => setPanel("Translation")}
             >
-              {tr("Edit translation")}
+              <Languages size={16} />
+              {o.secondary === "pronunciation"
+                ? tr("Edit pronunciation")
+                : o.secondary === "transliteration"
+                  ? tr("Edit transliteration")
+                  : tr("Edit translation")}
             </Button>
-            {notes?.translation && (
-              <Button
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    await sheet.save({ translation: null });
-                  })
-                }
-              >
-                {tr("Remove translation")}
-              </Button>
-            )}
           </div>
+          <label className="stage-option">
+            {tr("Secondary text")}
+            <SelectInput
+              value={o.secondary}
+              disabled={busy}
+              onChange={(e) =>
+                configure({ secondary: e.target.value as typeof o.secondary })
+              }
+            >
+              <option value="translation">{tr("Translation")}</option>
+              <option value="pronunciation">{tr("Pronunciation")}</option>
+              <option value="transliteration">{tr("Transliteration")}</option>
+            </SelectInput>
+          </label>
+          {secondary !== sheet && secondary.error && (
+            <p role="alert">{secondary.error}</p>
+          )}
+          <label className="stage-option">
+            {tr("Placement")}
+            <SelectInput
+              value={o.placement}
+              onChange={(e) => configure({ placement: e.target.value })}
+            >
+              <option value="below">{tr("Below each line")}</option>
+              <option value="parallel">{tr("Side by side")}</option>
+              <option value="hidden">{tr("Hidden")}</option>
+            </SelectInput>
+          </label>
+          {o.placement !== "hidden" && (
+            <label className="stage-option">
+              {tr("Secondary size")}
+              <RangeInput
+                min={0.6}
+                max={1.25}
+                step={0.05}
+                value={o.secondaryScale}
+                onChange={(e) =>
+                  configure({ secondaryScale: Number(e.target.value) })
+                }
+              />
+            </label>
+          )}
           <label className="stage-option">
             {tr("Font")}
             <SelectInput
@@ -541,34 +628,36 @@ export function Tools({
             )}
           </div>
           <div className="stage-results">
-            {notes?.bookmarks.map((m, i) => (
-              <div key={i} className="stage-row">
-                <Button
-                  variant="text"
-                  onClick={() => {
-                    void player.seek(m.positionMs);
-                    close();
-                  }}
-                >
-                  {m.lyric ? <Heart size={16} /> : <Bookmark size={16} />}
-                  <time>{stamp(m.positionMs)}</time>
-                  <span>{m.label}</span>
-                </Button>
-                <IconButton
-                  aria-label={tr("Remove ") + m.label}
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await sheet.save({
-                        bookmarks: notes.bookmarks.filter((_, j) => j !== i),
-                      });
-                    })
-                  }
-                >
-                  <Trash2 size={14} />
-                </IconButton>
-              </div>
-            ))}
+            {notes?.bookmarks.map((m, i) =>
+              !contains(m.positionMs) ? null : (
+                <div key={i} className="stage-row">
+                  <Button
+                    variant="text"
+                    onClick={() => {
+                      void player.seek(m.positionMs - start);
+                      close();
+                    }}
+                  >
+                    {m.lyric ? <Heart size={16} /> : <Bookmark size={16} />}
+                    <time>{stamp(m.positionMs - start)}</time>
+                    <span>{m.label}</span>
+                  </Button>
+                  <IconButton
+                    aria-label={tr("Remove ") + m.label}
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await sheet.save({
+                          bookmarks: notes.bookmarks.filter((_, j) => j !== i),
+                        });
+                      })
+                    }
+                  >
+                    <Trash2 size={14} />
+                  </IconButton>
+                </div>
+              ),
+            )}
           </div>
         </>
       )}

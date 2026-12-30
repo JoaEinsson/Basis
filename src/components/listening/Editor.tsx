@@ -1,6 +1,15 @@
 import { tr } from "../../lib/i18n";
 import { useLayoutEffect, useRef, useState } from "react";
-import { X, Pause, Play, Undo2, Timer, FileUp, Download } from "lucide-react";
+import {
+  X,
+  Pause,
+  Play,
+  Undo2,
+  Redo2,
+  Timer,
+  FileUp,
+  Download,
+} from "lucide-react";
 import {
   Dialog,
   Button,
@@ -99,14 +108,14 @@ export function markRow(text: string, position: number, time: number) {
 type Draft = { text: string; revision: string | null; original: string };
 const drafts = new Map<string, Draft>();
 export function Editor({
-  translation = false,
+  translation,
   sheet,
   document: doc,
   offset,
   close,
   changed,
 }: {
-  translation?: boolean;
+  translation?: import("./model").Options["secondary"];
   sheet: Sheet;
   document?: LyricsDocument | null;
   offset: number;
@@ -116,7 +125,15 @@ export function Editor({
   const player = usePlayer();
   const trackId =
     player.snapshot!.currentTrack!.track.id +
-    (translation ? "/translation" : "");
+    (translation ? "/" + translation : "");
+  const title =
+    translation === "pronunciation"
+      ? tr("Edit pronunciation")
+      : translation === "transliteration"
+        ? tr("Edit transliteration")
+        : translation
+          ? tr("Edit translation")
+          : tr("Sync lyrics");
   const [base] = useState(() => {
     const saved = drafts.get(trackId);
     if (saved) return saved;
@@ -148,7 +165,32 @@ export function Editor({
     drafts.delete(trackId);
     close();
   };
-  const [undo, setUndo] = useState<string[]>([]);
+  type Step = { text: string; caret: number };
+  const [undo, setUndo] = useState<Step[]>([]);
+  const [redo, setRedo] = useState<Step[]>([]);
+  const snapshotDraft = () => ({
+    text: draft,
+    caret: input.current?.selectionStart ?? 0,
+  });
+  function revisit(back: boolean) {
+    const step = (back ? undo : redo).at(-1);
+    if (!step) return;
+    const current = snapshotDraft();
+    if (back) {
+      setUndo(undo.slice(0, -1));
+      setRedo([...redo, current]);
+    } else {
+      setRedo(redo.slice(0, -1));
+      setUndo([...undo, current]);
+    }
+    setDraft(step.text);
+    setError("");
+    setDiscard(false);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(step.caret, step.caret);
+    });
+  }
   const [drift, setDrift] = useState(0);
   const [delay, setDelay] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -158,7 +200,9 @@ export function Editor({
   const playing = player.snapshot?.status === "playing";
   function replace(text: string) {
     setDiscard(false);
-    setUndo((prev) => [...prev.slice(-7), draft]);
+    const before = snapshotDraft();
+    setUndo((prev) => [...prev.slice(-7), before]);
+    setRedo([]);
     setDraft(text);
     setError("");
   }
@@ -169,7 +213,12 @@ export function Editor({
     const next = (word ? markWord : markRow)(
       draft,
       pos,
-      Math.max(0, player.clock.read() - offset),
+      Math.max(
+        0,
+        player.clock.read() +
+          (player.snapshot?.currentTrack?.chapter?.startMs ?? 0) -
+          offset,
+      ),
     );
     if (!next) {
       setError(
@@ -228,14 +277,14 @@ export function Editor({
   };
   return (
     <Dialog
-      ariaLabel={translation ? tr("Edit translation") : tr("Sync lyrics")}
+      ariaLabel={title}
       className="stage-dialog sync-editor"
       onClose={cancel}
       origin="center"
       initialFocusRef={input}
     >
       <div className="section-heading">
-        <h2>{translation ? tr("Edit translation") : tr("Sync lyrics")}</h2>
+        <h2>{title}</h2>
         <IconButton
           variant="text"
           aria-label={tr("Close editor")}
@@ -263,6 +312,8 @@ export function Editor({
         disabled={busy}
         onChange={(e) => {
           setDraft(e.target.value);
+          setRedo([]);
+          setUndo([]);
           setDiscard(false);
           setError("");
         }}
@@ -288,15 +339,22 @@ export function Editor({
           aria-label={tr("Undo timing change")}
           title={tr("Undo timing change")}
           disabled={busy || !undo.length}
-          onClick={() => {
-            setDraft(undo.at(-1)!);
-            setUndo(undo.slice(0, -1));
-          }}
+          onClick={() => revisit(true)}
         >
           <Undo2 size={16} />
         </IconButton>
+        <IconButton
+          aria-label={tr("Redo timing change")}
+          title={tr("Redo timing change")}
+          disabled={busy || !redo.length}
+          onClick={() => revisit(false)}
+        >
+          <Redo2 size={16} />
+        </IconButton>
         <Button
-          className="editor-import"
+          className="editor-import editor-file"
+          aria-label={tr("Import timed text")}
+          title={tr("Import timed text")}
           disabled={busy}
           onClick={() =>
             void run(async () => {
@@ -307,9 +365,12 @@ export function Editor({
           }
         >
           <FileUp size={16} />
-          {tr("Import LRC")}
+          <span>{tr("Import timed text")}</span>
         </Button>
         <Button
+          className="editor-file"
+          aria-label={tr("Export LRC")}
+          title={tr("Export LRC")}
           disabled={busy}
           onClick={() =>
             void run(async () => {
@@ -318,7 +379,7 @@ export function Editor({
           }
         >
           <Download size={16} />
-          {tr("Export LRC")}
+          <span>{tr("Export LRC")}</span>
         </Button>
       </div>
       <div className="stage-row">
@@ -406,7 +467,7 @@ export function Editor({
               ? sheet.data?.notes.translation
               : sheet.data?.notes.edited) && (
               <Button disabled={busy || stale} onClick={() => setRestore(true)}>
-                {tr("Restore original")}
+                {translation ? tr("Remove") : tr("Restore original")}
               </Button>
             )}
             <Button
@@ -423,7 +484,7 @@ export function Editor({
                 })
               }
             >
-              {translation ? tr("Save translation") : tr("Save lyrics")}
+              {translation ? tr("Save") : tr("Save lyrics")}
             </Button>
           </>
         )}

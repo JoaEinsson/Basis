@@ -37,6 +37,7 @@ use super::{
 };
 
 const LRCLIB_BASE_URL: &str = "https://lrclib.net";
+const NO_LOCAL_LYRICS: &str = "No lyrics stored locally.";
 const MAX_LYRICS_BYTES: usize = 1024 * 1024;
 const REQUEST_INTERVAL: Duration = Duration::from_millis(250);
 const PREFERENCE_SCHEMA_VERSION: u32 = 1;
@@ -286,11 +287,13 @@ impl LyricsService {
                 preference_warning.as_deref(),
             ));
         }
+        // Cached matches remain available offline, even with lookup disabled.
+        let online = allow_network && self.sources()?.online;
         let cache_key = match automatic_cache_key(track) {
             Ok(key) => key,
             Err(message) => {
                 return Ok(decorate_resolution(
-                    LyricsResolution::unavailable(message),
+                    LyricsResolution::unavailable(if online { &message } else { NO_LOCAL_LYRICS }),
                     preference.as_ref(),
                     preference_warning.as_deref(),
                 ))
@@ -308,9 +311,9 @@ impl LyricsService {
                     )
                 });
         }
-        if !allow_network || !self.sources()?.online {
+        if !online {
             return Ok(decorate_resolution(
-                LyricsResolution::unavailable("No lyrics stored locally."),
+                LyricsResolution::unavailable(NO_LOCAL_LYRICS),
                 preference.as_ref(),
                 preference_warning.as_deref(),
             ));
@@ -553,10 +556,11 @@ impl LyricsService {
         }
         read_local(root, &audio.with_extension("lrc"), LyricsSource::Sidecar)
             .and_then(find)
+            .or_else(|| read_subtitles(root, &audio).and_then(find))
             .or_else(|| {
                 read_local(
                     root,
-                    &portable_lyrics_path(root, &track.rel_path).ok()?,
+                    &readable_mirror(root, &track.rel_path).ok()?,
                     LyricsSource::Portable,
                 )
                 .and_then(find)
@@ -736,7 +740,7 @@ impl LyricsService {
         let mut resolution = LyricsResolution::found(document.clone());
         if persist && document.synced {
             if let Some(contents) = result.synced_lyrics.as_deref() {
-                if let Err(error) = persist_synced(root, audio_path, &track.rel_path, contents) {
+                if let Err(error) = persist_synced(root, audio_path, track, contents) {
                     resolution.message = Some(format!(
                         "Lyrics are available, but could not be saved for offline use: {error}"
                     ));
@@ -908,7 +912,7 @@ fn automatic_identity(track: &TrackDto) -> Result<(&str, &str), String> {
         .filter(|value| !value.is_empty());
     match (title, artist) {
         (Some(title), Some(artist)) => Ok((title, artist)),
-        _ => Err("LRCLIB matching requires embedded title and artist metadata.".to_owned()),
+        _ => Err("Search by title and artist to find lyrics.".to_owned()),
     }
 }
 
@@ -1148,6 +1152,18 @@ fn read_preference(root: &Path, track: &TrackDto) -> Result<Option<LyricsPrefere
     Ok(Some(preference))
 }
 
+pub(crate) fn validate_saved(path: &Path, relative: &str) -> Result<(), String> {
+    if relative.ends_with(".lrc") {
+        return read_document(path, LyricsSource::Portable).map(|_| ());
+    }
+    let preference: LyricsPreferenceFile =
+        crate::portable::workspace::read_json(path, "Lyric preference", MAX_PREFERENCE_BYTES)?;
+    if relative != format!("lyrics/preferences/{}.json", preference.rel_path) {
+        return Err("Invalid lyric preference path".into());
+    }
+    validate_preference(&preference)
+}
+
 fn validate_preference(preference: &LyricsPreferenceFile) -> Result<(), String> {
     if preference.schema_version != PREFERENCE_SCHEMA_VERSION {
         return Err(format!(
@@ -1193,6 +1209,39 @@ fn write_preference(
     }
     bytes.push(b'\n');
     write_atomic_bytes(&path, &bytes)
+}
+
+pub(crate) fn reconnect(root: &Path, from: &str, track: &TrackDto) -> Result<(), String> {
+    let relative = format!("lyrics/preferences/{from}.json");
+    let old = root.join(".musiclib").join(&relative);
+    if old.try_exists().map_err(|e| e.to_string())? {
+        validate_saved(&old, &relative)?;
+        let mut pref: LyricsPreferenceFile =
+            crate::portable::workspace::read_json(&old, "Lyric preference", MAX_PREFERENCE_BYTES)?;
+        let new = root
+            .join(".musiclib/lyrics/preferences")
+            .join(format!("{}.json", track.rel_path));
+        if pref.recording != recording_identity(track)
+            || new.try_exists().map_err(|e| e.to_string())?
+        {
+            return Err(crate::portable::relink::CONFLICT.into());
+        }
+        pref.rel_path = track.rel_path.clone();
+        pref.track_id = track.id;
+        crate::portable::workspace::write_bounded_json(&new, &pref, MAX_PREFERENCE_BYTES)?;
+        fs::remove_file(old).map_err(|e| e.to_string())?;
+    }
+    let old = portable_lyrics_path(root, from)?;
+    let new = portable_lyrics_path(root, &track.rel_path)?;
+    if old != new && old.try_exists().map_err(|e| e.to_string())? {
+        if new.try_exists().map_err(|e| e.to_string())? {
+            return Err(crate::portable::relink::CONFLICT.into());
+        }
+        let text = super::notes::read_limited(&old, MAX_LYRICS_BYTES)?;
+        write_atomic_bytes(&new, text.as_bytes())?;
+        fs::remove_file(old).map_err(|e| e.to_string())?;
+    }
+    super::notes::reconnect(root, from, track)
 }
 
 fn preference_path(root: &Path, rel_path: &str) -> Result<PathBuf, String> {
@@ -1267,9 +1316,8 @@ fn resolve_local(
         let doc = match source {
             LyricsSource::Sidecar => read_local(root, &audio_path.with_extension("lrc"), source),
             LyricsSource::Embedded => service.embedded_lyrics(audio_path),
-            LyricsSource::Portable => {
-                read_local(root, &portable_lyrics_path(root, rel_path)?, source)
-            }
+            LyricsSource::Subtitles => read_subtitles(root, audio_path),
+            LyricsSource::Portable => read_local(root, &readable_mirror(root, rel_path)?, source),
             LyricsSource::Lrclib => None,
         };
         if doc.is_some() {
@@ -1277,6 +1325,12 @@ fn resolve_local(
         }
     }
     Ok(None)
+}
+
+fn read_subtitles(root: &Path, audio: &Path) -> Option<LyricsDocument> {
+    ["vtt", "srt"]
+        .into_iter()
+        .find_map(|ext| read_local(root, &audio.with_extension(ext), LyricsSource::Subtitles))
 }
 
 fn read_local(root: &Path, path: &Path, source: LyricsSource) -> Option<LyricsDocument> {
@@ -1297,6 +1351,9 @@ fn read_document(path: &Path, source: LyricsSource) -> Result<LyricsDocument, St
         return Err("Local lyrics exceed the 1 MiB safety limit".to_owned());
     }
     let contents = super::notes::read_limited(path, MAX_LYRICS_BYTES)?;
+    if source == LyricsSource::Subtitles {
+        return document_from_text(source, &super::subtitles::to_lrc(&contents)?, false);
+    }
     document_from_text(source, &contents, false)
 }
 
@@ -1376,9 +1433,17 @@ fn document_from_text(
 fn persist_synced(
     root: &Path,
     audio_path: &Path,
-    rel_path: &str,
+    track: &TrackDto,
     contents: &str,
 ) -> Result<(), String> {
+    // A provider response can arrive after the original drive was unplugged.
+    let rel_path = &track.rel_path;
+    let manifest = crate::portable::manifest::existing_manifest(root, None)?;
+    if Uuid::new_v5(&manifest.library_id, rel_path.as_bytes()) != track.id
+        || resolve_inside_root(root, rel_path)? != audio_path
+    {
+        return Err("Music folder changed".into());
+    }
     let sidecar = audio_path.with_extension("lrc");
     if sidecar.is_file() {
         return Ok(());
@@ -1399,16 +1464,51 @@ fn persist_synced(
 
 fn portable_lyrics_path(root: &Path, rel_path: &str) -> Result<PathBuf, String> {
     let relative = Path::new(rel_path);
-    let stem = relative
-        .file_stem()
-        .ok_or_else(|| "Track path has no filename".to_owned())?;
-    let mut path = root.join(".musiclib").join("lyrics");
-    if let Some(parent) = relative.parent() {
-        path.push(parent);
+    crate::portable::paths::reject_nonportable_path(relative)?;
+    if relative.file_name().is_none() {
+        return Err("Track path has no filename".into());
     }
-    path.push(stem);
-    path.set_extension("lrc");
-    Ok(path)
+    Ok(root
+        .join(".musiclib/lyrics")
+        .join(relative.with_extension("lrc")))
+}
+
+// Older versions stripped two extensions, so both "01. A.wav" and
+// "01. B.wav" could resolve to "01.lrc". Use such files only as a
+// read-only fallback when there is a single possible owner.
+fn readable_mirror(root: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    let exact = portable_lyrics_path(root, rel_path)?;
+    let legacy = exact.with_extension("").with_extension("lrc");
+    if legacy == exact || exact.try_exists().unwrap_or(true) || !legacy.is_file() {
+        return Ok(exact);
+    }
+    let audio = root.join(rel_path);
+    // Both callers already resolved the audio file inside the library.
+    let directory = audio.parent().ok_or("Missing track directory")?;
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Ok(exact);
+    };
+    for entry in entries {
+        let Ok(entry) = entry else { return Ok(exact) };
+        let name = PathBuf::from(entry.file_name());
+        if name.file_name() == audio.file_name()
+            || !crate::library::scanner::is_supported_audio_path(&name)
+        {
+            continue;
+        }
+        if [
+            name.with_extension("lrc"),
+            name.with_extension("").with_extension("lrc"),
+        ]
+        .iter()
+        .any(|p| {
+            p.as_os_str()
+                .eq_ignore_ascii_case(legacy.file_name().unwrap_or_default())
+        }) {
+            return Ok(exact);
+        }
+    }
+    Ok(legacy)
 }
 
 fn candidate_from(candidate: EvaluatedCandidate) -> LyricsCandidate {
@@ -1441,6 +1541,7 @@ mod tests {
 
     fn track() -> TrackDto {
         TrackDto {
+            custom_fields: None,
             rating: None,
             labels: None,
             original_credit: None,
@@ -1483,6 +1584,63 @@ mod tests {
             plain_lyrics: Some("Plain".to_owned()),
             synced_lyrics: Some("[00:01.00]Synced".to_owned()),
         }
+    }
+
+    #[test]
+    fn readings_survive_relink_without_changing_lyrics_or_each_other() {
+        use crate::lyrics::notes::{
+            notes_at, notes_for, reconnect, validate_saved, ListeningNotes, Reading,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path();
+        let mut t = track();
+        let audio = base.join(&t.rel_path);
+        fs::create_dir_all(audio.parent().unwrap()).unwrap();
+        fs::write(&audio, b"fixture").unwrap();
+        let texts = [
+            (None, "Translated"),
+            (Some(Reading::Pronunciation), "Spoken"),
+            (Some(Reading::Transliteration), "Romanized"),
+        ];
+        for (kind, text) in texts {
+            let notes = ListeningNotes {
+                translation: Some(format!("[00:01]{text}")),
+                ..Default::default()
+            };
+            notes_for(base, &t, Some(notes.clone()), kind).unwrap();
+            assert!(notes_for(base, &t, Some(notes), kind).is_err());
+        }
+        let mut illegal = notes_for(base, &t, None, Some(Reading::Pronunciation))
+            .unwrap()
+            .notes;
+        illegal.edited = Some("[00:00]Wrong layer".into());
+        assert!(notes_for(base, &t, Some(illegal), Some(Reading::Pronunciation)).is_err());
+        let from = std::mem::replace(&mut t.rel_path, "another.wav".into());
+        fs::write(base.join(&t.rel_path), b"fixture").unwrap();
+        reconnect(base, &from, &t).unwrap();
+        t.id = Uuid::new_v4();
+        for (kind, text) in texts {
+            let saved = notes_for(base, &t, None, kind).unwrap();
+            assert_eq!(saved.translations[0].text, text);
+            assert!(saved.lines.is_empty());
+        }
+        for dir in ["listening", "pronunciation", "transliteration"] {
+            let folder = base.join(".musiclib/lyrics").join(dir);
+            let path = fs::read_dir(folder)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert_eq!(validate_saved(&path).unwrap(), t.rel_path);
+            assert!(crate::lyrics::notes::is_note(&format!(
+                "lyrics/{dir}/file.json"
+            )));
+        }
+        assert_eq!(
+            notes_at(base, &t, None).unwrap().translations[0].text,
+            "Translated"
+        );
     }
 
     #[test]
@@ -1608,11 +1766,123 @@ mod tests {
     }
 
     #[test]
+    fn missing_tags_only_suggest_online_search_when_enabled() {
+        let root = tempfile::tempdir().unwrap();
+        let mut t = track();
+        t.artist = None;
+        let audio = root.path().join(&t.rel_path);
+        fs::create_dir_all(audio.parent().unwrap()).unwrap();
+        fs::write(audio, b"test").unwrap();
+        let service = LyricsService::with_base_url("http://127.0.0.1:1").unwrap();
+        for (online, allow) in [(true, false), (false, true), (true, true)] {
+            service
+                .set_sources(super::LyricSources {
+                    order: vec![],
+                    online,
+                })
+                .unwrap();
+            let result = service.resolve(root.path(), &t, allow).unwrap();
+            assert_eq!(
+                result.message.as_deref(),
+                Some(if online && allow {
+                    "Search by title and artist to find lyrics."
+                } else {
+                    super::NO_LOCAL_LYRICS
+                })
+            );
+        }
+    }
+
+    #[test]
     fn synced_provider_result_is_preferred_over_plain_text() {
         let document = document_from_result(&result()).unwrap().unwrap();
         assert_eq!(document.source, LyricsSource::Lrclib);
         assert!(document.synced);
         assert_eq!(document.lines[0].text, "Synced");
+    }
+
+    #[test]
+    fn subtitles_respect_source_order_and_fall_back_from_malformed_files() {
+        use crate::domain::lyrics::LyricSources;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let t = track();
+        let audio = root.join(&t.rel_path);
+        fs::create_dir_all(audio.parent().unwrap()).unwrap();
+        fs::write(&audio, b"fixture").unwrap();
+        fs::write(audio.with_extension("vtt"), "bad").unwrap();
+        fs::write(
+            audio.with_extension("srt"),
+            "1\n00:00:01,000 --> 00:00:02,000\nTest",
+        )
+        .unwrap();
+        fs::write(audio.with_extension("lrc"), "[00:01]First").unwrap();
+        let service = LyricsService::with_base_url("http://127.0.0.1:1").unwrap();
+        assert_eq!(
+            service
+                .resolve(root, &t, false)
+                .unwrap()
+                .document
+                .unwrap()
+                .source,
+            LyricsSource::Sidecar
+        );
+        service
+            .set_sources(LyricSources {
+                order: vec![LyricsSource::Subtitles],
+                online: false,
+            })
+            .unwrap();
+        let doc = service.resolve(root, &t, false).unwrap().document.unwrap();
+        assert_eq!(doc.source, LyricsSource::Subtitles);
+        assert_eq!(doc.lines[0].text, "Test");
+    }
+
+    #[test]
+    fn dotted_mirrors_do_not_share_a_truncated_name_in_playback_or_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut first = track();
+        first.rel_path = "Album/01. Intro.flac".into();
+        let mut second = track();
+        second.rel_path = "Album/01. Finale.wav".into();
+        fs::create_dir(root.join("Album")).unwrap();
+        fs::write(root.join(&first.rel_path), b"fixture").unwrap();
+        let legacy = root.join(".musiclib/lyrics/Album/01.lrc");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        fs::write(&legacy, "[00:01]Legacy").unwrap();
+        let service = LyricsService::with_base_url("http://127.0.0.1:1").unwrap();
+        let line = |track: &TrackDto| {
+            service
+                .resolve(root, track, false)
+                .unwrap()
+                .document
+                .map(|d| d.lines[0].text.clone())
+        };
+        assert_eq!(line(&first).as_deref(), Some("Legacy"));
+        fs::write(root.join(&second.rel_path), b"fixture").unwrap();
+        for item in [&first, &second] {
+            assert_eq!(line(item), None);
+            assert_eq!(service.find_local(root, item, "legacy", false), None);
+        }
+        for (item, label) in [(&first, "Intro"), (&second, "Finale")] {
+            let exact = portable_lyrics_path(root, &item.rel_path).unwrap();
+            assert_eq!(
+                exact,
+                root.join(format!(".musiclib/lyrics/Album/01. {label}.lrc"))
+            );
+            fs::write(exact, format!("[00:01]{label}")).unwrap();
+        }
+        assert_eq!(line(&first).as_deref(), Some("Intro"));
+        assert_eq!(line(&second).as_deref(), Some("Finale"));
+        assert_eq!(service.find_local(root, &first, "finale", false), None);
+        assert_eq!(
+            service
+                .find_local(root, &second, "finale", false)
+                .as_deref(),
+            Some("Finale")
+        );
+        assert_eq!(fs::read_to_string(legacy).unwrap(), "[00:01]Legacy");
     }
 
     #[test]
@@ -1763,12 +2033,38 @@ mod tests {
     }
 
     #[test]
+    fn delayed_lyrics_cannot_write_to_a_replacement_drive() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let mut current = track();
+        let audio = root.join(&current.rel_path);
+        let id = crate::portable::manifest::ensure_layout(root)
+            .unwrap()
+            .library_id;
+        current.id = Uuid::new_v5(&id, current.rel_path.as_bytes());
+        assert!(super::persist_synced(root, &audio, &current, "draft").is_err());
+        assert!(!audio.parent().unwrap().exists());
+        fs::create_dir_all(audio.parent().unwrap()).unwrap();
+        fs::write(&audio, b"other").unwrap();
+        fs::rename(root.join(".musiclib"), root.join("original")).unwrap();
+        crate::portable::manifest::ensure_layout(root).unwrap();
+        assert!(
+            super::persist_synced(root, &audio.canonicalize().unwrap(), &current, "draft").is_err()
+        );
+        assert!(!audio.with_extension("lrc").exists());
+    }
+
+    #[test]
     fn prefetched_provider_data_resolves_offline_then_becomes_a_local_sidecar() {
         let root = std::env::temp_dir().join(format!("basis-prefetch-cache-{}", Uuid::new_v4()));
         let audio = root.join("Artist/Album/Track.flac");
         fs::create_dir_all(audio.parent().unwrap()).unwrap();
         fs::write(&audio, b"audio fixture").unwrap();
-        let current = track();
+        let mut current = track();
+        let library_id = crate::portable::manifest::ensure_layout(&root)
+            .unwrap()
+            .library_id;
+        current.id = Uuid::new_v5(&library_id, current.rel_path.as_bytes());
         let mut cached = result();
         cached.duration = 120.4;
         cached.synced_lyrics =

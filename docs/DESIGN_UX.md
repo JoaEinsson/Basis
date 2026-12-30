@@ -200,12 +200,40 @@ and applicable fields or cover size under View options. Save uses a named
 icon. Use spacing and fading row backgrounds for hover and selection. Keep
 virtual row positions independent of these transitions.
 
+### Personal metadata
+
+Edit details → Custom fields acts on the current track selection. Distinguish
+mixed values, unset, zero and no. Preview the affected paths and values before
+committing. Show dependent views and playlists when changing type or removing
+a field. Use the same field names in filters, table columns and playlist rules.
+Tools → From filename previews a sample and fills missing tags by default.
+The regular change review remains the final step.
+
+MusicBrainz → Album editions pairs filenames with editable disc and track
+choices. Show the matched count, leave uncertain rows unselected and keep
+replacement off initially. Choosing a cover size, previewing an image and
+applying it to the selection are separate actions.
+
+An individual track offers Credits and optional AcoustID identification.
+Review artist roles separately from tag changes. Manage keys in Connections.
+The pencil beside the artist name opens the profile editor. Keep the heading
+compact without a profile. Let the user select biography and photo separately,
+inspect sources, edit the draft, review and undo.
+
 ### Settings
 
 Use a single page with horizontal section navigation. Show one section at a
 time and preserve pending edits during section changes. Pair labels with
 aligned switches and give icon actions a specific accessible name. Avoid
 repeating the section label in helper text.
+
+Library lists recent folders below the current folder, omitting the active
+one. Show the same choices on startup when the last folder cannot open.
+Keep Add folder and recovery errors above the list on small windows.
+Settings → Library keeps integrity, backup, restore and missing-track review
+together. Show paths and distinguish identical titles by folder. Never
+preselect a suggested match. Confirm restoration with the source and target
+visible and show the recovery location after a successful exchange.
 
 ### Context pane
 
@@ -382,7 +410,7 @@ to simulate album navigation.
 
 The page contains:
 
-- Back context;
+- Back navigation through the window toolbar only;
 - prominent artwork;
 - album title, album artist, year, track count, and duration when known;
 - Play, Shuffle, and overflow actions;
@@ -630,6 +658,14 @@ choice, notifications, Linux Open With registration, and keyboard assignments. S
 search/palette shortcuts and OS-reserved keys cannot be reassigned. Open requests
 are presented for review with explicit Play/Add to queue; unavailable files do
 not silently replace the active library.
+
+Global shortcuts have a separate switch below the in-app bindings. On Linux,
+show assignments from the portal and open its configuration dialog. Under
+Connections, reveal the address and QR code only while pairing. Replace the
+code with confirmation controls, then list paired phones with a revoke action.
+The phone shows only playback, volume, timing and the current track.
+Playlist imports show matched and missing counts before confirmation. A copy
+to a device has progress, cancel and a final action to open the new folder.
 
 Basis is desktop-first and supports resizable windows. Breakpoints are layout
 guidance; components must also react to actual available space.

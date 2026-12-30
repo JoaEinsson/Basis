@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   setDesktopPreferences: vi.fn(),
   openAudioFiles: vi.fn(),
   dismissOpenFiles: vi.fn(),
+  globalShortcuts: vi.fn(),
   fileRegistration: vi.fn(),
   startupRegistration: vi.fn(),
   pausePlayback: vi.fn(),
@@ -75,6 +76,13 @@ beforeEach(() => {
   mocks.startupRegistration.mockImplementation(
     async (enabled = false) => enabled,
   );
+  mocks.globalShortcuts.mockImplementation(
+    async (keys = { enabled: false, bindings: [] }) => ({
+      keys,
+      portal: false,
+      issue: null,
+    }),
+  );
   mocks.fileRegistration.mockResolvedValue({
     supported: true,
     registered: false,
@@ -114,6 +122,27 @@ function setup() {
     </MemoryRouter>,
   );
 }
+
+it("registers only explicit global playback shortcuts and rejects a local conflict", async () => {
+  setup();
+  fireEvent.click(
+    await screen.findByRole("switch", { name: "Global shortcuts" }),
+  );
+  const field = await screen.findByLabelText("Global shortcut for Next track");
+  fireEvent.keyDown(field, { key: "m", ctrlKey: true, code: "KeyM" });
+  expect(screen.getByText("That shortcut is already in use")).toBeVisible();
+  fireEvent.keyDown(field, {
+    key: "n",
+    ctrlKey: true,
+    altKey: true,
+    code: "KeyN",
+  });
+  await waitFor(() => expect(field).toHaveValue("Ctrl + Alt + N"));
+  expect(mocks.globalShortcuts).toHaveBeenLastCalledWith(
+    { enabled: true, bindings: [{ action: "next", chord: "Ctrl+Alt+KeyN" }] },
+    false,
+  );
+});
 
 it.each(["menu", "shortcut"])(
   "opens the full listening history from the %s",
@@ -158,6 +187,33 @@ it("starts and cancels a native sleep timer", async () => {
     expect(mocks.setSleepTimer).toHaveBeenLastCalledWith(null),
   );
 });
+it("offers a new selection instead of playing a truncated queue", async () => {
+  mocks.openAudioFiles
+    .mockResolvedValueOnce({
+      limitExceeded: true,
+      tracks: [],
+      unavailable: [],
+    })
+    .mockResolvedValueOnce({
+      limitExceeded: false,
+      tracks: [],
+      unavailable: ["Missing.flac"],
+    });
+  setup();
+  await screen.findByRole("button", { name: "Open mini-player" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open files…" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Open audio files" }),
+  );
+  expect(dialog.getByRole("alert")).toHaveTextContent(
+    "Select up to 200 tracks at a time.",
+  );
+  expect(dialog.queryByRole("button", { name: "Play" })).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Open files…" }));
+  await screen.findByText("Missing.flac");
+  expect(mocks.openAudioFiles.mock.calls).toEqual([[true], [true]]);
+  expect(mocks.playCollection).not.toHaveBeenCalled();
+});
 it("reviews unavailable OS files without changing the library or queue", async () => {
   mocks.openAudioFiles.mockResolvedValue({
     tracks: [],
@@ -167,7 +223,23 @@ it("reviews unavailable OS files without changing the library or queue", async (
   await screen.findByRole("button", { name: "Open mini-player" });
   fireEvent.click(screen.getByRole("menuitem", { name: "Open files…" }));
   await screen.findByText("Other/Missing.flac");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus(),
+  );
   expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
+  mocks.openAudioFiles.mockResolvedValueOnce({
+    ...(handleFixtureCommand("desktop_open_files") as object),
+    unavailable: [],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Play" })).toBeEnabled(),
+  );
+  expect(mocks.openAudioFiles).toHaveBeenLastCalledWith(false);
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Choose music folder…" }),
+  ).toBeNull();
   expect(mocks.chooseLibrary).not.toHaveBeenCalled();
   expect(mocks.playCollection).not.toHaveBeenCalled();
 });

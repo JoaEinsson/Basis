@@ -30,6 +30,18 @@ pub enum Expr {
 }
 
 impl Expr {
+    pub fn visit_fields(&self, visit: &mut impl FnMut(QueryField)) {
+        match self {
+            Self::Predicate { field, .. } => visit(*field),
+            Self::And { items } | Self::Or { items } => {
+                for item in items {
+                    item.visit_fields(visit);
+                }
+            }
+            Self::Not { item } => item.visit_fields(visit),
+            Self::Text { .. } => {}
+        }
+    }
     pub fn all() -> Self {
         Self::And { items: Vec::new() }
     }
@@ -61,6 +73,53 @@ pub enum QueryField {
     LastRecent,
     PlayCount,
     Favorite,
+    #[serde(untagged)]
+    Custom(CustomField),
+}
+
+use crate::portable::fields::{valid_date, FieldKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CustomField {
+    pub kind: FieldKind,
+    pub id: Uuid,
+}
+
+// This string also serves as the stable key in React controls. Including
+// the kind prevents an old rule being reinterpreted after a type change.
+impl Type for CustomField {
+    fn definition(_: &mut specta::Types) -> specta::datatype::DataType {
+        specta::datatype::DataType::Reference(specta_typescript::define(
+            r#"`custom:${"text" | "number" | "date" | "list" | "boolean"}:${string}`"#,
+        ))
+    }
+}
+impl Serialize for CustomField {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("custom:{}:{}", self.kind.key(), self.id))
+    }
+}
+impl<'de> Deserialize<'de> for CustomField {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(d)?;
+        let (kind, id) = raw
+            .strip_prefix("custom:")
+            .and_then(|r| r.split_once(':'))
+            .ok_or_else(|| serde::de::Error::custom("Invalid custom field"))?;
+        let kind = match kind {
+            "text" => FieldKind::Text,
+            "number" => FieldKind::Number,
+            "date" => FieldKind::Date,
+            "list" => FieldKind::List,
+            "boolean" => FieldKind::Boolean,
+            _ => return Err(serde::de::Error::custom("Unknown field type")),
+        };
+        let uuid = Uuid::parse_str(id).map_err(serde::de::Error::custom)?;
+        if uuid.is_nil() || uuid.to_string() != id {
+            return Err(serde::de::Error::custom("Invalid field ID"));
+        }
+        Ok(Self { kind, id: uuid })
+    }
 }
 
 impl QueryField {
@@ -109,6 +168,11 @@ impl QueryField {
             | Self::Composer
             | Self::Codec
             | Self::Path => QueryValueKind::Text,
+            Self::Custom(c) => match c.kind {
+                FieldKind::Number => QueryValueKind::Number,
+                FieldKind::Boolean => QueryValueKind::Boolean,
+                FieldKind::Text | FieldKind::Date | FieldKind::List => QueryValueKind::Text,
+            },
             Self::Favorite => QueryValueKind::Boolean,
             Self::Rating
             | Self::Year
@@ -261,6 +325,9 @@ pub struct SearchRequest {
 #[derive(Debug, Clone, Deserialize, Serialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub custom_fields: Option<std::collections::BTreeMap<String, Vec<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub rating: Option<u8>,
@@ -668,6 +735,31 @@ fn validate_predicate(
     operator: QueryOperator,
     value: &QueryValue,
 ) -> Result<(), String> {
+    if matches!(
+        field,
+        QueryField::Custom(CustomField {
+            kind: FieldKind::Date,
+            ..
+        })
+    ) {
+        return match value {
+            QueryValue::Text(s)
+                if valid_date(s)
+                    && matches!(
+                        operator,
+                        QueryOperator::Eq
+                            | QueryOperator::Neq
+                            | QueryOperator::Lt
+                            | QueryOperator::Lte
+                            | QueryOperator::Gt
+                            | QueryOperator::Gte
+                    ) =>
+            {
+                Ok(())
+            }
+            _ => Err("Use a valid date in YYYY-MM-DD format.".into()),
+        };
+    }
     let valid_operator = match field.value_kind() {
         QueryValueKind::Text => matches!(
             operator,

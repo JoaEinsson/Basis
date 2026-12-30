@@ -21,12 +21,14 @@ enum Operation<'a> {
     Remove,
 }
 #[cfg(windows)]
-fn access(service: Service, op: Operation<'_>) -> Result<String, String> {
-    let entry =
-        keyring::Entry::new("Basis Audio Player", name(service)).map_err(|_| UNAVAILABLE)?;
+fn access(service: &str, op: Operation<'_>) -> Result<String, String> {
+    let entry = keyring::Entry::new("Basis Audio Player", service).map_err(|_| UNAVAILABLE)?;
     match op {
         Operation::Save(data) => entry.set_password(data).map(|_| String::new()),
-        Operation::Read => entry.get_password(),
+        Operation::Read => match entry.get_password() {
+            Err(keyring::Error::NoEntry) => Ok(String::new()),
+            result => result,
+        },
         Operation::Remove => match entry.delete_credential() {
             Err(keyring::Error::NoEntry) => Ok(String::new()),
             other => other.map(|_| String::new()),
@@ -35,7 +37,7 @@ fn access(service: Service, op: Operation<'_>) -> Result<String, String> {
     .map_err(|_| UNAVAILABLE.into())
 }
 #[cfg(target_os = "linux")]
-fn access(service: Service, op: Operation<'_>) -> Result<String, String> {
+fn access(service: &str, op: Operation<'_>) -> Result<String, String> {
     use dbus_secret_service::{EncryptionType, SecretService};
     let ss = SecretService::connect(EncryptionType::Dh).map_err(|_| UNAVAILABLE)?;
     let collection = ss.get_default_collection().map_err(|_| UNAVAILABLE)?;
@@ -44,7 +46,7 @@ fn access(service: Service, op: Operation<'_>) -> Result<String, String> {
     }
     let attrs = std::collections::HashMap::from([
         ("application", "Basis Audio Player"),
-        ("service", name(service)),
+        ("service", service),
     ]);
     if let Operation::Save(data) = op {
         collection
@@ -65,6 +67,9 @@ fn access(service: Service, op: Operation<'_>) -> Result<String, String> {
         }
         return Ok(String::new());
     }
+    if items.is_empty() {
+        return Ok(String::new());
+    }
     if items.len() != 1 {
         return Err(UNAVAILABLE.into());
     }
@@ -73,13 +78,39 @@ fn access(service: Service, op: Operation<'_>) -> Result<String, String> {
 }
 pub(super) fn save(service: Service, account: &Account) -> Result<(), String> {
     let data = serde_json::to_string(account).map_err(|_| UNAVAILABLE)?;
-    access(service, Operation::Save(&data))?;
+    access(name(service), Operation::Save(&data))?;
     Ok(())
 }
 pub(super) fn read(service: Service) -> Result<Account, String> {
-    serde_json::from_str(&access(service, Operation::Read)?).map_err(|_| UNAVAILABLE.into())
+    serde_json::from_str(&access(name(service), Operation::Read)?).map_err(|_| UNAVAILABLE.into())
 }
 pub(super) fn remove(service: Service) -> Result<(), String> {
-    access(service, Operation::Remove)?;
+    access(name(service), Operation::Remove)?;
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct AcoustKeys {
+    pub client: String,
+    pub user: String,
+}
+
+pub(crate) fn acoust_keys() -> Result<Option<AcoustKeys>, String> {
+    let stored = access("acoustid", Operation::Read)?;
+    if stored.is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(&stored)
+        .map(Some)
+        .map_err(|_| UNAVAILABLE.into())
+}
+
+pub(crate) fn update_acoust_keys(keys: Option<AcoustKeys>) -> Result<(), String> {
+    if let Some(keys) = keys {
+        let data = serde_json::to_string(&keys).map_err(|_| UNAVAILABLE)?;
+        access("acoustid", Operation::Save(&data))?;
+    } else {
+        access("acoustid", Operation::Remove)?;
+    }
     Ok(())
 }

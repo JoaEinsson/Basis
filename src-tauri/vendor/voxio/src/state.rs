@@ -2,10 +2,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 
 #[derive(Default)]
 pub(crate) struct SharedState {
+    pub gain_lookup: std::sync::OnceLock<crate::GainLookup>,
     pub(crate) endpoint: std::sync::Mutex<Option<String>>,
+    pub(crate) output_name: std::sync::Mutex<Option<String>>,
+    pub(crate) track_gain: AtomicU32,
     pub(crate) dsp: crate::dsp::Settings,
     active: AtomicBool, // is a track loaded?
     paused: AtomicBool,
+    permitted_output: AtomicU64,
     samples_played: AtomicU64, // playback position, in output samples
     seek_pending: AtomicBool,  // a seek is in progress
     seek_epoch: AtomicU64,     // bumped per seek; pairs with seek_ack
@@ -36,7 +40,21 @@ impl SharedState {
     }
 
     pub(crate) fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
+        self.paused.load(Ordering::Relaxed) || !self.output_permitted()
+    }
+
+    // Only a fresh transport request can authorize a new stream. A queued
+    // decoder command might still be opening the previous file at rebind.
+    pub(crate) fn permit_output(&self) -> bool {
+        let generation = self.rebuild_generation();
+        if self.is_rebuilding() {
+            return false;
+        }
+        self.permitted_output.store(generation, Ordering::Release);
+        self.output_permitted()
+    }
+    pub(crate) fn output_permitted(&self) -> bool {
+        self.permitted_output.load(Ordering::Acquire) == self.rebuild_generation()
     }
 
     /// Returns number of samples played so far
@@ -75,7 +93,7 @@ impl SharedState {
         self.active.store(val, Ordering::Release);
     }
 
-    /// Set paused status of player. Only the decoder worker writes this.
+    /// Transport and output recovery can both pause playback.
     pub(crate) fn set_paused(&self, val: bool) {
         self.paused.store(val, Ordering::Relaxed);
     }
@@ -219,6 +237,23 @@ impl SharedState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_swap_cannot_resume_from_stale_commands() {
+        let state = SharedState::default();
+        state.bump_rebuild_generation();
+        assert!(state.permit_output());
+        state.set_rebuilding(true);
+        state.set_paused(true);
+        assert!(!state.permit_output());
+        state.bump_rebuild_generation();
+        state.set_rebuilding(false);
+        state.set_paused(false);
+        assert!(state.is_paused());
+        assert!(!state.output_permitted());
+        assert!(state.permit_output());
+        assert!(!state.is_paused());
+    }
 
     #[test]
     fn seek_unstarted_is_acked() {

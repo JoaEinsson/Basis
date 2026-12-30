@@ -10,7 +10,44 @@ use super::query::TrackDto;
 pub struct CollectionStart {
     pub track_id: Uuid,
     pub index: Option<u32>,
-    pub cue_ms: Option<u32>,
+    pub chapters: Option<Vec<Option<Chapter>>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Chapter {
+    pub start_ms: u32,
+    pub end_ms: Option<u32>,
+    pub title: Option<String>,
+}
+
+impl Chapter {
+    pub fn validate(&self, duration: Option<f64>) -> Result<(), String> {
+        if self.end_ms.is_some_and(|end| end <= self.start_ms)
+            || self
+                .title
+                .as_ref()
+                .is_some_and(|s| s.len() > 16384 || s.contains('\0'))
+            || duration.is_some_and(|n| {
+                n > 0.
+                    && (n <= f64::from(self.start_ms)
+                        || self.end_ms.is_some_and(|end| f64::from(end) > n + 1.))
+            })
+        {
+            return Err("Invalid chapter position".into());
+        }
+        Ok(())
+    }
+    pub fn apply(&self, track: &mut TrackDto) {
+        if let Some(title) = self.title.as_ref().filter(|t| !t.trim().is_empty()) {
+            track.title = Some(title.clone());
+        }
+        track.duration_ms = self
+            .end_ms
+            .map(f64::from)
+            .or(track.duration_ms)
+            .map(|n| (n - f64::from(self.start_ms)).max(0.));
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Type, PartialEq, Eq)]
@@ -44,11 +81,31 @@ pub enum QueueInsertMode {
 pub struct PlayerQueueItem {
     pub queue_id: Uuid,
     pub track: TrackDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub chapter: Option<Chapter>,
+}
+
+impl PlayerQueueItem {
+    pub fn bounds(&self) -> Option<(u32, Option<u32>)> {
+        self.chapter.as_ref().map(|c| (c.start_ms, c.end_ms))
+    }
+    pub fn update_track(&mut self, mut track: TrackDto) -> Result<(), String> {
+        if let Some(c) = &self.chapter {
+            c.validate(track.duration_ms)?;
+            c.apply(&mut track);
+        }
+        self.track = track;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerSnapshot {
+    #[serde(default)]
+    #[specta(optional)]
+    pub autoplay: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub stop_after: Option<Uuid>,
@@ -76,6 +133,9 @@ pub struct PlayerSnapshot {
 #[serde(rename_all = "camelCase")]
 #[tauri_specta(event_name = "player://state")]
 pub struct PlayerStateEvent {
+    #[serde(default)]
+    #[specta(optional)]
+    pub autoplay: bool,
     #[serde(default)]
     #[specta(optional)]
     pub stop_after: Option<Uuid>,
@@ -117,4 +177,10 @@ pub struct PlayerQueueChangedEvent {
 pub struct PlayerErrorEvent {
     pub message: String,
     pub recoverable: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Type, Event)]
+#[tauri_specta(event_name = "player://output-changed")]
+pub struct OutputChangedEvent {
+    pub available: bool,
 }

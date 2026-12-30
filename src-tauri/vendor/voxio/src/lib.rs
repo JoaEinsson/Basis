@@ -25,6 +25,8 @@
 //! # }
 //! ```
 
+/// Fallback for missing ReplayGain tags, read on the decode thread.
+pub type GainLookup = std::sync::Arc<dyn Fn(&str) -> Option<ReplayGainInfo> + Send + Sync>;
 mod command;
 mod config;
 mod decoder;
@@ -32,6 +34,7 @@ mod dsp;
 mod error;
 mod event;
 mod output;
+mod rate;
 mod resampler;
 mod scan;
 mod state;
@@ -42,6 +45,38 @@ mod waveform;
 
 #[cfg(feature = "waveform")]
 pub use crate::waveform::{BinMetric, Waveform, WaveformOptions};
+
+/// Packet access for local analysis. Independent from playback and its output device.
+#[cfg(feature = "analysis")]
+pub struct AnalysisDecoder(decoder::VoxDecoder);
+
+#[cfg(feature = "analysis")]
+impl AnalysisDecoder {
+    /// Embedded gain tags before local analysis.
+    pub fn replay_gain(&self) -> ReplayGainInfo {
+        self.0.info.replaygain
+    }
+    /// Open a local file for bounded, streaming analysis.
+    pub fn open(path: &str) -> Result<Self> {
+        decoder::VoxDecoder::open(path).map(Self)
+    }
+    /// Source sampling frequency in Hz.
+    pub fn sample_rate(&self) -> u32 {
+        self.0.info.sample_rate
+    }
+    /// Interleaved channels per frame.
+    pub fn channels(&self) -> usize {
+        self.0.info.channels
+    }
+    /// Source duration in seconds when provided by the decoder.
+    pub fn duration(&self) -> Option<f64> {
+        self.0.playable_duration()
+    }
+    /// Next interleaved block without EQ, playback volume, or gain normalization.
+    pub fn next_packet(&mut self) -> Result<Option<&[f32]>> {
+        self.0.next_packet()
+    }
+}
 use crate::{
     command::{SeekPosition, VoxCommand},
     error::Result,
@@ -50,7 +85,7 @@ use crate::{
 };
 pub use crate::{
     config::VoxConfig,
-    decoder::ReplayGainMode,
+    decoder::{ReplayGainInfo, ReplayGainMode},
     error::VoxError,
     event::{EndReason, RebindReason, StartReason, VoxEvent, VoxEvents},
     tap::TapHandle,
@@ -117,6 +152,21 @@ impl Vox {
             overlap_ms.min(10000),
         ))
     }
+    /// Actual shared stream, unavailable during a device rebuild.
+    pub fn output_name(&self) -> Option<String> {
+        if self.state.is_rebuilding() {
+            return None;
+        }
+        self.state.output_name.lock().ok()?.clone()
+    }
+    /// Applied linear gain after ReplayGain peak limiting, before EQ and volume.
+    pub fn track_gain(&self) -> f32 {
+        f32::from_bits(
+            self.state
+                .track_gain
+                .load(std::sync::atomic::Ordering::Acquire),
+        )
+    }
     pub fn selected_output(&self) -> Option<String> {
         self.state.endpoint.lock().ok()?.clone()
     }
@@ -125,6 +175,9 @@ impl Vox {
     /// watchdog threads. Returns a [`Vox`] handle and an [`VoxEvents`] receiver.
     fn init(config: VoxConfig) -> Result<(Vox, VoxEvents)> {
         let state = Arc::new(SharedState::default());
+        if let Some(lookup) = config.gain_lookup.clone() {
+            let _ = state.gain_lookup.set(lookup);
+        }
         *state.endpoint.lock().unwrap() = config.endpoint;
         state.set_volume(1.0); // default is unity; SharedState::default() alone is silence
 
@@ -231,17 +284,40 @@ impl Vox {
 
     /// Submit opening and the initial position together, before decoder prefill.
     pub fn play_at<S: AsRef<str>>(&self, s: S, seconds: f64) -> Result<()> {
+        self.play_range(s, seconds, None)
+    }
+    /// Play an optional chapter, with relative seek and half-open millisecond bounds.
+    pub fn play_range<S: AsRef<str>>(
+        &self,
+        s: S,
+        seconds: f64,
+        range: Option<(u32, Option<u32>)>,
+    ) -> Result<()> {
         let input = s.as_ref();
 
         if !Path::new(input).is_file() {
             return Err(VoxError::FileOpen(input.to_string()));
         }
 
+        if !self.state.permit_output() {
+            return Err(VoxError::Device("Output unavailable".into()));
+        }
         self.state.set_active(true);
         self.send(VoxCommand::Play(
-            input.to_string(),
+            (input.to_string(), range),
             (seconds.is_finite() && seconds > 0.0).then_some(seconds),
         ))
+    }
+
+    /// Continue after natural playout without authorizing a replacement output.
+    pub fn continue_after_end(&self, path: &str) -> Result<()> {
+        if self.state.is_active() || self.state.is_paused() || self.state.is_rebuilding() {
+            return Err(VoxError::Device("Output unavailable".into()));
+        }
+        if !Path::new(path).is_file() {
+            return Err(VoxError::FileOpen(path.to_owned()));
+        }
+        self.send(VoxCommand::Play((path.to_owned(), None), None))
     }
 
     /// Pauses playback.
@@ -251,7 +327,9 @@ impl Vox {
 
     /// Resumes playback.
     pub fn resume(&self) {
-        self.dispatch(VoxCommand::Resume);
+        if self.state.permit_output() {
+            self.dispatch(VoxCommand::Resume);
+        }
     }
 
     /// Stops all playback and clears any queued next track.
@@ -288,6 +366,14 @@ impl Vox {
     /// [`VoxError::FileOpen`] if the path is not a readable file, or
     /// [`VoxError::ChannelClosed`] if the engine has shut down.
     pub fn set_next<S: AsRef<str>>(&self, s: S) -> Result<()> {
+        self.set_next_range(s, None)
+    }
+    /// Prime a chapter independently of the current file and position.
+    pub fn set_next_range<S: AsRef<str>>(
+        &self,
+        s: S,
+        range: Option<(u32, Option<u32>)>,
+    ) -> Result<()> {
         if !self.is_active() {
             return Err(VoxError::NotActive);
         }
@@ -297,7 +383,7 @@ impl Vox {
             return Err(VoxError::FileOpen(path.to_string()));
         }
 
-        self.send(VoxCommand::QueueNext(path.to_string()))
+        self.send(VoxCommand::QueueNext((path.to_string(), range)))
     }
 
     /// Clears any track primed via [`set_next`](Self::set_next).
@@ -468,6 +554,70 @@ mod tests {
             }
             thread::sleep(Duration::from_micros(500));
         }
+    }
+
+    #[test]
+    #[ignore = "requires desktop audio output"]
+    fn rebuild_requires_explicit_play_even_with_pending_resume() {
+        check_output_recovery(false);
+    }
+
+    #[test]
+    #[ignore = "requires desktop audio output"]
+    fn late_continuation_cannot_enable_a_replacement_output() {
+        check_output_recovery(true);
+    }
+
+    fn check_output_recovery(stopped: bool) {
+        let (v, events) = fresh_vox();
+        v.set_volume(0.);
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/library-a/Café/four.wav");
+        v.play(path.to_str().unwrap()).unwrap();
+        assert!(matches!(
+            await_event_ignoring_device(&events),
+            Some(VoxEvent::TrackStarted { .. })
+        ));
+        v.output_ctrl
+            .send(OutputControl::Rebuild(RebindReason::HardLoss))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            assert!(Instant::now() < deadline, "device failed to reopen");
+            if matches!(
+                events.recv_timeout(Duration::from_millis(200)),
+                Some(VoxEvent::DeviceChanged { .. })
+            ) {
+                break;
+            }
+        }
+        // Deliver a stale command directly to the worker, bypassing the
+        // explicit authorization performed by the public resume method.
+        v.dispatch(VoxCommand::Resume);
+        thread::sleep(Duration::from_millis(150));
+        assert!(v.is_paused());
+        if stopped {
+            v.stop();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while v.is_active() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!v.is_active());
+            assert!(v.continue_after_end(path.to_str().unwrap()).is_err());
+            assert!(v.is_paused());
+        }
+        let position = v.position();
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(position, v.position());
+        if stopped {
+            v.play(path.to_str().unwrap()).unwrap();
+        } else {
+            v.resume();
+        }
+        thread::sleep(Duration::from_millis(250));
+        assert!(!v.is_paused());
+        assert!(v.position() > position);
+        v.stop();
     }
 
     #[test]

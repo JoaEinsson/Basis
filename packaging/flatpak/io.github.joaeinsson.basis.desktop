@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Basis
+GenericName=Music Player
+GenericName[pt_BR]=Reprodutor de músicas
+Comment=Play and organize your local music
+Comment[pt_BR]=Ouça e organize suas músicas locais
+Exec=basis %F
+Icon=io.github.joaeinsson.basis
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/ogg;audio/opus;audio/x-wav;audio/mp4;audio/x-aiff;audio/x-wavpack;audio/x-ape;
+Keywords=Music;Albums;Lyrics;
+Keywords[pt_BR]=Música;Álbuns;Letras;

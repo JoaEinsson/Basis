@@ -140,7 +140,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       const r = await openAudioFiles(true);
       if (
         generation === reviewGeneration.current &&
-        (r.tracks.length || r.unavailable.length)
+        (r.limitExceeded || r.tracks.length || r.unavailable.length)
       )
         setReview(r);
     } catch (e) {

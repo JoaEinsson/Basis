@@ -33,6 +33,9 @@ function Timeline({ duration }: { duration: number }) {
   const current = useProgress(shown);
   const [scrubbing, setScrubbing] = useState<number | null>(null);
   const trackId = player.snapshot?.currentTrack?.track.id;
+  const chapterId = player.snapshot?.currentTrack?.chapter
+    ? player.snapshot.currentTrack.queueId
+    : undefined;
   const wave = useOptions((o) => o.waveform);
   const visible = useWindowVisible();
   const [bins, setBins] = useState<number[]>([]);
@@ -58,14 +61,14 @@ function Timeline({ duration }: { duration: number }) {
       clearTimeout(timer);
       current = false;
     };
-  }, [wave, shown, visible, trackId]);
+  }, [wave, shown, visible, trackId, chapterId]);
   useEffect(() => {
     setHover(null);
     setScrubbing(null);
     const preview = usePreview.getState();
     if (preview.trackId && preview.trackId !== trackId)
       usePreview.setState({ trackId: undefined, lines: [], offset: 0 });
-  }, [trackId]);
+  }, [trackId, chapterId]);
   const path = useMemo(
     () =>
       bins
@@ -330,7 +333,7 @@ export function PlayerBar() {
       </div>
       {(player.error || snapshot.error) && (
         <p className="player-error" role="status">
-          {player.error ?? snapshot.error}
+          {tr(player.error ?? snapshot.error ?? "")}
         </p>
       )}
     </footer>

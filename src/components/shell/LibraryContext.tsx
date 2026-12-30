@@ -11,8 +11,10 @@ export type LibraryContextValue = {
   scan: LibraryScanEvent | null;
   libraryError: string | null;
   views: ViewDefinition[];
+  customFields?: Record<string, import("../../lib/bindings").FieldDefinition>;
   choosingLibrary: boolean;
-  chooseLibrary: () => Promise<void>;
+  recentLibraries?: string[];
+  chooseLibrary: (recent?: string) => Promise<void>;
   refreshViews: () => Promise<void>;
   pinned: string[];
   viewWarnings?: string[];
@@ -48,6 +50,10 @@ export function navigationItems(
 }
 
 export const LibraryContext = createContext<LibraryContextValue | null>(null);
+
+export function useCustomFields() {
+  return useContext(LibraryContext)?.customFields;
+}
 
 export function useLibraryContext(): LibraryContextValue {
   const context = useContext(LibraryContext);
