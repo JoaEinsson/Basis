@@ -167,6 +167,7 @@ export function AlbumLookup({
   const current = pictures?.[picture];
   const matches = mapping.filter((i) => i >= 0).length;
   const selected = new Set(mapping);
+  const conflicts = new Set<number>();
   const updated: Details[] = [];
   rows.forEach((row, i) => {
     const target = tracks[mapping[i]];
@@ -182,8 +183,10 @@ export function AlbumLookup({
       (["releaseId", "recordingId"] as const).some(
         (k) => value(row, k) && value(row, k) !== target.fields[k],
       )
-    )
+    ) {
+      conflicts.add(i);
       return;
+    }
     if (diff.length)
       updated.push(
         patch(row, Object.fromEntries(diff.map((k) => [k, target.fields[k]]))),
@@ -249,11 +252,18 @@ export function AlbumLookup({
           ))}
         </select>
       )}
+      {release && !tracks.length && !busy && (
+        <span role="status">{tr("No matches")}</span>
+      )}
       {!!tracks.length && (
         <>
           <div className="personal-heading">
             <strong>
-              {message("Matched: {0} of {1}", matches, rows.length)}
+              {message(
+                "Matched: {0} of {1}",
+                matches - conflicts.size,
+                rows.length,
+              )}
             </strong>
             {pages > 1 && (
               <div className="metadata-tools">
@@ -283,8 +293,19 @@ export function AlbumLookup({
             const i = page * pageSize + j;
             const file = row.path.split("/").at(-1);
             return (
-              <label className="edition-pair" key={row.id}>
-                <span title={row.path}>{file}</span>
+              <label
+                className="edition-pair"
+                key={row.id}
+                data-unmatched={mapping[i] < 0 || conflicts.has(i) || undefined}
+              >
+                <span title={row.path}>
+                  {file}
+                  {conflicts.has(i) ? (
+                    <small>{tr("Conflicting IDs")}</small>
+                  ) : mapping[i] < 0 ? (
+                    <small>{tr("Unmatched")}</small>
+                  ) : null}
+                </span>
                 <select
                   className="ui-input"
                   aria-label={message("Match for {0}", row.path)}

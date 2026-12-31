@@ -69,6 +69,7 @@ export function AddTracksDialog({
   return (
     <Dialog
       className="small-dialog add-tracks"
+      step={page}
       ariaLabelledBy="add-tracks-heading"
       onClose={onClose}
       dismissible={!saving}
@@ -88,6 +89,7 @@ export function AddTracksDialog({
       />
       <div
         className="picker-results"
+        data-dialog-content
         key={page + ":" + filter}
         aria-busy={!result && !error}
       >

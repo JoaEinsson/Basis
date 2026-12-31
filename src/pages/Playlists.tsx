@@ -30,6 +30,8 @@ import {
   displayTrackTitle,
   formatDuration,
 } from "../components/library/format";
+import { PlayingWave } from "../components/player/PlayingWave";
+import type { PlayerQueueItem } from "../lib/bindings";
 import { TrackList } from "../components/library/TrackList";
 import {
   itemFromTrack,
@@ -273,6 +275,7 @@ function CreatePlaylistDialog({
   return (
     <Dialog
       className="small-dialog playlist-form"
+      step={type === "smart" && advanced ? "advanced" : type}
       ariaLabelledBy="new-playlist-title"
       dismissible={!saving}
       onClose={onClose}
@@ -284,7 +287,7 @@ function CreatePlaylistDialog({
           void save();
         }}
       >
-        <div className="dialog-fields">
+        <div data-dialog-content className="dialog-fields">
           <h2 id="new-playlist-title">{tr("New playlist")}</h2>
           <label>
             {tr("Name")}
@@ -576,6 +579,8 @@ function PlaylistDetail({ id }: { id: string }) {
       )}
       {playlist.type === "static" ? (
         <StaticPlaylistEditor
+          current={player.snapshot?.currentTrack}
+          playing={player.snapshot?.status === "playing"}
           resolved={resolved}
           saving={saving}
           onSave={savePlaylist}
@@ -824,11 +829,15 @@ function RenamePlaylistDialog({
 }
 
 export function StaticPlaylistEditor({
+  current,
+  playing = false,
   resolved,
   saving,
   onSave,
   onPlay,
 }: {
+  current?: PlayerQueueItem | null;
+  playing?: boolean;
   resolved: ResolvedPlaylist;
   saving: boolean;
   onSave: (playlist: Playlist) => Promise<boolean | void>;
@@ -923,6 +932,11 @@ export function StaticPlaylistEditor({
           {virtualizer.getVirtualItems().map((row) => {
             const resolvedItem = resolved.items[row.index];
             const presentation = staticPlaylistItemPresentation(resolvedItem);
+            const active =
+              current &&
+              current.track.id === resolvedItem.track?.id &&
+              (resolvedItem.item.cue_ms == null ||
+                resolvedItem.item.cue_ms === current.chapter?.startMs);
             return (
               <EntityRow
                 className="playlist-track-row"
@@ -994,7 +1008,10 @@ export function StaticPlaylistEditor({
                   disabled={!resolvedItem.track}
                   onClick={() => resolvedItem.track && onPlay(row.index)}
                 >
-                  <span className="entity-title">{presentation.title}</span>
+                  <span className="entity-title">
+                    {active && <PlayingWave active={playing} />}
+                    {presentation.title}
+                  </span>
                   <span className="entity-subtitle">
                     {presentation.subtitle}
                   </span>
@@ -1226,6 +1243,7 @@ function SmartPlaylistTracks({
       <TrackList
         tracks={tracks}
         playingTrackId={player.snapshot?.currentTrack?.track.id}
+        playing={player.snapshot?.status === "playing"}
         onPlayTrack={onPlay}
         onPlayNext={(track) =>
           void player.playCollection([track.id], track.id, "next")

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LibraryContext } from "../components/shell/LibraryContext";
@@ -15,6 +15,24 @@ import { SearchView } from "./SearchView";
 describe("SearchView", () => {
   beforeEach(() => searchLibrary.mockReset());
 
+  it("keeps the query while a dialog is open and returns home on a direct launch", async () => {
+    searchLibrary.mockResolvedValue(emptyResults("NoMatch"));
+    const { container } = renderSearch("NoMatch");
+    const heading = await screen.findByText("No results for “NoMatch”");
+    const overlay = document.createElement("div");
+    overlay.role = "dialog";
+    container.append(overlay);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(heading).toBeVisible();
+    overlay.remove();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByText("Search your library")).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("navigation", { name: "Library" }),
+    ).toBeVisible();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(await screen.findByText("Library home")).toBeVisible();
+  });
   it("renders direct and relational results in entity sections", async () => {
     searchLibrary.mockResolvedValue({
       query: { kind: "text", value: "Sleep Token" },
@@ -109,6 +127,7 @@ function renderSearch(query: string) {
           }}
         >
           <Routes>
+            <Route path="home" element={<p>Library home</p>} />
             <Route path="search" element={<SearchView />} />
           </Routes>
         </LibraryContext.Provider>

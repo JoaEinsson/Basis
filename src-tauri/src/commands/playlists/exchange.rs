@@ -221,6 +221,7 @@ fn resolve(
     path: &Path,
     entries: Vec<Entry>,
     uri_base: Option<&tauri::Url>,
+    unavailable: &mut Vec<String>,
 ) -> Result<(Vec<StaticPlaylistItem>, u32), String> {
     let base = path.parent().ok_or("Missing folder")?;
     let paths = entries.iter().map(|e| {
@@ -237,9 +238,11 @@ fn resolve(
         }
     });
     let count = entries.len();
+    let mut matched = vec![false; count];
     let mut items = Vec::new();
     let mut budget = PreviewBudget::new();
     library.database.playlist_hints(paths, |i, mut item| {
+        matched[i] = true;
         let entry = &entries[i];
         if let (Some(t), Some(duration)) = (entry.cue, item.hint.duration_ms) {
             if duration > 0. && t as f64 >= duration {
@@ -255,6 +258,14 @@ fn resolve(
         Ok(())
     })?;
     let skipped = (count - items.len()) as u32;
+    for (entry, _) in entries
+        .iter()
+        .zip(matched)
+        .filter(|(_, found)| !found)
+        .take(6)
+    {
+        sources::record_missing(unavailable, &entry.path);
+    }
     Ok((items, skipped))
 }
 
@@ -433,6 +444,11 @@ mod tests {
         assert_eq!(lists[0].items.len(), 1);
         assert_eq!(lists[0].items[0].path, "Café.wav");
         assert_eq!(lists[0].skipped, 3);
+        assert!(lists[0]
+            .unavailable
+            .iter()
+            .all(|s| !s.contains("example.invalid")));
+        assert!(lists[0].unavailable.iter().any(|s| s.contains("Caf")));
         let xml = outside.join("Library.xml");
         fs::write(&xml,format!(r#"<?xml version="1.0"?><plist version="1.0"><dict>
         <key>Tracks</key><dict><key>1</key><dict><key>Location</key><string>{uri}</string></dict></dict>
@@ -446,6 +462,7 @@ mod tests {
         assert_eq!(preview.len(), 2);
         assert_eq!(preview[1].items.len(), 2);
         assert_eq!(preview[1].skipped, 1);
+        assert_eq!(preview[1].unavailable, ["#2"]);
         assert_eq!(preview[1].name, "Sample");
         let edited = fs::read_to_string(&xml)
             .unwrap()

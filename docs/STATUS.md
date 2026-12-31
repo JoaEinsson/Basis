@@ -1,10 +1,93 @@
 # Current status
 
-The working tree includes [0.17 through 0.22](ROADMAP.md#release-sequence)
-on top of 0.16.1. Release metadata is prepared for 0.22.0.
+Release metadata is prepared for 0.24.0 on top of 0.22.0.
 Packaging, publishing and tagging are separate. See the
 [earlier implementation evidence](legacy/history/STATUS_through_0.15.md),
 [architecture](ARCHITECTURE.md) and [release runbook](RELEASE_AND_SIGNING.md).
+
+## 0.23 interface and 0.24 UX audit
+
+Now Playing links indexed credits and albums. Artist and playback use toolbar
+history. Home uses a mix picker, Insights puts the report before its period
+and Queue locates stop-after on the current row. Launch waves and the phone
+mark use the Basis identity. Appearance ships Paper, Nocturne,
+Íris and Acid. Nocturne replaces Chromatic in the selector. Custom
+themes retain explicit overrides and artwork behavior.
+Íris stretches and recoils slowly. Acid sends smaller drops farther and
+lights their edges. Both use the meter’s output stream. The editor exposes
+viscosity and three simulated bass strengths.
+
+The toolbar shares the canvas in every theme. The playing indicator animates
+only during playback with motion enabled. Narrow Settings uses a section
+picker. Tag review groups identical edits and preserves per-track undo.
+Import lists missing entries first. Device copy shows destination and progress.
+Lyrics timing and file tools are contextual. Theme previews include selection,
+text, lyric colors and transport. Motion caps include 12 FPS.
+
+Search offers library shortcuts. Track lists support keyboard navigation
+across discs. Theme previews are temporary and section changes preserve
+drafts. Desktop and Updates load on demand.
+
+Artist pages and Now Playing split semicolon credits on new and existing
+indexes. Regression tests cover reopening a combined credit, unchanged
+album keys, dates and play counts, and sharing exclusions. A read-only
+check of 12 real M4A tracks with Lofty and the album projection produced
+one album instead of two and separated a confirmed guest credit. Tests
+cover losing that evidence after removing a sibling from the test index.
+The owner confirmed Windows playback before these fixes.
+
+Verified 228 frontend tests, typecheck, lint, production web build and
+10 release tests. Windows passed 199 Rust library tests (26 ignored), the
+signature test and Clippy. WSL passed 197 (25 ignored), two integrations,
+standard and Flatpak Clippy and a Linux debug build. Both dependency audits
+passed with 14 allowed Cargo warnings. The 0.22 reader built from the tag
+preserved the reactive presets' scene tokens on re-export.
+
+Edge checked 22 fixture routes in pt-BR at 640 × 560 and English at
+1120 × 720. The sweep found no page overflow or unlabeled controls in
+its sample. Separate 125% CSS zoom and forced-color captures verified
+toolbar overflow, switch indicators and theme swatches in Search and
+Appearance. In Edge fixtures at 1280 × 720 and 640 × 560, ten Now Playing
+options switches kept the tab bar stationary and avoided horizontal
+overflow. Eight animated and two skipped motion as configured.
+
+Dialogs, popovers and menus share resize motion. Edge recorded 26 animated
+editor transitions across Credits, custom fields, review and discard, plus
+eight immediate switches with reduced motion. Artist profile, smart playlist,
+view options and filter fixtures also animated without horizontal overflow.
+Recheck the editor transitions in packaged WebView2 and WebKitGTK.
+
+Edge captured four opening rings and the final Basis mark in all four
+palettes. Reduced motion skipped the intro. The separate local Overgrowth
+V3 study ran offline in Edge with synthetic levels, staggered lake shores
+and two palettes. Checked 32 views and states at two sizes, including
+same-tab display previews and first use. No horizontal overflow found in
+measured panels. The waterfall followed pause/resume and reduced motion.
+It is outside the release and the portable theme format. Check the new
+intro in packaged Windows and Linux builds.
+
+The track editor has a dedicated scroll region and space for focus rings.
+Edge fixture drags at 1280 × 720, 960 × 600 (125%) and 800 × 1000 moved
+the content with no outer scrolling. Both editor tests passed, including
+a semicolon credit through review and back. Recheck dragging in packaged
+WebView2.
+
+Edge screenshots used fixtures at widths from 640 px up. An isolated
+WebView2 window with simulated audio at 1150 × 700 showed 225 distinct
+bar transforms in 3 s and one with reduced motion. Íris and Acid drew
+33 and 64 updates each over 3 s at 12 and 24 FPS caps. The 95th percentile
+animation frame interval was 14–17 ms. Ubuntu WSL WebKitGTK MiniBrowser
+with software rendering showed 68 bar transforms and one with reduced
+motion. Both ink themes drew 35 updates at 12 FPS and 65–66 at 24 FPS.
+Animation frame intervals were less consistent (81–130 ms at p95 for
+the ink scenes). Nocturne had a separate cold-start stall.
+The WSL plugin scanner warned at startup. These checks used synthetic
+audio and do not establish sustained CPU, memory or playback continuity.
+
+Next check packaged WebView2 and Arch/KDE WebKitGTK with real playback,
+seeks, pause, minimize, scrolling, full screen, transfer cancellation and
+long credits. Finish peak contrast, physical touch, OS zoom and native
+high contrast checks.
 
 ## 0.17.0 library integrity
 

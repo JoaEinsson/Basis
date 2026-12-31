@@ -120,7 +120,7 @@ it("shows dirty feedback and confirms before discarding theme edits", async () =
   );
 
   const name = await screen.findByRole("textbox", { name: "Theme name" });
-  expect(screen.getByText("Saved")).toBeInTheDocument();
+  expect(screen.queryByText("Saved")).not.toBeInTheDocument();
   fireEvent.change(name, { target: { value: "Changed Theme" } });
   expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
   expect(screen.getByLabelText("Language")).toBeDisabled();
@@ -156,5 +156,74 @@ it("confirms before deleting a custom theme", async () => {
 
   await waitFor(() =>
     expect(mocks.deleteTheme).toHaveBeenCalledWith("custom:test"),
+  );
+});
+it("previews only in Appearance, retains drafts and leaves the selected theme untouched", async () => {
+  const { rerender } = render(
+    <AppearanceEditor libraryReady visible={false} />,
+  );
+  expect(mocks.resolveTheme).not.toHaveBeenCalled();
+  expect(mocks.getThemeTokenRegistry).not.toHaveBeenCalled();
+  rerender(<AppearanceEditor libraryReady />);
+  const edit = screen.getByRole("button", { name: "Edit Custom Test" });
+  fireEvent.click(edit);
+  const name = await screen.findByLabelText("Theme name");
+  expect(name).toHaveFocus();
+  expect(mocks.select).not.toHaveBeenCalled();
+  fireEvent.change(name, { target: { value: "Night draft" } });
+  expect(edit).toBeDisabled();
+  rerender(<AppearanceEditor libraryReady visible={false} />);
+  expect(mocks.clearPreview).toHaveBeenCalled();
+  rerender(<AppearanceEditor libraryReady />);
+  expect(screen.getByDisplayValue("Night draft")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  expect(mocks.select).not.toHaveBeenCalled();
+  expect(mocks.saveThemeEdits).not.toHaveBeenCalled();
+  await waitFor(() => expect(edit).toHaveFocus());
+});
+
+it("edits a scene, previews a bass hit and saves the portable override", async () => {
+  mocks.getThemeTokenRegistry.mockResolvedValueOnce(
+    ["scene", "corner"].map((key, i) => ({
+      id: "effects." + key,
+      label: i ? "Corner" : "Background scene",
+      category: "Scene",
+      kind: "text",
+      minimum: null,
+      maximum: null,
+      defaultValue: i ? "left" : "none",
+    })),
+  );
+  render(<AppearanceEditor libraryReady />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Custom Test" }),
+  );
+  const scene = await screen.findByRole("combobox", {
+    name: /Background scene/,
+  });
+  expect(screen.queryByRole("combobox", { name: /Corner/ })).toBeNull();
+  fireEvent.change(scene, { target: { value: "ink" } });
+  fireEvent.change(screen.getByRole("combobox", { name: /Corner/ }), {
+    target: { value: "right" },
+  });
+  const intensity = screen.getByRole("combobox", { name: "Bass intensity" });
+  fireEvent.change(intensity, { target: { value: "0.52" } });
+  expect(intensity).toHaveValue("0.52");
+  fireEvent.click(screen.getByRole("button", { name: "Preview bass hit" }));
+  expect(document.querySelector(".scene-study .scene-art")).toHaveAttribute(
+    "data-corner",
+    "right",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(mocks.saveThemeEdits).toHaveBeenCalledWith(
+      "custom:test",
+      "Custom Test",
+      expect.objectContaining({
+        "effects.scene": "ink",
+        "effects.corner": "right",
+      }),
+    ),
   );
 });

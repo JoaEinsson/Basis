@@ -1,5 +1,5 @@
 import { tr, message } from "../lib/i18n";
-import { ArrowLeft, Play, Shuffle } from "lucide-react";
+import { Play, Shuffle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { AlbumGrid } from "../components/library/AlbumGrid";
@@ -80,13 +80,6 @@ export function ArtistDetail() {
 
   return (
     <article className="page detail-page">
-      <button
-        className="back-context"
-        type="button"
-        onClick={() => navigate(-1)}
-      >
-        <ArrowLeft aria-hidden="true" size={17} /> {tr("Back")}
-      </button>
       <ArtistHeader key={detail.artist.artistKey} artist={detail.artist}>
         <p className="detail-metadata">
           {message(
@@ -129,6 +122,7 @@ export function ArtistDetail() {
           <TrackList
             tracks={detail.tracks}
             playingTrackId={player.snapshot?.currentTrack?.track.id}
+            playing={player.snapshot?.status === "playing"}
             onPlayTrack={(track) => void playArtist(track.id)}
             onPlayNext={(track) =>
               void player.playCollection([track.id], track.id, "next")

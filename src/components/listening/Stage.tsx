@@ -14,7 +14,7 @@ import {
   useProgress,
   useWindowVisible,
 } from "../player/PlayerContext";
-import { listening } from "../../lib/tauri";
+import { subscribeAudio, useAudioMotion } from "./audioFrames";
 import type { LyricsLine } from "../../lib/types";
 import { lineIndex, useOptions, errorText } from "./model";
 
@@ -266,39 +266,17 @@ export function Interlude({
 }
 
 export function Visualizer() {
-  const { snapshot } = usePlayer();
-  const visible = useWindowVisible();
-  const fps = useOptions((o) => o.fps);
-  const [reduced, setReduced] = useState(
-    () => document.documentElement.dataset.themeReducedMotion === "true",
-  );
-  useEffect(() => {
-    if (!fps) return;
-    const root = document.documentElement;
-    const refresh = () =>
-      setReduced(root.dataset.themeReducedMotion === "true");
-    const observer = new MutationObserver(refresh);
-    observer.observe(root, {
-      attributes: true,
-      attributeFilter: ["data-theme-reduced-motion"],
-    });
-    refresh();
-    return () => observer.disconnect();
-  }, [fps]);
-  const running =
-    snapshot?.status === "playing" && visible && fps > 0 && !reduced;
+  const { running, visible, reduced, fps } = useAudioMotion();
   const envelope = useRef<SVGPathElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!running) return;
-    let stopped = false,
-      timer = 0;
     setFailed(false);
     let last = "";
-    const draw = async () => {
-      try {
-        const samples = await listening.levels();
-        if (stopped) return;
+    return subscribeAudio({
+      fps,
+      failed: () => setFailed(true),
+      draw: ({ peaks: samples }) => {
         // One compact path per frame. Silence incurs no repeated DOM writes.
         let path = "";
         for (let i = 0; i < 48; i++) {
@@ -313,16 +291,8 @@ export function Visualizer() {
           envelope.current.setAttribute("d", path);
           last = path;
         }
-        timer = window.setTimeout(draw, Math.ceil(1000 / fps));
-      } catch {
-        if (!stopped) setFailed(true);
-      }
-    };
-    void draw();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+      },
+    });
   }, [running, fps]);
   // Keep the meter's space on pause so the artwork and lyrics stay put.
   if (!fps || reduced || !visible) return null;

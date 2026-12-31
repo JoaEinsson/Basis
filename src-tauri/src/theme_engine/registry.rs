@@ -20,7 +20,7 @@ struct Definition {
 
 pub fn descriptors() -> Vec<ThemeTokenDescriptor> {
     definitions()
-        .into_iter()
+        .iter()
         .map(|definition| {
             let (kind, minimum, maximum) = match definition.validation {
                 Validation::Color => (ThemeTokenKind::Color, None, None),
@@ -37,7 +37,7 @@ pub fn descriptors() -> Vec<ThemeTokenDescriptor> {
                 kind,
                 minimum,
                 maximum,
-                default_value: definition.default,
+                default_value: definition.default.clone(),
             }
         })
         .collect()
@@ -45,8 +45,8 @@ pub fn descriptors() -> Vec<ThemeTokenDescriptor> {
 
 pub fn hard_defaults() -> std::collections::BTreeMap<String, ThemeTokenValue> {
     definitions()
-        .into_iter()
-        .map(|definition| (definition.id.to_owned(), definition.default))
+        .iter()
+        .map(|definition| (definition.id.to_owned(), definition.default.clone()))
         .collect()
 }
 
@@ -58,10 +58,7 @@ pub fn validate_and_canonicalize(
     id: &str,
     value: &Value,
 ) -> Result<Option<ThemeTokenValue>, String> {
-    let Some(definition) = definitions()
-        .into_iter()
-        .find(|definition| definition.id == id)
-    else {
+    let Some(definition) = definitions().iter().find(|definition| definition.id == id) else {
         validate_unknown_value(value)?;
         return Ok(None);
     };
@@ -89,6 +86,15 @@ pub fn validate_and_canonicalize(
                 .as_str()
                 .ok_or_else(|| format!("Theme token {id} must be text"))?;
             validate_safe_text(text)?;
+            match id {
+                "effects.scene" if !matches!(text, "none" | "ink") => {
+                    return Err("Invalid scene".to_owned())
+                }
+                "effects.corner" if !matches!(text, "left" | "right") => {
+                    return Err("Invalid corner".to_owned())
+                }
+                _ => {}
+            }
             ThemeTokenValue::Text(text.trim().to_owned())
         }
         Validation::Boolean => ThemeTokenValue::Boolean(
@@ -181,8 +187,36 @@ pub fn contrast_ratio(foreground: &str, background: &str) -> Option<f64> {
     Some((lighter + 0.05) / (darker + 0.05))
 }
 
-fn definitions() -> Vec<Definition> {
+fn definitions() -> &'static [Definition] {
+    static REGISTRY: std::sync::OnceLock<Vec<Definition>> = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(build_registry)
+}
+
+fn build_registry() -> Vec<Definition> {
     let mut result = vec![
+        text("effects.scene", "Background scene", "Scene", "none"),
+        text("effects.corner", "Corner", "Scene", "left"),
+        color("effects.pigment.outer", "Outer pigment", "Scene", "#125745"),
+        color(
+            "effects.pigment.middle",
+            "Middle pigment",
+            "Scene",
+            "#20966b",
+        ),
+        color("effects.pigment.inner", "Inner pigment", "Scene", "#b8e451"),
+        color("effects.pigment.light", "Highlights", "Scene", "#ffcf63"),
+        number("effects.spread", "Spread", "Scene", 1., 0.4, 1.35),
+        number("effects.response", "Audio response", "Scene", 1., 0., 1.5),
+        number("effects.viscosity", "Viscosity", "Scene", 0.5, 0., 1.),
+        number(
+            "effects.decay",
+            "Return time (ms)",
+            "Scene",
+            900.,
+            300.,
+            2000.,
+        ),
+        number("effects.glow", "Glow", "Scene", 0., 0., 0.6),
         color("color.background.canvas", "Canvas", "Color", "#0c0d10"),
         color("color.background.surface", "Surface", "Color", "#15171c"),
         color("color.background.overlay", "Overlay", "Color", "#1c1f26"),

@@ -25,7 +25,14 @@ import {
   SelectInput,
   TextInput,
 } from "../ui";
-import { configure, useOptions, stamp, type Sheet, errorText } from "./model";
+import {
+  configure,
+  frameRates,
+  useOptions,
+  stamp,
+  type Sheet,
+  errorText,
+} from "./model";
 import { listening, playbackDetails } from "../../lib/tauri";
 import type { PlaybackDetails } from "../../lib/bindings";
 import type {
@@ -315,7 +322,8 @@ export function Tools({
   return (
     <Dialog
       ariaLabel={find ? tr("Search within lyrics") : tr("Now Playing options")}
-      className="stage-dialog"
+      className={find ? "stage-dialog" : "stage-dialog stage-options"}
+      step={find ? matchPage : panel}
       origin="center"
       onClose={close}
       initialFocusRef={find ? field : undefined}
@@ -328,6 +336,7 @@ export function Tools({
             ariaLabel={tr("Now Playing options")}
             value={panel}
             onChange={(v) => {
+              if (v === panel) return;
               setPanel(v);
               setError("");
             }}
@@ -357,7 +366,7 @@ export function Tools({
             }}
           />
           {term.trim() && !matches.length && <p>{tr("No matches")}</p>}
-          <div className="stage-results" key={matchPage}>
+          <div data-dialog-content className="stage-results" key={matchPage}>
             {matches.slice(matchPage * 100, (matchPage + 1) * 100).map((row) =>
               doc?.synced ? (
                 <Button
@@ -400,7 +409,12 @@ export function Tools({
         </>
       )}
       {panel === "View" && (
-        <>
+        <div
+          data-dialog-content
+          className="stage-tab-panel"
+          role="tabpanel"
+          aria-label={tr("View")}
+        >
           <label className="stage-option">
             {tr("Layout")}
             <SelectInput
@@ -426,17 +440,22 @@ export function Tools({
               value={o.fps}
               onChange={(e) => configure({ fps: Number(e.target.value) })}
             >
-              {[0, 15, 24, 30].map((fps) => (
+              {frameRates.map((fps) => (
                 <option value={fps} key={fps}>
                   {fps ? fps + " FPS" : tr("Off")}
                 </option>
               ))}
             </SelectInput>
           </label>
-        </>
+        </div>
       )}
       {panel === "Lyrics" && (
-        <>
+        <div
+          data-dialog-content
+          className="stage-tab-panel"
+          role="tabpanel"
+          aria-label={tr("Lyrics")}
+        >
           <div className="stage-row">
             <Button
               disabled={busy || !notes}
@@ -488,10 +507,15 @@ export function Tools({
           {o.placement !== "hidden" && (
             <label className="stage-option">
               {tr("Secondary size")}
+              <span aria-hidden="true" className="lyric-value">
+                {Math.round(o.secondaryScale * 100)}%
+              </span>
               <RangeInput
                 min={0.6}
                 max={1.25}
                 step={0.05}
+                aria-label={tr("Secondary size")}
+                aria-valuetext={Math.round(o.secondaryScale * 100) + "%"}
                 value={o.secondaryScale}
                 onChange={(e) =>
                   configure({ secondaryScale: Number(e.target.value) })
@@ -512,20 +536,30 @@ export function Tools({
           </label>
           <label className="stage-option">
             {tr("Size")}
+            <span aria-hidden="true" className="lyric-value">
+              {Math.round(o.scale * 100)}%
+            </span>
             <RangeInput
               min={0.8}
               max={1.8}
               step={0.05}
+              aria-label={tr("Size")}
+              aria-valuetext={Math.round(o.scale * 100) + "%"}
               value={o.scale}
               onChange={(e) => configure({ scale: Number(e.target.value) })}
             />
           </label>
           <label className="stage-option">
             {tr("Line spacing")}
+            <span aria-hidden="true" className="lyric-value">
+              {Math.round(o.spacing * 100)}%
+            </span>
             <RangeInput
               min={0.6}
               max={2}
               step={0.1}
+              aria-label={tr("Line spacing")}
+              aria-valuetext={Math.round(o.spacing * 100) + "%"}
               value={o.spacing}
               onChange={(e) => configure({ spacing: Number(e.target.value) })}
             />
@@ -554,10 +588,15 @@ export function Tools({
             </SelectInput>
           </label>
           {toggle("blur", tr("Soften distant lines"))}
-        </>
+        </div>
       )}
       {panel === "Tools" && (
-        <>
+        <div
+          data-dialog-content
+          className="stage-tab-panel"
+          role="tabpanel"
+          aria-label={tr("Tools")}
+        >
           <div className="stage-row stage-loop">
             <Button onClick={() => setA(Math.round(player.clock.read()))}>
               {tr("Set A")}
@@ -659,10 +698,15 @@ export function Tools({
               ),
             )}
           </div>
-        </>
+        </div>
       )}
       {panel === "Displays" && (
-        <>
+        <div
+          data-dialog-content
+          className="stage-tab-panel"
+          role="tabpanel"
+          aria-label={tr("Displays")}
+        >
           <div className="stage-row">
             <Button
               disabled={busy}
@@ -695,7 +739,7 @@ export function Tools({
           {toggle("top", tr("Keep floating lyrics on top"))}
           {toggle("twoLines", tr("Show next line"))}
           {toggle("transparent", tr("Transparent background"))}
-        </>
+        </div>
       )}
       {(error || sheet.error) && <p role="alert">{error || sheet.error}</p>}
     </Dialog>

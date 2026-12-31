@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { cx } from "./utils";
+import { usePopupMotion } from "./usePopupMotion";
 
 interface PopoverProps {
   ariaLabel: string;
@@ -32,6 +33,8 @@ export function Popover({
   const rootRef = useRef<HTMLSpanElement>(null);
   const [internalOpen, setInternalOpen] = useState(false);
   const resolvedOpen = open ?? internalOpen;
+  const panelRef = useRef<HTMLSpanElement>(null);
+  usePopupMotion(panelRef, resolvedOpen);
   const setOpen = (next: boolean) => {
     if (open === undefined) setInternalOpen(next);
     onOpenChange?.(next);
@@ -72,6 +75,7 @@ export function Popover({
       })}
       {resolvedOpen && (
         <span
+          ref={panelRef}
           className={cx("ui-popover", className)}
           id={id}
           role="dialog"

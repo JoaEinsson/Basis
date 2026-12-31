@@ -61,7 +61,8 @@ export function ImportPlaylist({
       </Button>
       {choice && preview && (
         <Dialog
-          className="small-dialog"
+          className="small-dialog transfer-import"
+          step={index}
           ariaLabel={tr("Import Playlist")}
           onClose={() => void finish(false)}
         >
@@ -82,7 +83,7 @@ export function ImportPlaylist({
           ) : (
             <strong className="transfer-path">{choice.name}</strong>
           )}
-          <p role="status">
+          <p data-dialog-content role="status">
             {choice.matched
               ? message(
                   "{0} matched · {1} unavailable",
@@ -91,11 +92,31 @@ export function ImportPlaylist({
                 )
               : tr("No tracks found in this library")}
           </p>
-          {choice.sample.map((path, i) => (
-            <div className="transfer-path" title={path} key={i}>
-              {path}
+          {!!choice.unavailable?.length && (
+            <div data-dialog-content className="transfer-missing">
+              <strong>{tr("Unavailable")}</strong>
+              {choice.unavailable.map((path, i) => {
+                const file = path.split(/[\\/]/).at(-1) || path;
+                return file === path ? (
+                  <div key={i}>{file}</div>
+                ) : (
+                  <details key={i}>
+                    <summary>{file}</summary>
+                    <small>{path}</small>
+                  </details>
+                );
+              })}
             </div>
-          ))}
+          )}
+          {choice.sample.length > 0 && (
+            <div data-dialog-content className="transfer-examples">
+              {choice.sample.map((path, i) => (
+                <div className="transfer-path" title={path} key={i}>
+                  {path}
+                </div>
+              ))}
+            </div>
+          )}
           <DialogActions>
             <Button
               disabled={busy}
@@ -123,7 +144,7 @@ export function ExportPlaylist({ id }: { id: string }) {
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
   useEffect(() => {
-    if (!open || !copy?.running) return;
+    if (busy || !open || !copy?.running) return;
     let active = true;
     const timer = setTimeout(
       () =>
@@ -143,7 +164,7 @@ export function ExportPlaylist({ id }: { id: string }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [open, id, copy]);
+  }, [open, id, copy, busy]);
   async function run(
     action: "status" | "start" | "cancel" | "reveal" | "export",
   ) {
@@ -174,34 +195,44 @@ export function ExportPlaylist({ id }: { id: string }) {
       {open && (
         <Dialog
           ariaLabel={tr("Export Playlist")}
+          step={copy?.running ? "copy" : "options"}
           className="small-dialog"
           onClose={() => show(false)}
         >
           <h2>{tr("Export Playlist")}</h2>
+          {copy && (
+            <small className="transfer-destination">
+              {copy.folder || copy.destination}
+            </small>
+          )}
           {copy?.running ? (
             <div role="status">
               <p>{message("Copying {0} of {1}", copy.done, copy.total)}</p>
               <progress
+                aria-label={tr("Copy to device")}
                 max={copy.total || 1}
                 value={copy.total ? copy.done : undefined}
               />
             </div>
           ) : (
             <>
-              <div className="metadata-tools">
+              <div className="transfer-options">
                 <Button disabled={busy} onClick={() => void run("export")}>
                   <FileDown size={16} aria-hidden />
                   M3U8
                 </Button>
-                <Button
-                  disabled={busy}
-                  variant="primary"
-                  onClick={() => void run("start")}
-                >
+                <Button disabled={busy} onClick={() => void run("start")}>
                   <HardDrive size={16} aria-hidden />
                   {tr("Copy to device")}
                 </Button>
               </div>
+              {copy && copy.total > 0 && (
+                <p role="status">
+                  {copy.error
+                    ? message("{0} of {1} processed", copy.done, copy.total)
+                    : message("{0} tracks copied", copy.done)}
+                </p>
+              )}
               {copy?.folder && (
                 <Button
                   variant="text"

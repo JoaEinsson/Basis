@@ -270,6 +270,7 @@ function ProfileEditor({
     <Dialog
       origin="center"
       ariaLabelledBy="profile-title"
+      step={mode === "find" ? `find-${index}` : mode}
       className="metadata-editor personal-fields"
       initialFocusRef={title}
       onClose={back}
@@ -284,7 +285,12 @@ function ProfileEditor({
               ? tr("Find biography")
               : artist.name}
       </h2>
-      <fieldset className="metadata-body" ref={body} disabled={busy}>
+      <fieldset
+        data-dialog-content
+        className="metadata-body"
+        ref={body}
+        disabled={busy}
+      >
         {mode === "edit" && (
           <>
             <div className="metadata-tools profile-tools">

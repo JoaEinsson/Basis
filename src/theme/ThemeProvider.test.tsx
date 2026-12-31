@@ -35,7 +35,7 @@ describe("ThemeProvider", () => {
       themes: [
         summary("builtin:paper", "Paper", "light"),
         summary("builtin:nocturne", "Nocturne", "dark"),
-        summary("builtin:chromatic", "Chromatic", "dark"),
+        summary("builtin:lume", "Acid", "dark"),
         summary("custom:divergent", "Divergent", "dark", false),
       ],
       warnings: [],
@@ -81,15 +81,13 @@ describe("ThemeProvider", () => {
     ).toBe("#ffffff");
     expect(container.querySelector("nav")).toBe(navigation);
 
-    fireEvent.click(screen.getByRole("button", { name: "Chromatic" }));
+    fireEvent.click(screen.getByRole("button", { name: "Acid" }));
     await waitFor(() =>
-      expect(document.documentElement.dataset.themeId).toBe(
-        "builtin:chromatic",
-      ),
+      expect(document.documentElement.dataset.themeId).toBe("builtin:lume"),
     );
     expect(
       document.documentElement.style.getPropertyValue("--mv-color-accent"),
-    ).toBe("#ff4f9a");
+    ).toBe("#d7f37b");
     expect(
       document.documentElement.style.getPropertyValue("--mv-color-bg-titlebar"),
     ).toBe("");
@@ -149,9 +147,9 @@ function Harness() {
       </button>
       <button
         type="button"
-        onClick={() => void theme.select("dark", "builtin:chromatic")}
+        onClick={() => void theme.select("dark", "builtin:lume")}
       >
-        Chromatic
+        Acid
       </button>
       <button
         type="button"
@@ -174,7 +172,7 @@ function summary(
 
 function resolved(id: string): ResolvedTheme {
   const paper = id === "builtin:paper";
-  const chromatic = id === "builtin:chromatic";
+  const acid = id === "builtin:lume";
   const divergent = id === "custom:divergent";
   return {
     id,
@@ -191,8 +189,8 @@ function resolved(id: string): ResolvedTheme {
       "color.text.primary": paper ? "#202124" : "#f4f5f7",
       "color.accent.primary": divergent
         ? "#ffb000"
-        : chromatic
-          ? "#ff4f9a"
+        : acid
+          ? "#d7f37b"
           : paper
             ? "#4056b4"
             : "#49d9c7",

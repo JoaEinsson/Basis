@@ -82,7 +82,7 @@ The Theme Engine owns:
 - every other registered visual token.
 
 All layout components consume semantic or allowlisted component theme tokens.
-They never encode Paper-, Nocturne-, or Chromatic-specific values. For example,
+They never encode values specific to a single theme. For example,
 a layout component must not contain:
 
 ```css
@@ -106,7 +106,7 @@ or parse theme JSON.
 
 A user theme is explicitly allowed to make Basis look substantially different
 while preserving the same navigation, information architecture, content order,
-and safety/accessibility guarantees. Paper, Nocturne, and Chromatic are theme
+and safety/accessibility guarantees. Paper, Nocturne, Íris and Acid are theme
 definitions, never conditionals inside layout components.
 
 The following wording is normative when reviewing layout:
@@ -862,7 +862,7 @@ radius, border, elevation, glow, artwork, state, lyric, progress, and motion
 treatments. Both must preserve the same toolbar/navigation placement, View and
 detail hierarchy, context-pane behavior, Now Playing composition, responsive
 recomposition, content order, keyboard order, and safety controls. Source
-inspection finds no built-in-theme literal or Paper/Nocturne/Chromatic branch in
+inspection finds no theme-specific literal or branch in
 shell/layout components.
 
 ## Pre-merge anti-drift checklist

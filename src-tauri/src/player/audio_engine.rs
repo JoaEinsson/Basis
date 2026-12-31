@@ -57,7 +57,7 @@ pub trait AudioEngine: Send + Sync {
         &self,
         config: &super::sound::Sound,
     ) -> Result<Option<super::sound::PlaybackDetails>, String>;
-    fn levels(&self) -> Result<Vec<f32>, String>;
+    fn levels(&self) -> Result<super::analysis::AudioFrame, String>;
     #[cfg(test)]
     fn load_and_play(&self, path: &Path, seconds: f64) -> Result<(), String> {
         self.load_range(path, seconds, None)
@@ -164,15 +164,16 @@ impl AudioEngine for VoxioEngine {
         vox.processing(c.equalizer, c.speed, c.crossfade_ms, c.fade_ms)
             .map_err(|e| e.to_string())
     }
-    fn levels(&self) -> Result<Vec<f32>, String> {
+    fn levels(&self) -> Result<super::analysis::AudioFrame, String> {
         let mut tap = self.tap.lock().map_err(|_| "Visualizer unavailable")?;
         let tap = tap.as_mut().ok_or("Visualizer unavailable")?;
-        let samples = tap.latest(2048);
-        // A small peak envelope sampled on demand, off the output callback.
-        Ok(samples
-            .chunks(32)
-            .map(|chunk| chunk.iter().fold(0.0_f32, |a, x| a.max(x.abs())).min(1.))
-            .collect())
+        let channels = tap.channels();
+        let rate = tap.sample_rate();
+        Ok(super::analysis::analyze(
+            tap.latest(4096 * channels),
+            channels,
+            rate,
+        ))
     }
     fn load_range(
         &self,
@@ -543,9 +544,11 @@ mod tests {
         let mut received_audio = false;
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(10));
-            let levels = engine.levels().unwrap();
+            let frame = engine.levels().unwrap();
+            assert!(frame.bands.iter().all(|v| v.is_finite()));
+            let levels = frame.peaks;
             assert!(levels.len() <= 64 && levels.iter().all(|x| (0.0..=1.0).contains(x)));
-            if levels.iter().any(|x| *x > 0.0) {
+            if levels.iter().any(|x| *x > 0.0) && frame.bands.iter().any(|b| *b > 0.) {
                 received_audio = true;
                 break;
             }

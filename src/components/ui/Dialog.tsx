@@ -6,6 +6,7 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import { usePopupMotion } from "./usePopupMotion";
 import { cx } from "./utils";
 
 interface DialogProps {
@@ -17,6 +18,8 @@ interface DialogProps {
   initialFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   origin?: "center" | "top";
+  /** Logical page, independent of editable values and live progress. */
+  step?: string | number;
 }
 
 export function Dialog({
@@ -28,8 +31,10 @@ export function Dialog({
   initialFocusRef,
   onClose,
   origin = "top",
+  step,
 }: DialogProps) {
   const panelRef = useRef<HTMLElement>(null);
+  usePopupMotion(panelRef, true, step);
   const restoreFocusRef = useRef<HTMLElement | null>(
     document.activeElement as HTMLElement | null,
   );

@@ -69,15 +69,22 @@ export function Home() {
         <button aria-pressed={!selected} onClick={() => setParams({})}>
           {tr("Overview")}
         </button>
-        {(Object.keys(mixNames) as Mix[]).map((key) => (
-          <button
-            key={key}
-            aria-pressed={selected === key}
-            onClick={() => setParams({ mix: key })}
-          >
-            {mixNames[key]}
-          </button>
-        ))}
+        <select
+          aria-label={tr("Discover")}
+          value={selected ?? ""}
+          onChange={(e) =>
+            setParams(e.target.value ? { mix: e.target.value } : {})
+          }
+        >
+          <option value="" disabled>
+            {tr("Discover")}
+          </option>
+          {(Object.keys(mixNames) as Mix[]).map((key) => (
+            <option key={key} value={key}>
+              {mixNames[key]}
+            </option>
+          ))}
+        </select>
       </nav>
       {selected ? (
         <Discover key={library.rootInstanceHash + selected} mix={selected} />
@@ -195,6 +202,7 @@ function HomeSection({
           tracks={tracks}
           density="comfortable"
           playingTrackId={player.snapshot?.currentTrack?.track.id}
+          playing={player.snapshot?.status === "playing"}
           onPlayTrack={(track) => void play(track)}
           onPlayNext={(track) =>
             void player.playCollection([track.id], track.id, "next")

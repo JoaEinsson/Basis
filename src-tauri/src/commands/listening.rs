@@ -292,7 +292,9 @@ pub fn listening_loop(
 
 #[tauri::command]
 #[specta::specta]
-pub fn listening_levels(player: State<'_, Arc<PlayerService>>) -> Result<Vec<f32>, String> {
+pub async fn listening_levels(
+    player: State<'_, Arc<PlayerService>>,
+) -> Result<crate::player::analysis::AudioFrame, String> {
     player.levels()
 }
 

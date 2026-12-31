@@ -7,11 +7,14 @@ use std::{
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::{
-    metadata::{comparison_key, resolve_album_identities, AlbumCreditObservation},
+    metadata::{
+        artist_names, comparison_key, project_m4a_credits, resolve_album_identities,
+        AlbumCreditObservation,
+    },
     track::IndexedTrack,
 };
 
-const ALBUM_IDENTITY_PROJECTION_VERSION: &str = "1";
+const ALBUM_IDENTITY_PROJECTION_VERSION: &str = "2";
 
 #[derive(Debug, Clone)]
 pub struct IndexDatabase {
@@ -69,6 +72,7 @@ impl IndexDatabase {
 
     pub fn open_for_library(path: PathBuf, library_id: uuid::Uuid) -> Result<(Self, u64), String> {
         let (database, mut connection) = Self::open_index(path)?;
+        Self::upgrade_artist_relations(&mut connection)?;
         // New, migrated and interrupted catalogs have no current marker.
         // The full projection also supplies album keys for pre-v3 rows.
         if Self::projection_is_stale(&connection)? {
@@ -80,6 +84,35 @@ impl IndexDatabase {
 
     pub(crate) fn album_identity_projection_is_stale(&self) -> Result<bool, String> {
         Self::projection_is_stale(&self.connect()?)
+    }
+
+    fn upgrade_artist_relations(connection: &mut Connection) -> Result<(), String> {
+        let current: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM index_metadata WHERE key='artist_relations' AND value='1')",
+            [], |row| row.get(0)
+        ).map_err(sql_error)?;
+        if current {
+            return Ok(());
+        }
+        let tx = connection.transaction().map_err(sql_error)?;
+        {
+            // Read only the source table. Do not touch audio, dates, counts or album keys.
+            let mut statement = tx
+                .prepare("SELECT id, artists_text FROM tracks WHERE instr(artists_text, ';') > 0")
+                .map_err(sql_error)?;
+            let mut rows = statement.query([]).map_err(sql_error)?;
+            while let Some(row) = rows.next().map_err(sql_error)? {
+                let id: String = row.get(0).map_err(sql_error)?;
+                let credits: String = row.get(1).map_err(sql_error)?;
+                replace_artists(&tx, &id, &credits)?;
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO index_metadata(key, value) VALUES ('artist_relations', '1')",
+            [],
+        )
+        .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)
     }
 
     fn projection_is_stale(connection: &Connection) -> Result<bool, String> {
@@ -262,18 +295,29 @@ impl IndexDatabase {
     }
 
     fn project_albums(connection: &mut Connection, library_id: uuid::Uuid) -> Result<(), String> {
-        let observations = {
-            let mut statement = connection
+        let transaction = connection.transaction().map_err(sql_error)?;
+        let mut possible_pairs = Vec::new();
+        let mut observations = {
+            let mut statement = transaction
                 .prepare(
                     r#"
-                    SELECT rel_path, raw_album_artist, artists_text, album, year, compilation
-                    FROM tracks
+                    SELECT rel_path, raw_album_artist, artists_text, album, year, compilation, id,
+                        CASE WHEN container='m4a' AND instr(artists_text,'/')>0
+                                  AND instr(artists_text, char(10))=0 AND instr(artists_text,';')=0
+                        THEN EXISTS(SELECT 1 FROM track_artists a WHERE a.track_id=t.id AND a.position=1)
+                        END
+                    FROM tracks t
                     ORDER BY rel_path
                     "#,
                 )
                 .map_err(sql_error)?;
+            let mut index = 0;
             let rows = statement
                 .query_map([], |row| {
+                    if let Some(split) = row.get::<_, Option<bool>>(7)? {
+                        possible_pairs.push((index, row.get::<_, String>(6)?, split));
+                    }
+                    index += 1;
                     let artists = row.get::<_, String>(2)?;
                     Ok(AlbumCreditObservation {
                         rel_path: row.get(0)?,
@@ -293,8 +337,16 @@ impl IndexDatabase {
                 .map_err(sql_error)?;
             rows
         };
+        project_m4a_credits(&mut observations);
+        // Re-evaluate both directions when a sibling is edited or removed.
+        // Keep the original fields as the source for the next projection.
+        for (index, id, split) in possible_pairs {
+            let artists = &observations[index].artists;
+            if split != (artists.len() == 2) {
+                replace_artists(&transaction, &id, &artists.join("\n"))?;
+            }
+        }
         let identities = resolve_album_identities(library_id, &observations);
-        let transaction = connection.transaction().map_err(sql_error)?;
         {
             let mut update = transaction
                 .prepare(
@@ -499,7 +551,7 @@ impl IndexScanSession {
             )
             .map_err(sql_error)?;
         self.clear_failure(&track.rel_path)
-            .and_then(|_| self.replace_relations(track))
+            .and_then(|_| self.replace_relations(track, &artists_text))
     }
 
     pub fn record_failure(
@@ -607,23 +659,13 @@ impl IndexScanSession {
         Ok(())
     }
 
-    fn replace_relations(&self, track: &IndexedTrack) -> Result<(), String> {
+    fn replace_relations(&self, track: &IndexedTrack, artists_text: &str) -> Result<(), String> {
         let id = track.id.to_string();
-        self.connection()
-            .execute("DELETE FROM track_artists WHERE track_id = ?1", [&id])
-            .map_err(sql_error)?;
+        replace_artists(self.connection(), &id, artists_text)?;
         self.connection()
             .execute("DELETE FROM track_genres WHERE track_id = ?1", [&id])
             .map_err(sql_error)?;
 
-        for (position, artist) in track.artists.iter().enumerate() {
-            self.connection()
-                .execute(
-                    "INSERT INTO track_artists (track_id, artist, normalized_artist, position) VALUES (?1, ?2, ?3, ?4)",
-                    params![id, artist, comparison_key(artist), i64::try_from(position).unwrap_or(i64::MAX)],
-                )
-                .map_err(sql_error)?;
-        }
         for (position, genre) in track.genres.iter().enumerate() {
             self.connection()
                 .execute(
@@ -640,6 +682,23 @@ impl IndexScanSession {
             .as_ref()
             .expect("IndexScanSession methods require an open connection")
     }
+}
+
+fn replace_artists(connection: &Connection, id: &str, credits: &str) -> Result<(), String> {
+    connection
+        .prepare_cached("DELETE FROM track_artists WHERE track_id = ?1")
+        .map_err(sql_error)?
+        .execute([id])
+        .map_err(sql_error)?;
+    let mut insert = connection.prepare_cached(
+        "INSERT INTO track_artists (track_id, artist, normalized_artist, position) VALUES (?1, ?2, ?3, ?4)"
+    ).map_err(sql_error)?;
+    for (position, artist) in (0_i64..).zip(artist_names(credits)) {
+        insert
+            .execute(params![id, artist, comparison_key(artist), position])
+            .map_err(sql_error)?;
+    }
+    Ok(())
 }
 
 fn migrate(connection: &mut Connection) -> Result<(), String> {

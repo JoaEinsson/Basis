@@ -7,7 +7,8 @@ pub const THEME_FORMAT: &str = "basis-theme";
 pub const THEME_SCHEMA_VERSION: u32 = 1;
 pub const PAPER_ID: &str = "builtin:paper";
 pub const NOCTURNE_ID: &str = "builtin:nocturne";
-pub const CHROMATIC_ID: &str = "builtin:chromatic";
+pub const IRIS_ID: &str = "builtin:iris";
+pub const ACID_ID: &str = "builtin:lume";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

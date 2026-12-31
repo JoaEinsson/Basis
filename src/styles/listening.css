@@ -154,6 +154,9 @@
   overflow: hidden;
   pointer-events: none;
 }
+html:not([data-immersive]) .app-shell .stage-light {
+  mask-image: linear-gradient(transparent, black 20%);
+}
 .stage-light {
   z-index: -1;
   contain: strict;
@@ -224,6 +227,11 @@
 }
 .now-playing-view[data-centered] .now-playing-track {
   display: none;
+}
+@media (hover: none) {
+  .display-actions {
+    opacity: 1;
+  }
 }
 .now-playing-view[data-centered] .now-playing-layout {
   position: relative;
@@ -401,6 +409,25 @@
 .stage-dialog .section-heading {
   margin: 0;
 }
+.ui-dialog.stage-options {
+  /* Keep the tabs under the pointer even when the new panel is shorter. */
+  --stage-inset: clamp(0px, 50vh - 19rem, 20vh);
+  align-self: start;
+  margin-top: var(--stage-inset);
+  max-height: calc(100% - var(--stage-inset));
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.stage-tab-panel {
+  display: grid;
+  align-content: start;
+  grid-auto-rows: max-content;
+  gap: var(--mv-space-3);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: var(--mv-space-2);
+  margin: calc(-1 * var(--mv-space-2));
+}
 .stage-dialog .ui-tabs {
   min-width: 0;
   border-color: transparent;
@@ -495,21 +522,63 @@
   color: var(--mv-color-text-secondary);
 }
 .stage-loop > :last-child,
-.editor-import {
+.lyric-value {
   margin-inline-start: auto;
+  font-size: var(--mv-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--mv-color-text-secondary);
+}
+.sync-focus {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+  gap: var(--mv-space-2);
+}
+.sync-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--mv-space-3);
+  min-width: 0;
+}
+.sync-line small {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--mv-color-text-secondary);
+}
+.sync-line strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.editor-utilities summary {
+  cursor: pointer;
+  color: var(--mv-color-text-secondary);
+  padding-block: var(--mv-space-1);
+}
+.editor-utilities .stage-row {
+  margin-top: var(--mv-space-2);
+}
+.sync-editor .stage-end {
+  position: sticky;
+  bottom: 0;
+  background: var(--mv-color-bg-menu);
+  z-index: 1;
 }
 .ui-dialog.sync-editor {
   width: min(95vw, 48rem);
   grid-template-rows: auto auto minmax(8rem, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   max-height: 90vh;
 }
 .sync-editor textarea {
   font: var(--mv-font-size-sm)/2 var(--mv-font-mono);
   overflow-wrap: anywhere;
-  resize: vertical;
+  resize: none;
   padding: var(--mv-space-3);
-  height: 35vh;
-  min-height: 8rem;
+  height: 38vh;
+  min-height: 0;
+  width: 100%;
   max-height: 100%;
 }
 @media (max-width: 800px), (max-height: 640px) {

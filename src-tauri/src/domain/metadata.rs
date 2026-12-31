@@ -66,6 +66,88 @@ pub fn artist_key(library_id: Uuid, artist: &str) -> Uuid {
     )
 }
 
+/// Parse explicitly separated names, keeping their original order.
+pub fn artist_names(credits: &str) -> Vec<&str> {
+    if !credits.contains(';') {
+        return credits.lines().collect();
+    }
+    let mut seen = BTreeSet::new();
+    credits
+        .lines()
+        .flat_map(|field| field.split(';'))
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && seen.insert(comparison_key(name)))
+        .take(128)
+        .collect()
+}
+
+/// Some M4A writers flatten a pair of artists into one ©ART value. Only
+/// accept a boundary confirmed by an independent release credit.
+pub fn project_m4a_credits(observations: &mut [AlbumCreditObservation]) {
+    fn pair(track: &AlbumCreditObservation) -> Option<(&str, &str)> {
+        let [credit] = track.artists.as_slice() else {
+            return None;
+        };
+        let (_, extension) = track.rel_path.rsplit_once('.')?;
+        if !extension.eq_ignore_ascii_case("m4a") || credit.contains(';') {
+            return None;
+        }
+        let (primary, guest) = credit.split_once('/')?;
+        let (primary, guest) = (primary.trim(), guest.trim());
+        (!primary.is_empty()
+            && !guest.is_empty()
+            && !guest.contains('/')
+            && comparison_key(primary) != comparison_key(guest))
+        .then_some((primary, guest))
+    }
+
+    // Only build an evidence set for releases with ambiguous M4A credits.
+    let release = |t: &AlbumCreditObservation| {
+        let album = t.album.as_deref()?.trim();
+        if t.compilation || album.is_empty() {
+            return None;
+        }
+        let folder = t.rel_path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        Some((folder.to_owned(), comparison_key(album), t.year))
+    };
+    let mut evidence = BTreeMap::<_, BTreeSet<String>>::new();
+    for track in observations.iter().filter(|t| pair(t).is_some()) {
+        if let Some(key) = release(track) {
+            evidence.entry(key).or_default();
+        }
+    }
+    if evidence.is_empty() {
+        return;
+    }
+    for track in observations.iter() {
+        let Some(key) = release(track) else { continue };
+        let Some(names) = evidence.get_mut(&key) else {
+            continue;
+        };
+        let explicit = track
+            .raw_album_artist
+            .as_deref()
+            .filter(|s| !s.trim().is_empty());
+        if let Some(name) = explicit {
+            names.insert(comparison_key(name));
+        } else if pair(track).is_none() {
+            if let Some(candidate) = credit_candidate(track) {
+                names.insert(candidate.identity);
+            }
+        }
+    }
+    for track in observations {
+        let Some((primary, guest)) = pair(track) else {
+            continue;
+        };
+        let Some(key) = release(track) else { continue };
+        let names = &evidence[&key];
+        if names.len() == 1 && names.contains(&comparison_key(primary)) {
+            track.artists = vec![primary.to_owned(), guest.to_owned()];
+        }
+    }
+}
+
 pub fn resolve_album_identities(
     library_id: Uuid,
     observations: &[AlbumCreditObservation],
@@ -281,6 +363,34 @@ mod tests {
         let first = album_key(library_id, "one.flac", None, None, None, None, false);
         let second = album_key(library_id, "two.flac", None, None, None, None, false);
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn m4a_separator_requires_unambiguous_album_evidence() {
+        let mut tracks = vec![
+            observation("A/one.M4A", Some("Band"), &["Band / Guest"], "Record", 2008),
+            observation("A/two.flac", Some("Band"), &["Band/Guest"], "Record", 2008),
+            observation("B/one.m4a", None, &["Band/Guest"], "Record", 2008),
+            observation("B/two.m4a", None, &["Band"], "Record", 2009),
+            observation("C/one.m4a", None, &["Band/Guest"], "Record", 2008),
+            observation("C/two.m4a", None, &["Band"], "Record", 2008),
+            observation("C/three.m4a", None, &["Other"], "Record", 2008),
+            observation("D/one.m4a", Some("AC/DC"), &["AC/DC"], "Record", 2008),
+            observation("E/one.m4a", Some("Band"), &["Band/Guest"], "Record", 2008),
+            observation("F/one.m4a", Some("Band"), &["Band/AC/DC"], "Record", 2008),
+            observation(
+                "G/one.m4a",
+                Some("Band"),
+                &["Band/Guest", "Other"],
+                "Record",
+                2008,
+            ),
+        ];
+        tracks[8].compilation = true;
+        let original = tracks.clone();
+        super::project_m4a_credits(&mut tracks);
+        assert_eq!(tracks[0].artists, ["Band", "Guest"]);
+        assert_eq!(tracks[1..], original[1..]);
     }
 
     #[test]

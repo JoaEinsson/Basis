@@ -4,7 +4,7 @@ use rusqlite::{params_from_iter, types::Value, Connection, OptionalExtension, Ro
 use uuid::Uuid;
 
 use crate::domain::{
-    metadata::{artist_key, comparison_key},
+    metadata::{artist_key, artist_names, comparison_key},
     playlist::{ResolvedPlaylistItem, StaticPlaylistItem, TrackHint},
     query::{
         built_in_views, parse_query, validate_expr, AlbumDetailDto, AlbumDto, ArtistDetailDto,
@@ -33,7 +33,11 @@ impl IndexDatabase {
         id: Uuid,
         library_id: Uuid,
     ) -> Result<crate::domain::desktop::TrackDestinations, String> {
-        let track = self.tracks_by_ids(&[id])?.remove(0);
+        let track = self
+            .tracks_by_ids(&[id])?
+            .into_iter()
+            .next()
+            .ok_or("Track unavailable")?;
         let connection = self.connect()?;
         let album: String = connection
             .query_row(
@@ -44,6 +48,12 @@ impl IndexDatabase {
             .map_err(sql_error)?;
         Ok(crate::domain::desktop::TrackDestinations {
             album_key: Uuid::parse_str(&album).ok(),
+            artists: track
+                .artists
+                .iter()
+                .filter(|a| !a.trim().is_empty())
+                .map(|a| (a.clone(), artist_key(library_id, a)))
+                .collect(),
             artist_key: track
                 .artists
                 .first()
@@ -221,8 +231,9 @@ impl IndexDatabase {
         let mut statement = connection.prepare_cached(
             "SELECT t.rel_path FROM tracks t
              WHERE t.title_search = ?1 AND t.album_search = ?2
-               AND EXISTS (SELECT 1 FROM track_artists ta
+               AND (EXISTS (SELECT 1 FROM track_artists ta
                            WHERE ta.track_id = t.id AND ta.position = 0 AND ta.normalized_artist = ?3)
+                    OR (t.container='m4a' AND instr(t.artist,'/')>0 AND t.artist=?8))
                AND t.duration_ms BETWEEN ?4 AND ?5
                AND (?6 IS NULL OR t.disc_no = ?6) AND (?7 IS NULL OR t.track_no = ?7)
              ORDER BY t.rel_path LIMIT 2",
@@ -232,11 +243,12 @@ impl IndexDatabase {
                 rusqlite::params![
                     comparison_key(title),
                     comparison_key(album),
-                    comparison_key(artist),
+                    comparison_key(artist_names(artist).first().copied().unwrap_or(artist)),
                     duration_ms - 2_000.0,
                     duration_ms + 2_000.0,
                     hint.disc_no,
                     hint.track_no,
+                    artist,
                 ],
                 |row| row.get(0),
             )
@@ -1186,7 +1198,11 @@ const TRACK_COLUMNS: &str = r#"
         t.id, t.rel_path, t.title, t.artist, t.artists_text, t.album_artist, t.album,
         t.year, t.track_no, t.disc_no, t.genres_json, t.composer, t.duration_ms,
         t.codec, t.container, t.sample_rate, t.bit_depth, t.channels, t.bitrate,
-        t.artwork_key, t.added_at, t.last_played, t.play_count, t.favorite, t.last_recent, t.original_credit,t.rating,t.labels
+        t.artwork_key, t.added_at, t.last_played, t.play_count, t.favorite, t.last_recent, t.original_credit,t.rating,t.labels,
+        CASE WHEN t.container='m4a' AND instr(t.artists_text,'/')>0
+             AND instr(t.artists_text,char(10))=0 AND instr(t.artists_text,';')=0
+             THEN EXISTS(SELECT 1 FROM track_artists a WHERE a.track_id=t.id AND a.position=1)
+             ELSE 0 END AS split_m4a
     "#;
 fn track_select() -> String {
     format!("SELECT {TRACK_COLUMNS} FROM tracks t")
@@ -1194,18 +1210,33 @@ fn track_select() -> String {
 
 fn map_track(row: &Row<'_>) -> rusqlite::Result<TrackDto> {
     let id = row.get::<_, String>(0)?;
-    let artist = row.get::<_, Option<String>>(3)?;
-    let artists_text = row.get::<_, String>(4)?;
-    let artists = if artists_text.is_empty() {
-        artist.iter().cloned().collect()
+    let mut artist = row.get::<_, Option<String>>(3)?;
+    let mut artists_text = row.get::<_, String>(4)?;
+    let title: Option<String> = row.get(2)?;
+    let album: Option<String> = row.get(6)?;
+    let mut original_credit: Option<String> = row.get(25)?;
+    if row.get::<_, bool>(28)? {
+        // Keep lyric identity and the editor tied to the unmodified file tag.
+        if original_credit.is_none() {
+            original_credit = serde_json::to_string(&(&title, &artist, &album)).ok();
+        }
+        artists_text = artists_text.replace('/', ";");
+        artist = Some(artist_names(&artists_text).join("; "));
+    }
+    let credits = if artists_text.is_empty() {
+        artist.as_deref().unwrap_or_default()
     } else {
-        artists_text.lines().map(str::to_owned).collect()
+        &artists_text
     };
+    let artists = artist_names(credits)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let genres_json = row.get::<_, String>(10)?;
     let genres = serde_json::from_str(&genres_json).unwrap_or_default();
     Ok(TrackDto {
         custom_fields: None,
-        original_credit: row.get(25)?,
+        original_credit,
         rating: row.get(26)?,
         labels: row.get(27)?,
         id: Uuid::parse_str(&id).map_err(|error| {
@@ -1216,11 +1247,11 @@ fn map_track(row: &Row<'_>) -> rusqlite::Result<TrackDto> {
             )
         })?,
         rel_path: row.get(1)?,
-        title: row.get(2)?,
+        title,
         artist,
         artists,
         album_artist: row.get(5)?,
-        album: row.get(6)?,
+        album,
         year: optional_i32(row.get(7)?),
         track_no: optional_u32(row.get(8)?),
         disc_no: optional_u32(row.get(9)?),
@@ -1866,6 +1897,156 @@ mod tests {
         assert!(tracks
             .iter()
             .all(|track| track.artist.as_deref() == Some("Sleep Token")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn m4a_pair_is_reversible_on_existing_and_incremental_indexes() {
+        let root = temporary_root();
+        let path = root.join("index.sqlite3");
+        let library = Uuid::new_v4();
+        let db = IndexDatabase::open(path.clone()).unwrap();
+        let band = "Bullet For My Valentine";
+        let raw = "Bullet For My Valentine/Komorebi";
+        let mut first = track(
+            library,
+            "Scream/01.m4a",
+            "First",
+            band,
+            "Scream Aim Fire",
+            1,
+        );
+        let mut guest = track(
+            library,
+            "Scream/05.m4a",
+            "Disappear",
+            raw,
+            "Scream Aim Fire",
+            5,
+        );
+        let scan = db.scan_session(22).unwrap();
+        for t in [&mut first, &mut guest] {
+            t.container = Some("m4a".into());
+            t.album_artist = None;
+            scan.upsert_track(t).unwrap();
+        }
+        scan.finish().unwrap();
+        let old = db.tracks_by_ids(&[guest.id]).unwrap().remove(0);
+        assert_eq!(old.artists, [raw]);
+        db.connect()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO index_metadata VALUES('album_identity_projection', '1')",
+                [],
+            )
+            .unwrap();
+        let (db, _) = IndexDatabase::open_for_library(path, library).unwrap();
+        let links = db.track_destinations(guest.id, library).unwrap();
+        assert_eq!(links.artists.len(), 2);
+        assert_eq!(links.artists[1].0, "Komorebi");
+        assert_eq!(
+            links.album_key,
+            db.track_destinations(first.id, library).unwrap().album_key
+        );
+        let detail = db
+            .artist_detail(library, links.artists[1].1)
+            .unwrap()
+            .unwrap();
+        let projected = &detail.tracks[0];
+        assert_eq!(
+            projected.artist.as_deref(),
+            Some("Bullet For My Valentine; Komorebi")
+        );
+        assert_eq!(projected.album_artist.as_deref(), Some(band));
+        assert_eq!(projected.recording_credit(), old.recording_credit());
+        assert_eq!(projected.added_at, old.added_at);
+        for item in [&old, projected] {
+            let hint = crate::domain::playlist::TrackHint::from_track(item);
+            assert_eq!(
+                IndexDatabase::unique_relink_on(&db.connect().unwrap(), &hint)
+                    .unwrap()
+                    .as_deref(),
+                Some("Scream/05.m4a")
+            );
+        }
+        let scan = db.scan_session(23).unwrap();
+        scan.remove_path(&first.rel_path).unwrap();
+        scan.commit().unwrap();
+        db.reproject_album_identities(library).unwrap();
+        assert_eq!(db.tracks_by_ids(&[guest.id]).unwrap()[0].artists, [raw]);
+        assert!(db
+            .artist_detail(library, links.artists[1].1)
+            .unwrap()
+            .is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn semicolon_credits_repair_cached_relations_and_preserve_track_identity() {
+        let root = temporary_root();
+        let path = root.join("index.sqlite3");
+        let library = Uuid::new_v4();
+        let db = IndexDatabase::open(path.clone()).unwrap();
+        let session = db.scan_session(1).unwrap();
+        let credit = "After Forever; Floor Jansen";
+        let song = track(library, "01.flac", "First", credit, "Album", 1);
+        session.upsert_track(&song).unwrap();
+        session
+            .upsert_track(&track(
+                library,
+                "02.flac",
+                "Second",
+                "Floor Jansen;After Forever; Damian Wilson; ;floor jansen",
+                "Second Album",
+                1,
+            ))
+            .unwrap();
+        session.finish().unwrap();
+        db.reproject_album_identities(library).unwrap();
+        let links = db.track_destinations(song.id, library).unwrap();
+        assert_eq!(links.artists.len(), 2);
+        assert_eq!(links.artists[0].0, "After Forever");
+        assert_eq!(links.artists[1].0, "Floor Jansen");
+        // Simulate the old combined relation with no file changes on next open.
+        db.connect()
+            .unwrap()
+            .execute_batch(
+                "DELETE FROM track_artists;
+             INSERT INTO track_artists SELECT id, artist, lower(artist), 0 FROM tracks;
+             UPDATE tracks SET play_count = 17, added_at = 22;",
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let (db, count) = IndexDatabase::open_for_library(path.clone(), library).unwrap();
+            assert_eq!(count, 2);
+            let detail = db
+                .artist_detail(library, links.artists[1].1)
+                .unwrap()
+                .unwrap();
+            assert_eq!(detail.tracks.len(), 2);
+            let original = detail.tracks.iter().find(|t| t.id == song.id).unwrap();
+            assert_eq!(original.artist.as_deref(), Some(credit));
+            assert_eq!(original.artists, ["After Forever", "Floor Jansen"]);
+            assert_eq!(original.play_count, 17);
+            assert_eq!(original.added_at, 22.0);
+            let other = detail.tracks.iter().find(|t| t.id != song.id).unwrap();
+            assert_eq!(
+                other.artists,
+                ["Floor Jansen", "After Forever", "Damian Wilson"]
+            );
+            assert_eq!(
+                db.track_destinations(song.id, library).unwrap().album_key,
+                links.album_key
+            );
+            assert!(db
+                .artist_detail(library, super::artist_key(library, credit))
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(
+            super::artist_names("AC/DC; Earth, Wind & Fire\nA & B"),
+            ["AC/DC", "Earth, Wind & Fire", "A & B"]
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

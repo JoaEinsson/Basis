@@ -46,6 +46,21 @@ describe("QueuePane", () => {
     mocks.waveform.mockResolvedValue([]);
   });
 
+  it("places stop and cancel on the current track", async () => {
+    const initial = snapshot();
+    mocks.changeQueue.mockResolvedValue({
+      ...initial,
+      stopAfter: initial.currentTrack!.queueId,
+    });
+    renderQueue(initial);
+    fireEvent.click(screen.getByRole("button", { name: "Open queue" }));
+    const stop = screen.getByRole("button", { name: "Stop after this track" });
+    expect(stop.closest("li")).toHaveAttribute("data-current");
+    fireEvent.click(stop);
+    expect(
+      await screen.findByRole("button", { name: "Cancel stop" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
   it("enables queue continuation only by explicit request", async () => {
     const initial = snapshot();
     mocks.changeQueue.mockResolvedValue({ ...initial, autoplay: true });

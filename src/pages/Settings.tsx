@@ -6,7 +6,10 @@ import {
 import { message } from "../lib/i18n";
 import { tr, viewTitle } from "../lib/i18n";
 import { AudioSettings } from "../components/settings/AudioSettings";
-import { Connections } from "../components/settings/Connections";
+import {
+  Connections,
+  type ExclusionDraft,
+} from "../components/settings/Connections";
 import { ArrowDown, ArrowUp, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
@@ -50,6 +53,12 @@ export function Settings() {
     chooseLibrary,
     choosingLibrary,
   } = useLibraryContext();
+  function changeSection(control: HTMLElement, name: string) {
+    const canvas = control.closest(".main-canvas");
+    if (canvas) canvas.scrollTop = 0;
+    setParams({ section: name.toLowerCase() }, { replace: true });
+  }
+  const [exclusions, setExclusions] = useState<ExclusionDraft>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<ViewDefinition | null>(null);
@@ -137,6 +146,18 @@ export function Settings() {
           <h1 id="settings-title">{tr("Settings")}</h1>
         </div>
       </div>
+      <select
+        className="ui-input settings-picker"
+        aria-label={tr("Settings sections")}
+        value={current}
+        onChange={(e) => changeSection(e.currentTarget, e.target.value)}
+      >
+        {sections.map((name) => (
+          <option key={name} value={name}>
+            {tr(name)}
+          </option>
+        ))}
+      </select>
       <nav className="settings-nav" aria-label={tr("Settings sections")}>
         {sections.map((name) => (
           <button
@@ -144,11 +165,7 @@ export function Settings() {
             type="button"
             aria-current={current === name ? "page" : undefined}
             aria-controls={`panel-${name}`}
-            onClick={(event) => {
-              const canvas = event.currentTarget.closest(".main-canvas");
-              if (canvas) canvas.scrollTop = 0;
-              setParams({ section: name.toLowerCase() }, { replace: true });
-            }}
+            onClick={(e) => changeSection(e.currentTarget, name)}
           >
             {tr(name)}
           </button>
@@ -210,11 +227,18 @@ export function Settings() {
         )}
       </div>
       <div id="panel-Appearance" hidden={current !== "Appearance"}>
-        <AppearanceEditor libraryReady={library !== null} />
+        <AppearanceEditor
+          visible={current === "Appearance"}
+          libraryReady={library !== null}
+        />
       </div>
       <div id="panel-Desktop" hidden={current !== "Desktop"}>
-        <DesktopSettings />
-        <LinuxDesktopIntegration />
+        {current === "Desktop" && (
+          <>
+            <DesktopSettings />
+            <LinuxDesktopIntegration />
+          </>
+        )}
       </div>
       <div id="panel-Navigation" hidden={current !== "Navigation"}>
         <section
@@ -324,10 +348,12 @@ export function Settings() {
         <LyricsSettings />
       </div>
       <div id="panel-Connections" hidden={current !== "Connections"}>
-        {current === "Connections" && <Connections />}
+        {current === "Connections" && (
+          <Connections draft={exclusions} onDraft={setExclusions} />
+        )}
       </div>
       <div id="panel-Updates" hidden={current !== "Updates"}>
-        <UpdatePanel />
+        {current === "Updates" && <UpdatePanel />}
       </div>
 
       {renaming && (

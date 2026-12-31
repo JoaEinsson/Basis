@@ -251,11 +251,11 @@ impl PlayerService {
     pub fn current_id(&self) -> Result<Option<Uuid>, String> {
         Ok(self.core()?.current_item().map(|i| i.track.id))
     }
-    pub fn levels(&self) -> Result<Vec<f32>, String> {
+    pub fn levels(&self) -> Result<super::analysis::AudioFrame, String> {
         let engine = self.engine()?.clone();
         match engine {
             Some(e) => e.levels(),
-            None => Ok(vec![]),
+            None => Ok(Default::default()),
         }
     }
     pub fn set_loop(

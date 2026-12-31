@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { Button, type ButtonProps } from "./Button";
 import { cx } from "./utils";
+import { usePopupMotion } from "./usePopupMotion";
 
 interface MenuSurfaceProps {
   trigger?: HTMLButtonElement | null;
@@ -31,6 +32,7 @@ export function MenuSurface({
   position,
 }: MenuSurfaceProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  usePopupMotion(menuRef);
   const [resolvedPosition, setResolvedPosition] = useState(position);
 
   useLayoutEffect(() => {

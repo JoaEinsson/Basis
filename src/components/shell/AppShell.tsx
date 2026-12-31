@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChartNoAxesColumn,
+  ChevronsRight,
   Command,
   FolderOpen,
   ListMusic,
@@ -45,6 +46,8 @@ import type {
   NavigationCatalog,
 } from "../../lib/types";
 import { useNavigationStore } from "../../stores/navigation";
+import { Launch } from "../brand/Launch";
+import { ThemeScene } from "../../theme/Scene";
 import { ThemeProvider } from "../../theme/ThemeProvider";
 import { BasisMark } from "../brand/BasisMark";
 import { CommandPalette } from "../command-palette/CommandPalette";
@@ -77,6 +80,9 @@ function libraryKey(library: LibrarySummary) {
 }
 
 export function AppShell() {
+  const [launched, setLaunched] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const finishLaunch = useCallback(() => setLaunched(true), []);
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -210,6 +216,7 @@ export function AppShell() {
     void Promise.allSettled([getLibraryStatus(), listViews()]).then(
       ([libraryResult, viewResult]) => {
         if (!active || openedRoot.current) return;
+        setRestored(true);
         if (libraryResult.status === "fulfilled") {
           setLibrary(libraryResult.value);
           if (libraryResult.value?.status === "failed")
@@ -399,6 +406,9 @@ export function AppShell() {
           <DesktopProvider>
             <DesktopPresentation>
               <div className="app-shell">
+                {!launched && (
+                  <Launch ready={restored && !library} done={finishLaunch} />
+                )}
                 <header className="app-toolbar">
                   <Link
                     className="brand-lockup"
@@ -478,7 +488,7 @@ export function AppShell() {
                                   },
                                 );
                               }}
-                              placeholder={tr("Search library")}
+                              placeholder={tr("Search")}
                             />
                             <kbd>Esc</kbd>
                           </label>
@@ -555,6 +565,7 @@ export function AppShell() {
                 </header>
 
                 <div className="shell-workspace">
+                  <ThemeScene stage={location.pathname === "/now-playing"} />
                   <main className="main-canvas" ref={canvasRef} tabIndex={-1}>
                     {libraryError && location.pathname !== "/onboarding" && (
                       <div className="shell-error-banner" role="alert">
@@ -746,7 +757,11 @@ function ToolbarMenu({
           data-active={active || undefined}
           onClick={toggle}
         >
-          <MoreHorizontal aria-hidden="true" size={19} />
+          {align === "start" ? (
+            <ChevronsRight aria-hidden="true" size={18} />
+          ) : (
+            <MoreHorizontal aria-hidden="true" size={19} />
+          )}
         </IconButton>
       </Tooltip>
       {position && (
@@ -765,7 +780,8 @@ function ToolbarMenu({
 
 function useVisibleViewCount(searchActive: boolean, indexing: boolean) {
   function count() {
-    const width = window.innerWidth;
+    // CSS zoom can leave the layout narrower than the reported window.
+    const width = document.body.clientWidth || window.innerWidth;
     if (width < 800) return 0;
     // Reserve space for the expanding search field and the wide-window scan label.
     const search = searchActive ? Math.min(width * 0.25, 384) - 108 : 0;
@@ -781,8 +797,14 @@ function useVisibleViewCount(searchActive: boolean, indexing: boolean) {
   useLayoutEffect(() => {
     const update = () => setVisible(count());
     update();
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(document.body);
     window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
   }, [searchActive, indexing]);
   return visible;
 }

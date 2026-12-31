@@ -1,6 +1,6 @@
 # Basis roadmap
 
-The working tree covers 0.17.0–0.22.0 on top of 0.16.1. See [STATUS.md](STATUS.md)
+The current cycle covers 0.24.0 on top of 0.22.0. See [STATUS.md](STATUS.md)
 for implementation evidence and remaining checks. Version numbers below
 identify development scope. Publishing and tagging are separate operations.
 
@@ -92,6 +92,118 @@ monthly and annual statistics and an annual recap. Use local history only.
 Streamline Last.fm and Discord. Add global shortcuts, optional paired LAN
 remote control with revocation, player and playlist imports, export copies to
 external devices, file manager integration and Flatpak. Evaluate Flathub.
+
+## 0.23.0 — Interface and theme authoring
+
+Release scope and acceptance checks. The baseline is 0.22.0.
+
+### 1. Navigation and playback
+
+- Use the existing toolbar history on Artist and both the empty and populated
+  Now Playing screens. Keep Back within a multi-step edit. Preserve Escape
+  for the foremost dialog and full screen. Give an empty player a useful
+  library destination. A direct launch needs a valid way home.
+- Make the album and each identified artist below the cover keyboard and
+  pointer links. Reuse the current track destinations lookup, extended to
+  ordered artist identities. It currently resolves only the first artist.
+  Never infer a link by splitting display text. Leave unresolved credits as
+  text. Ignore stale responses on skips, edits and library changes.
+- Test the round trip from a filtered, scrolled album list through playback
+  and an artist page. Restore scroll and focus, keep the queue, position
+  and lyric visibility, and allow automatic track changes without navigation.
+
+### 2. Shared controls and browsing
+
+- Establish restrained primary, secondary and contextual actions, type sizes,
+  focus, disabled, menu, error, pending and undo states in both languages.
+  Keep the title area draggable. Give the two narrow toolbar menus distinct
+  purposes and labels. Let the top bar share the page surface, with enough
+  contrast when content scrolls beneath it. Keep the transport anchored.
+- Home currently stacks navigation, mix tabs and a repeated mix heading.
+  Keep the overview immediately accessible, use one mix selector with a
+  single heading and place Play beside it. In Insights choose the report
+  first, then show only relevant time controls. Avoid repeating the year.
+- Check covers, fallback art, virtual rows, folder trails, album and artist
+  detail, search, palette, saved views and playlists with long names.
+  Distinguish focus, selected, hovered and playing. Use opacity and local
+  transitions without changing row geometry. Keep keyboard and touch access.
+- In Queue, move Stop after this track out of the full-width default action.
+  Show its active state next to the affected item with a direct way to undo.
+  Keep auto-continue discoverable and explain disabled states on demand.
+
+### 3. Editing, transfers and settings
+
+- Separate choosing an edition, matching tracks and reviewing changes in
+  the same editor. Automatically prepare unambiguous matches after explicit
+  lookup. Highlight conflicts and changes, group common album values once,
+  and expose per-track exceptions. Keep a persistent commit action and
+  undo by field. Apply this pattern to credits, artwork, filename extraction,
+  AcoustID, artist profiles and personal fields. Preserve drafts on return.
+- Show unavailable import items first with the filename and optional path.
+  Offer equally weighted choices for playlist export and device copy.
+  Include destination, collisions, progress, cancellation and partial results.
+- On narrow windows use a single section picker in Settings. Split ordinary
+  folder choices from maintenance and restore. Keep device and EQ presets
+  together and reveal analysis detail while running. Show shortcut removal
+  only on assigned rows. Group service actions by connection state, with
+  credentials on demand. Distinguish cancelling a pairing from stopping the
+  remote. Preserve confirmation for pairing, replacement, restore and writes.
+- Keep the lyric editor focused on the current line and preview. Move drift,
+  offsets, import and export into contextual tools. Make the current reading
+  editable from the same place. Show actual type size and spacing values.
+- Recheck first launch, offline, empty, unavailable, error and recovery
+  states, update prompts, mini-player, floating lyrics, presentation, full
+  screen, file opening and mobile remote. Keep short status text only when
+  it changes a decision. Preserve source credits and accessibility labels.
+
+### 4. Theme engine and motion study
+
+- Use one Basis mark for the phone and desktop. Draw it from waves on launch
+  using the active palette. Skip the animation for reduced motion.
+- Prototype one bounded corner effect before expanding the editor. Compare a
+  static baseline, vector contours from a small metaball field and a low-cost
+  fallback. Measure frame time, CPU, memory and audio continuity with lyrics,
+  artwork changes and scrolling. Test at 24 and 12 FPS on WebView2 and
+  WebKitGTK, including Linux. The older notebook targets basic themes. Stop when hidden or paused.
+- The existing display samples peak levels. Measure bass energy separately
+  from the audio tap with the actual sample rate, off the audio callback.
+  Share one bounded stream with the meter. Compare short and rolling energy
+  for transients, gate silence, cap consecutive hits and reset on seek.
+  Start with 45–140 Hz, 40–80 ms attack and 650–1200 ms return. Check sustained
+  bass, kick drums, cymbals, speech, quiet masters, rapid skips and crossfade.
+- Keep scene structure and rendering in Basis. Expose a typed, allowlisted
+  background, corner, palette, spread, response, decay and glow
+  through the registry and resolver. Keep device motion and resource limits
+  authoritative. Test old themes, new exports opened in 0.22, inheritance,
+  duplicate, reset, unknown fields and invalid ranges before fixing the schema.
+  Provide a static base for older readers. No theme scripts or remote assets.
+- Basic mode should offer a palette, visual intensity and a simulated hit.
+  Advanced mode exposes validated parameters, individual reset and search.
+  Preview real text, selection, lyrics and transport at rest and peak.
+  Recreate both presets from the public editor and round-trip through JSON.
+- Light study: warm paper, plum text, raspberry controls and violet, rose
+  and coral pigment. Dark study: green-black canvas, ivory text, lime
+  controls and emerald, chartreuse and honey pigment with a local glow.
+  Keep the player surface distinct. Protect text, artwork and focus from
+  the effect. Reduce it in dense views and keep auxiliary windows static.
+- Ship Paper, Nocturne, Íris and Acid. Defer the pixel landscape and
+  alternate wordmark to a separate theme project.
+
+## 0.24.0 — UX audit and theme selection
+
+Review the 0.23 interface changes before distributing them together.
+Check navigation, playback, settings, editors, and the four built-in
+themes. Prioritize tasks that are difficult to find or finish with a
+keyboard or at a narrow width. Preserve older custom themes.
+
+### Acceptance
+
+Compare before and after at 640 × 560, laptop and desktop sizes, with
+English and pt-BR, keyboard, touch, zoom, reduced motion, high contrast
+and long metadata. Include Paper, Nocturne, Íris, Acid and a custom
+theme from an earlier version. Verify text at 4.5:1, large text and essential
+controls at 3:1 against composited backgrounds at rest and peak. Record
+actual desktop checks separately from mock data and simulated beats.
 
 ## Earlier cycle references
 

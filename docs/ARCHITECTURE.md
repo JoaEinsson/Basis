@@ -186,8 +186,19 @@ Rebuild reads bounded lines, including legacy logs up to 256 MiB.
   and reinserts its FTS/metadata within the same transaction boundary.
 - Results are paginated and DTOs never carry raw artwork.
 - Preserve original metadata display values and use normalized relation tables
-  for structured artists and genres; never split an artist display string into
-  relations by punctuation heuristics. D89 permits only a deterministic,
+  for structured artists and genres. The 0.24 exception treats semicolons
+  within artist fields as list separators. Keep first occurrence order,
+  discard blank and duplicate names and limit expansion to 128 names.
+  Opening older indexes updates affected relations once in a transaction
+  using cached credits.
+- Album projection v2 also considers a single slash in an unstructured
+  M4A artist field. A matching album artist or unambiguous independent
+  credit in the same folder, album and year must confirm the first name.
+  Compilations and conflicts retain their original credits. Projection
+  updates artist relations and album keys together, including when evidence
+  disappears. The UI shows confirmed pairs with a semicolon. The index
+  retains the source string for metadata editing and lyric identity.
+  D89 permits only a deterministic,
   identity-only featured-suffix fallback for corroborated album grouping; it
   never changes the stored track credit or its artist relations.
 - Albums/artists may be derived tables or aggregate queries. Album identity and
@@ -358,7 +369,7 @@ Layout components own region existence, placement, content order, pane behavior,
 responsive recomposition, entity structure, and state transitions. They contain
 no concrete color, font, radius, border, shadow, blur, glow, density, artwork,
 selection, lyric, progress, or motion values. They also contain no conditionals
-for Paper, Nocturne, or Chromatic.
+for individual themes.
 
 The Theme Engine owns those visual values through the canonical registry and
 the single `--mv-*` conversion boundary. Components select semantic roles such
@@ -398,13 +409,43 @@ theme to `--mv-*` variables; components never interpret theme JSON. Future field
 and tokens remain preserved in the source document but are not applied when
 unknown.
 
-The three built-in definitions use the same exportable schema:
-`builtin:paper`, `builtin:nocturne`, and `builtin:chromatic`. Chromatic extracts
-color from an already sanitized, small thumbnail; it changes only accent/ambient
-values, with deterministic fallback and corrected contrast.
+The four built-in themes use the same exportable schema. The permanent
+bases are `builtin:paper` and `builtin:nocturne`. Íris derives from Paper
+and Acid derives from Nocturne. A saved Chromatic selection resolves to
+Nocturne in memory. When loading a custom theme with that legacy base,
+Basis preserves the different glow and motion defaults, explicit tokens
+and artwork behavior. Saving or exporting uses the current base ID.
+
+Acid retains the internal ID `builtin:lume` for saved selections.
+Duplicating these presets preserves their overrides. Built-in exports get
+a custom UUID and a permanent base. The registry validates the scene
+(`none`, `ink`), corner, pigments, spread, response, viscosity, decay,
+and glow. Only Basis draws the SVG paths. Theme files
+cannot supply paths, executable rendering code or external resources.
+The editor applies draft tokens temporarily while Appearance is visible.
+Leaving the section restores the selected theme and keeps the draft in
+memory. Selecting a theme reuses the loaded catalog.
+The shell draws four concentric waves once per launch. Each semicircle
+interpolates into a ribbon before the original BasisMark takes over.
+The 1.35-second overlay uses the active accent, skips reduced motion and
+dismisses on input. It runs independently of playback.
+
+Ink compares the rise of sub-bass and bass against a moving average and
+recent peak, allowing a stronger attack through a 140 ms cooldown.
+Small impulses displace spring nodes. Medium and strong ones also eject
+drops. Viscosity changes drag, spread and the time to break away. A bounded
+scalar field combines the body, ligaments and up to 38 drops. Marching
+squares traces four SVG contours and the outer one also drives the glow.
+The editor reuses the renderer with three synthetic strengths and a
+sample of the selected row, lyric colors and player surface. The global
+toolbar shares the canvas across themes. The old titlebar color remains
+readable in theme JSON. A small CSS wave marks the current track and
+stops on pause or reduced motion without reading the audio tap. The tap
+itself supports 12, 15, 24 and 30 FPS caps and accounts for time spent
+reading and drawing a frame before scheduling the next read.
 
 Custom inheritance, accepted color syntax, runtime-only contrast correction,
-light/dark system selections, import collisions, token bounds, and Chromatic
+light/dark system selections, import collisions, token bounds, and artwork accent
 extraction follow D46–D53.
 
 Legacy sidebar-named tokens remain parseable to preserve the versioned theme
@@ -527,6 +568,13 @@ Waveform extraction runs on a serialized blocking worker after a short dwell
 on the current track. The app cache holds 512 amplitude bytes per file stamp.
 Decode failure leaves the normal timeline usable. A live envelope uses the
 Voxio tap with one outstanding read at a time, capped at 15, 24 or 30 FPS.
+The meter and background share each frame. Outside the audio callback, a
+Hann window and a 4096-point FFT on up to 4096 frames yield energy in six
+bands separated at 45, 140, 400, 2000 and 6000 Hz. The output includes
+peak samples, RMS, stereo width and spectral centroid. The scene compares
+low-frequency attacks to recent energy and smooths the release on the
+display clock. No spectra or PCM are written to disk. Motion stops when
+paused, hidden or disabled. Auxiliary displays do not consume the tap.
 Artwork colors come from a small thumbnail sample with a 96-entry memory
 cache. Presentation settings use device-local WebView storage.
 
@@ -765,8 +813,11 @@ It never follows remote URLs. A 64 MiB budget accounts for serialized items
 plus 128 bytes per entry, including repetitions across Apple playlists.
 This bounds preview expansion separately from the portable file size check.
 The one-use token binds the selection to the active root and library ID.
-Confirming creates an independent static playlist. Smart playlist export
+The preview reports up to six unavailable examples per selection. The
+client shows filenames first and lets the user expand a path. Confirming
+creates an independent static playlist. Smart playlist export
 uses the same validated filter and order as playback to read paths directly.
+Copy status includes the selected destination and completed item count.
 Device export stages new files outside the library, copies each distinct
 path once and writes repeated references into a relative M3U8. Cancellation
 discards the staging folder. M3U8 export refuses to flatten CUE chapters.

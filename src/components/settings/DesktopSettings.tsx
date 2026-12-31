@@ -218,17 +218,19 @@ export function DesktopSettings() {
                 );
               }}
             />
-            <Button
-              title={tr("Clear shortcut")}
-              aria-label={message(
-                "Clear {0} shortcut",
-                SHORTCUT_LABELS[b.action],
-              )}
-              disabled={desktop.busy || !b.chord}
-              onClick={() => bind(b.action, "")}
-            >
-              <X aria-hidden="true" size={15} />
-            </Button>
+            {b.chord && (
+              <Button
+                title={tr("Clear shortcut")}
+                aria-label={message(
+                  "Clear {0} shortcut",
+                  SHORTCUT_LABELS[b.action],
+                )}
+                disabled={desktop.busy}
+                onClick={() => bind(b.action, "")}
+              >
+                <X aria-hidden="true" size={15} />
+              </Button>
+            )}
           </div>
         ))}
       </div>

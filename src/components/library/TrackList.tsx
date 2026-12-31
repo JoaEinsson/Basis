@@ -1,9 +1,9 @@
-import { message } from "../../lib/i18n";
+import { message, tr } from "../../lib/i18n";
 import { useCustomFields } from "../shell/LibraryContext";
 import { customLabel, columnText } from "../../lib/customFields";
-import { tr } from "../../lib/i18n";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AudioLines, MoreHorizontal } from "lucide-react";
+import { PlayingWave } from "../player/PlayingWave";
+import { MoreHorizontal } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { QueryField, TrackDto, ViewDensity } from "../../lib/types";
 import { useTheme } from "../../theme/ThemeProvider";
@@ -26,6 +26,7 @@ type TrackListProps = {
   onAddToQueue?: (track: TrackDto) => void;
   onAddToPlaylist?: (track: TrackDto) => void;
   onFavorite?: (track: TrackDto, value: boolean) => void;
+  playing?: boolean;
   playingTrackId?: string | null;
 };
 
@@ -44,6 +45,7 @@ export function TrackList({
   onAddToPlaylist,
   onFavorite,
   playingTrackId,
+  playing = false,
 }: TrackListProps) {
   const { tokens } = useTheme();
   const defs = useCustomFields();
@@ -85,6 +87,60 @@ export function TrackList({
     overscan: 8,
   });
   const selected = new Set(selectedIds);
+  function navigateTrack(
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    index: number,
+    virtualIndex: number,
+  ) {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    let next = index;
+    switch (event.key) {
+      case "ArrowUp":
+        next--;
+        break;
+      case "ArrowDown":
+        next++;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = tracks.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    if (next < 0 || next >= tracks.length || next === index) return;
+    const step = next > index ? 1 : -1;
+    let target = next;
+    if (discRows) {
+      if (event.key === "Home") target = 1;
+      else if (event.key === "End") target = discRows.length - 1;
+      else {
+        target = virtualIndex + step;
+        if (discRows[target] < 0) target += step;
+      }
+    }
+    if (event.shiftKey && onSelectionChange) {
+      selectionAnchorRef.current ??= index;
+      toggleSelection(next, tracks[next].id, false, true);
+    }
+    const source = event.currentTarget;
+    virtualizer.scrollToIndex(target, { align: "auto" });
+    requestAnimationFrame(() => {
+      if (
+        document.activeElement !== source &&
+        document.activeElement !== document.body
+      )
+        return;
+      const button = scrollRef.current?.querySelector<HTMLButtonElement>(
+        `[data-track-index="${next}"]`,
+      );
+      if (button?.dataset.trackId === tracks[next].id)
+        button.focus({ preventScroll: true });
+    });
+  }
 
   function toggleSelection(
     index: number,
@@ -168,7 +224,10 @@ export function TrackList({
               track.lastRecent != null &&
               new Date(track.lastRecent).toLocaleString(),
             visibleFields.includes("playCount") &&
-              `${track.playCount} ${track.playCount === 1 ? "play" : "plays"}`,
+              message(
+                track.playCount === 1 ? "{0} play" : "{0} plays",
+                track.playCount,
+              ),
           ]
             .filter(Boolean)
             .join(" · ");
@@ -206,6 +265,11 @@ export function TrackList({
             >
               <button
                 className="track-row-main"
+                data-track-index={index}
+                data-track-id={track.id}
+                onKeyDown={(event) =>
+                  navigateTrack(event, index, virtualRow.index)
+                }
                 style={
                   custom.length
                     ? {
@@ -244,7 +308,7 @@ export function TrackList({
               >
                 <span className="track-index">
                   {isPlaying ? (
-                    <AudioLines aria-label={tr("Now playing")} size={16} />
+                    <PlayingWave active={playing} />
                   ) : albumArtist === undefined &&
                     density !== "compact" &&
                     track.artworkKey ? (
@@ -261,7 +325,10 @@ export function TrackList({
                   )}
                 </span>
                 <span className="track-primary">
-                  <span className="entity-title">
+                  <span
+                    className="entity-title"
+                    title={displayTrackTitle(track.title, track.relPath)}
+                  >
                     {displayTrackTitle(track.title, track.relPath)}
                   </span>
                   {subtitle && (
@@ -272,7 +339,10 @@ export function TrackList({
                 </span>
                 {albumArtist === undefined &&
                   visibleFields.includes("album") && (
-                    <span className="track-album">
+                    <span
+                      className="track-album"
+                      title={track.album ?? undefined}
+                    >
                       {track.album ?? tr("Unknown album")}
                     </span>
                   )}

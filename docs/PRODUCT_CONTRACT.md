@@ -52,7 +52,13 @@ here before implementation; listing it in the roadmap does not silently change i
   stay intact. Imported artwork is decoded and re-encoded before storage.
 - Preserve original track credits. Album grouping prefers album-artist metadata;
   the narrow, corroborated featured-credit normalization in D89 changes identity
-  projection only. Do not split arbitrary `/` or `&` credits or merge ambiguous releases.
+  projection only. Since 0.24, an explicit semicolon within a track artist
+  field also separates artist relations in credit order. For M4A only,
+  interpret a slash between two names as a separator when the album confirms
+  the first name. Prefer an explicit album artist, otherwise require
+  independent, consistent credit in the same folder, album and year.
+  Keep original credits for editing and recording identity. Never guess on
+  compilations, conflicting credits, arbitrary slashes, commas or `&`.
 - Use one Query/View Engine with parameterized SQL and field/operator allowlists.
   Centralize typed commands/events. Paginate/virtualize large collections and
   keep scanning off the UI thread; one corrupt file must not abort the library.
@@ -91,6 +97,15 @@ here before implementation; listing it in the roadmap does not silently change i
 - Layout owns structure and transitions. The Theme Engine owns all visual
   treatment through semantic tokens, including motion. Themes are sparse,
   non-executable JSON, with no CSS/JS/HTML or remote URLs.
+- Optional scenes use built-in renderers with bounded theme parameters.
+  Rich themes can target more capable hardware on both desktop platforms.
+  Keep basic themes free of scene work. Respect reduced motion, visibility
+  and playback state. Startup branding never delays interaction or audio.
+- From 0.24, ship only Paper, Nocturne, Íris and Acid. Retire Chromatic
+  from the catalog. Resolve its saved slot to Nocturne without rewriting
+  the workspace. Preserve explicit overrides and artwork behavior when
+  reading custom themes based on the retired ID. Keep experimental presets
+  and their dedicated renderers outside the release.
 - Keep Paper, Nocturne, and custom themes independent. Preserve accessible
   effective contrast, keyboard operation, reduced-motion behavior, and responsive
   recomposition. Expressive animation must not block actions or audio, animate

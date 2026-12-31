@@ -42,7 +42,7 @@ export const commands = {
 	listeningLrc: (contents: string | null, portuguese: boolean) => typedError<string | null, string>(__TAURI_INVOKE("listening_lrc", { contents, portuguese })),
 	listeningParse: (text: string) => typedError<LyricsLine_Serialize[], string>(__TAURI_INVOKE("listening_parse", { text })),
 	listeningLoop: (queueId: string, range: [number, number] | null) => typedError<null, string>(__TAURI_INVOKE("listening_loop", { queueId, range })),
-	listeningLevels: () => typedError<(number | null)[], string>(__TAURI_INVOKE("listening_levels")),
+	listeningLevels: () => typedError<AudioFrame, string>(__TAURI_INVOKE("listening_levels")),
 	listeningWaveform: (trackId: string) => typedError<number[], string>(__TAURI_INVOKE("listening_waveform", { trackId })),
 	listeningDisplay: (floating: boolean, action: DisplayAction, top: boolean) => typedError<boolean, string>(__TAURI_INVOKE("listening_display", { floating, action, top })),
 	desktopState: () => typedError<DesktopState, string>(__TAURI_INVOKE("desktop_state")),
@@ -175,6 +175,7 @@ export const commands = {
 	total: number,
 	done: number,
 	running: boolean,
+	destination: string,
 	folder: string | null,
 	error: string | null,
 } | null, string>(__TAURI_INVOKE("playlist_copy", { id, action, portuguese })),
@@ -301,6 +302,14 @@ export type ArtistProfile = {
 
 export type ArtistSource = { source: "wikipedia"; language: WikiLanguage; page: number } | { source: "commons"; page: number } | { source: "license"; code: string };
 
+export type AudioFrame = {
+	peaks: (number | null)[],
+	rms: number | null,
+	width: number | null,
+	centroidHz: number | null,
+	bands: [(number | null), (number | null), (number | null), (number | null), (number | null), (number | null)],
+};
+
 export type BackupPreview = {
 	token: string,
 	path: string,
@@ -337,6 +346,7 @@ export type CopyStatus = {
 	total: number,
 	done: number,
 	running: boolean,
+	destination: string,
 	folder: string | null,
 	error: string | null,
 };
@@ -534,6 +544,7 @@ export type ImportOption = {
 	name: string,
 	matched: number,
 	skipped: number,
+	unavailable: string[],
 	sample: string[],
 };
 
@@ -1288,6 +1299,7 @@ export type TrackCredit = {
 export type TrackDestinations = {
 	albumKey: string | null,
 	artistKey: string | null,
+	artists: ([string, string])[],
 	folder: string,
 };
 

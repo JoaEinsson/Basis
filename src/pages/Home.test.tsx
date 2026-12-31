@@ -80,14 +80,18 @@ describe("Home", () => {
     getDiscovery
       .mockRejectedValueOnce("drive unavailable")
       .mockResolvedValue({ albums: [], tracks: [] });
-    fireEvent.click(screen.getByRole("button", { name: "Around this time" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Discover" }), {
+      target: { value: "season" },
+    });
     expect(await screen.findByText("Could not load this mix")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(
       await screen.findByText("No plays in this month of past years."),
     ).toBeVisible();
     expect(getDiscovery).toHaveBeenLastCalledWith("season");
-    fireEvent.click(screen.getByRole("button", { name: "B-sides" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Discover" }), {
+      target: { value: "bSide" },
+    });
     expect(
       await screen.findByText("No deep cuts from your favorite artists yet."),
     ).toBeVisible();

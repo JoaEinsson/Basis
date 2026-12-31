@@ -1,6 +1,6 @@
 [package]
 name = "basis"
-version = "0.22.0"
+version = "0.24.0"
 description = "A local-first, data-driven music player"
 authors = ["JoaEinsson"]
 license = "Apache-2.0"
@@ -60,6 +60,7 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 tempfile = "3.27"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
+rustfft = "6.4"
 voxio = { path = "vendor/voxio", features = ["waveform", "analysis"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

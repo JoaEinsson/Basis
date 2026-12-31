@@ -39,6 +39,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/tauri", () => ({
+  trackDestinations: async () => ({
+    artists: [
+      ["Artist", "abc"],
+      ["Guest", "ghi"],
+    ],
+    albumKey: "def",
+  }),
   listening: mocks.listening,
   resolveLyrics: mocks.resolveLyrics,
   chooseLyricsCandidate: mocks.chooseLyricsCandidate,
@@ -76,7 +83,7 @@ describe("Now Playing lyrics", () => {
     vi.clearAllMocks();
     useOptions.setState(defaults);
     document.documentElement.dataset.visualFixture = "test";
-    mocks.listening.levels.mockResolvedValue([0.25, 0.5]);
+    mocks.listening.levels.mockResolvedValue({ peaks: [0.25, 0.5] });
     mocks.listening.notes.mockResolvedValue({
       notes: { revision: null, translation: null, edited: null, bookmarks: [] },
       lines: [],
@@ -109,6 +116,25 @@ describe("Now Playing lyrics", () => {
       cacheBytesLimit: 8 * 1024 * 1024,
     });
     mocks.prefetchLyrics.mockResolvedValue(false);
+  });
+
+  it("links indexed artists and album without losing credit separators or adding a Back button", async () => {
+    const current = snapshot();
+    current.currentTrack!.track.artist = "Artist feat. Guest";
+    current.currentTrack!.track.artists = ["Artist", "Guest"];
+    renderNowPlaying({ initialSnapshot: current });
+    const first = await screen.findByRole("link", { name: "Artist" });
+    expect(first).toHaveAttribute("href", "/artists/abc");
+    expect(first.parentElement).toHaveTextContent("Artist feat. Guest");
+    expect(screen.getByRole("link", { name: "Guest" })).toHaveAttribute(
+      "href",
+      "/artists/ghi",
+    );
+    expect(screen.getByRole("link", { name: "Album" })).toHaveAttribute(
+      "href",
+      "/albums/def",
+    );
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   });
 
   it("highlights real word boundaries, matches translations, and seeks with the offset", async () => {
@@ -204,6 +230,22 @@ describe("Now Playing lyrics", () => {
       "aria-current",
       "true",
     );
+  });
+
+  it("keeps the options header while replacing just the active panel", async () => {
+    renderNowPlaying();
+    await screen.findByText("First line");
+    fireEvent.click(screen.getByLabelText("Now Playing options"));
+    const tabs = screen.getByRole("tablist");
+    const first = screen.getByRole("tabpanel", { name: "View" });
+    fireEvent.click(screen.getByRole("tab", { name: "Lyrics" }));
+    expect(first).not.toBeInTheDocument();
+    const lyrics = screen.getByRole("tab", { name: "Lyrics" });
+    fireEvent.keyDown(lyrics, { key: "ArrowRight" });
+    expect(screen.getByRole("tablist")).toBe(tabs);
+    expect(screen.getByRole("tab", { name: "Tools" })).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: "Tools" })).toBeVisible();
+    expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
   });
 
   it("switches layout, validates the loop and binds it to the queue entry", async () => {
@@ -314,6 +356,7 @@ describe("Now Playing lyrics", () => {
     fireEvent.click(screen.getByText("Save lyrics"));
     expect(await screen.findByRole("alert")).toHaveTextContent("line 2");
     expect(mocks.listening.parse).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Timing and files"));
     fireEvent.click(screen.getByText("Import timed text"));
     await waitFor(() => expect(draft).toHaveValue("[00:03.000]Local text"));
     fireEvent.click(screen.getByLabelText("Undo timing change"));

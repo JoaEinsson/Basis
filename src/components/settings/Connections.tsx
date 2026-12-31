@@ -24,7 +24,11 @@ const names: Record<Service, string> = {
   listenBrainz: "ListenBrainz",
   discord: "Discord",
 };
-export function Connections() {
+export type ExclusionDraft = { artists?: string; folders?: string };
+export function Connections({
+  draft,
+  onDraft,
+}: { draft?: ExclusionDraft; onDraft?: (next: ExclusionDraft) => void } = {}) {
   const [status, set] = useState<IntegrationStatus>();
   const [error, setError] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
@@ -37,7 +41,7 @@ export function Connections() {
         if (alive) set(s);
       })
       .catch((e) => {
-        if (alive) setError(e.message);
+        if (alive) setError(tr(e instanceof Error ? e.message : String(e)));
       });
     return () => {
       alive = false;
@@ -85,151 +89,162 @@ export function Connections() {
             {tr("Private listening")}
           </Toggle>
           <div>
-            {(Object.keys(names) as Service[]).map((s) => (
-              <div key={s} className="connection">
-                <div className="metadata-tools">
-                  <strong>{names[s]}</strong>
-                  {status[s] ? (
-                    <>
-                      {s !== "discord" && (
+            {(Object.keys(names) as Service[])
+              .sort((a, b) => Number(!!status[b]) - Number(!!status[a]))
+              .map((s) => (
+                <div
+                  key={s}
+                  className="connection"
+                  data-connected={!!status[s] || undefined}
+                >
+                  <div className="metadata-tools">
+                    <strong>{names[s]}</strong>
+                    {status[s] ? (
+                      <>
+                        {s !== "discord" && (
+                          <Button
+                            variant="text"
+                            disabled={busy}
+                            onClick={() =>
+                              void act({ action: "profile", service: s })
+                            }
+                          >
+                            {status[s]}
+                          </Button>
+                        )}
+                        <Button
+                          disabled={busy}
+                          onClick={() =>
+                            void act({ action: "disconnect", service: s })
+                          }
+                        >
+                          {tr("Disconnect")}
+                        </Button>
+                      </>
+                    ) : s === "lastFm" && status.authorizing ? (
+                      <>
+                        <Button
+                          disabled={busy}
+                          onClick={() => void act({ action: "finish" })}
+                        >
+                          {tr("Finish authorization")}
+                        </Button>
                         <Button
                           variant="text"
                           disabled={busy}
-                          onClick={() =>
-                            void act({ action: "profile", service: s })
-                          }
+                          onClick={() => void act({ action: "reopen" })}
                         >
-                          {status[s]}
+                          <ExternalLink size={15} aria-hidden />
+                          {tr("Reopen browser")}
+                        </Button>
+                        <Button
+                          disabled={busy}
+                          onClick={() => void act({ action: "cancel" })}
+                        >
+                          {tr("Cancel")}
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        disabled={busy}
+                        onClick={() => choose(service === s ? undefined : s)}
+                      >
+                        {service !== s && <Plug size={16} aria-hidden />}
+                        {service === s ? tr("Cancel") : tr("Connect")}
+                      </Button>
+                    )}
+                  </div>
+                  {service === s && (
+                    <form
+                      autoComplete="off"
+                      className="metadata-tools"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const data = new FormData(e.currentTarget);
+                        const field = (k: string) =>
+                          String(data.get(k) ?? "").trim();
+                        void act(
+                          s === "lastFm"
+                            ? {
+                                action: "begin",
+                                key: field("key"),
+                                secret: field("secret"),
+                              }
+                            : s === "listenBrainz"
+                              ? {
+                                  action: "listenBrainz",
+                                  token: field("token"),
+                                }
+                              : {
+                                  action: "discord",
+                                  application: field("application"),
+                                },
+                        );
+                        e.currentTarget.reset();
+                      }}
+                    >
+                      {s === "lastFm" ? (
+                        <>
+                          <label>
+                            {tr("API key")}
+                            <TextInput
+                              name="key"
+                              required
+                              maxLength={32}
+                              type="password"
+                            />
+                          </label>
+                          <label>
+                            {tr("Shared secret")}
+                            <TextInput
+                              name="secret"
+                              required
+                              maxLength={32}
+                              type="password"
+                            />
+                          </label>
+                        </>
+                      ) : s === "listenBrainz" ? (
+                        <label>
+                          {tr("User token")}
+                          <TextInput
+                            type="password"
+                            name="token"
+                            required
+                            maxLength={128}
+                          />
+                        </label>
+                      ) : (
+                        <label>
+                          {tr("Application ID")}
+                          <TextInput
+                            inputMode="numeric"
+                            name="application"
+                            required
+                            maxLength={21}
+                          />
+                        </label>
+                      )}
+                      {s === "lastFm" && (
+                        <Button
+                          type="button"
+                          variant="text"
+                          disabled={busy}
+                          onClick={() => void act({ action: "createKey" })}
+                        >
+                          <ExternalLink size={15} aria-hidden />
+                          {tr("Get API key")}
                         </Button>
                       )}
-                      <Button
-                        disabled={busy}
-                        onClick={() =>
-                          void act({ action: "disconnect", service: s })
-                        }
-                      >
-                        {tr("Disconnect")}
+                      <Button type="submit" variant="primary" disabled={busy}>
+                        {s === "lastFm"
+                          ? tr("Authorize in browser")
+                          : tr("Save")}
                       </Button>
-                    </>
-                  ) : s === "lastFm" && status.authorizing ? (
-                    <>
-                      <Button
-                        disabled={busy}
-                        onClick={() => void act({ action: "finish" })}
-                      >
-                        {tr("Finish authorization")}
-                      </Button>
-                      <Button
-                        variant="text"
-                        disabled={busy}
-                        onClick={() => void act({ action: "reopen" })}
-                      >
-                        <ExternalLink size={15} aria-hidden />
-                        {tr("Reopen browser")}
-                      </Button>
-                      <Button
-                        disabled={busy}
-                        onClick={() => void act({ action: "cancel" })}
-                      >
-                        {tr("Cancel")}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      disabled={busy}
-                      onClick={() => choose(service === s ? undefined : s)}
-                    >
-                      {service !== s && <Plug size={16} aria-hidden />}
-                      {service === s ? tr("Cancel") : tr("Connect")}
-                    </Button>
+                    </form>
                   )}
                 </div>
-                {service === s && (
-                  <form
-                    autoComplete="off"
-                    className="metadata-tools"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const data = new FormData(e.currentTarget);
-                      const field = (k: string) =>
-                        String(data.get(k) ?? "").trim();
-                      void act(
-                        s === "lastFm"
-                          ? {
-                              action: "begin",
-                              key: field("key"),
-                              secret: field("secret"),
-                            }
-                          : s === "listenBrainz"
-                            ? { action: "listenBrainz", token: field("token") }
-                            : {
-                                action: "discord",
-                                application: field("application"),
-                              },
-                      );
-                      e.currentTarget.reset();
-                    }}
-                  >
-                    {s === "lastFm" ? (
-                      <>
-                        <label>
-                          {tr("API key")}
-                          <TextInput
-                            name="key"
-                            required
-                            maxLength={32}
-                            type="password"
-                          />
-                        </label>
-                        <label>
-                          {tr("Shared secret")}
-                          <TextInput
-                            name="secret"
-                            required
-                            maxLength={32}
-                            type="password"
-                          />
-                        </label>
-                      </>
-                    ) : s === "listenBrainz" ? (
-                      <label>
-                        {tr("User token")}
-                        <TextInput
-                          type="password"
-                          name="token"
-                          required
-                          maxLength={128}
-                        />
-                      </label>
-                    ) : (
-                      <label>
-                        {tr("Application ID")}
-                        <TextInput
-                          inputMode="numeric"
-                          name="application"
-                          required
-                          maxLength={21}
-                        />
-                      </label>
-                    )}
-                    {s === "lastFm" && (
-                      <Button
-                        type="button"
-                        variant="text"
-                        disabled={busy}
-                        onClick={() => void act({ action: "createKey" })}
-                      >
-                        <ExternalLink size={15} aria-hidden />
-                        {tr("Get API key")}
-                      </Button>
-                    )}
-                    <Button type="submit" variant="primary" disabled={busy}>
-                      {s === "lastFm" ? tr("Authorize in browser") : tr("Save")}
-                    </Button>
-                  </form>
-                )}
-              </div>
-            ))}
+              ))}
             <AcoustSettings />
             <PhoneRemote />
           </div>
@@ -293,14 +308,26 @@ export function Connections() {
                   {tr("Artists · one per line")}
                   <TextArea
                     name="artists"
-                    defaultValue={status.sharing.excludedArtists.join("\n")}
+                    defaultValue={
+                      draft?.artists ??
+                      status.sharing.excludedArtists.join("\n")
+                    }
+                    onChange={(e) =>
+                      onDraft?.({ ...draft, artists: e.currentTarget.value })
+                    }
                   />
                 </label>
                 <label>
                   {tr("Library folders · one per line")}
                   <TextArea
                     name="folders"
-                    defaultValue={status.sharing.excludedFolders.join("\n")}
+                    defaultValue={
+                      draft?.folders ??
+                      status.sharing.excludedFolders.join("\n")
+                    }
+                    onChange={(e) =>
+                      onDraft?.({ ...draft, folders: e.currentTarget.value })
+                    }
                   />
                 </label>
               </div>
@@ -310,9 +337,11 @@ export function Connections() {
             </form>
           </details>
           <div className="metadata-tools pending-controls">
-            <span>
-              {status.pending} {tr("pending")}
-            </span>
+            {status.pending > 0 && (
+              <span>
+                {status.pending} {tr("pending")}
+              </span>
+            )}
             <Button
               variant="text"
               disabled={busy}

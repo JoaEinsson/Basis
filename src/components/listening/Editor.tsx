@@ -1,4 +1,4 @@
-import { tr } from "../../lib/i18n";
+import { message, tr } from "../../lib/i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   X,
@@ -152,6 +152,15 @@ export function Editor({
     };
   });
   const [draft, setDraft] = useState(base.text);
+  const [caret, setCaret] = useState(0);
+  const start = caret === 0 ? 0 : draft.lastIndexOf("\n", caret - 1) + 1;
+  const end = draft.indexOf("\n", start);
+  const line = draft
+    .slice(start, end < 0 ? undefined : end)
+    .replace(/^(?:\[\d+:\d+(?:\.\d+)?\])+/, "")
+    .replace(/<\d+:\d+(?:\.\d+)?>/g, "")
+    .trim();
+  const lineNumber = draft.slice(0, start).split("\n").length;
   const stale = base.revision !== sheet.data?.notes.revision;
   const dirty = draft !== base.original;
   const [restore, setRestore] = useState(false);
@@ -183,6 +192,7 @@ export function Editor({
       setRedo(redo.slice(0, -1));
       setUndo([...undo, current]);
     }
+    setCaret(step.caret);
     setDraft(step.text);
     setError("");
     setDiscard(false);
@@ -203,6 +213,7 @@ export function Editor({
     const before = snapshotDraft();
     setUndo((prev) => [...prev.slice(-7), before]);
     setRedo([]);
+    setCaret(0);
     setDraft(text);
     setError("");
   }
@@ -227,6 +238,7 @@ export function Editor({
       return;
     }
     replace(next.text);
+    setCaret(next.caret);
     requestAnimationFrame(() => {
       if (!area.isConnected) return;
       area.focus();
@@ -279,6 +291,7 @@ export function Editor({
     <Dialog
       ariaLabel={title}
       className="stage-dialog sync-editor"
+      step={restore ? "restore" : discard ? "discard" : "edit"}
       onClose={cancel}
       origin="center"
       initialFocusRef={input}
@@ -302,28 +315,36 @@ export function Editor({
         </IconButton>
         <EditorClock />
       </div>
-      <TextArea
-        ref={input}
-        aria-label={tr("Timed lyrics")}
-        spellCheck={false}
-        wrap="soft"
-        maxLength={1048576}
-        value={draft}
-        disabled={busy}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setRedo([]);
-          setUndo([]);
-          setDiscard(false);
-          setError("");
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            mark(e.shiftKey);
-          }
-        }}
-      />
+      <div className="sync-focus">
+        <div className="sync-line">
+          <small>{message("Line {0}", lineNumber)}</small>
+          <strong title={line}>{line}</strong>
+        </div>
+        <TextArea
+          ref={input}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          aria-label={tr("Timed lyrics")}
+          spellCheck={false}
+          wrap="soft"
+          maxLength={1048576}
+          value={draft}
+          disabled={busy}
+          onChange={(e) => {
+            setCaret(e.target.selectionStart);
+            setDraft(e.target.value);
+            setRedo([]);
+            setUndo([]);
+            setDiscard(false);
+            setError("");
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              mark(e.shiftKey);
+            }
+          }}
+        />
+      </div>
       <div className="stage-row">
         <Button onClick={() => mark()} disabled={busy}>
           <Timer size={16} /> {tr("Stamp line")} <kbd>Ctrl ↵</kbd>
@@ -351,86 +372,91 @@ export function Editor({
         >
           <Redo2 size={16} />
         </IconButton>
-        <Button
-          className="editor-import editor-file"
-          aria-label={tr("Import timed text")}
-          title={tr("Import timed text")}
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              const file = await listening.lrc();
-              if (file !== null)
-                replace(renderLrc(await listening.parse(file)));
-            })
-          }
-        >
-          <FileUp size={16} />
-          <span>{tr("Import timed text")}</span>
-        </Button>
-        <Button
-          className="editor-file"
-          aria-label={tr("Export LRC")}
-          title={tr("Export LRC")}
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              await listening.lrc(renderLrc(await parsed(), offset));
-            })
-          }
-        >
-          <Download size={16} />
-          <span>{tr("Export LRC")}</span>
-        </Button>
       </div>
-      <div className="stage-row">
-        <label>
-          {tr("Shift (ms)")}
-          <TextInput
-            type="number"
-            value={delay}
-            step={50}
-            onChange={(e) => setDelay(Number(e.target.value))}
-          />
-        </label>
-        <label>
-          {tr("End drift (ms)")}
-          <TextInput
-            type="number"
-            value={drift}
-            step={50}
-            onChange={(e) => setDrift(Number(e.target.value))}
-          />
-        </label>
-        <Button
-          disabled={busy || (!drift && !delay)}
-          onClick={() =>
-            void run(async () => {
-              const rows = await parsed();
-              const span = rows.at(-1)!.timestampMs - rows[0].timestampMs;
-              if (
-                !Number.isFinite(delay + drift) ||
-                rows[0].timestampMs + delay < 0 ||
-                Math.abs(delay) > 3600000 ||
-                Math.abs(drift) > 3600000 ||
-                (drift && (!span || span + drift <= 0))
-              )
-                throw new Error(tr("Check the timing range."));
-              replace(renderLrc(rows, delay, drift));
-              setDelay(0);
-              setDrift(0);
-            })
-          }
-        >
-          {tr("Apply timing")}
-        </Button>
-      </div>
+      <details className="editor-utilities">
+        <summary>{tr("Timing and files")}</summary>
+        <div className="stage-row">
+          <Button
+            className="editor-import editor-file"
+            aria-label={tr("Import timed text")}
+            title={tr("Import timed text")}
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const file = await listening.lrc();
+                if (file !== null)
+                  replace(renderLrc(await listening.parse(file)));
+              })
+            }
+          >
+            <FileUp size={16} />
+            <span>{tr("Import timed text")}</span>
+          </Button>
+          <Button
+            className="editor-file"
+            aria-label={tr("Export LRC")}
+            title={tr("Export LRC")}
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await listening.lrc(renderLrc(await parsed(), offset));
+              })
+            }
+          >
+            <Download size={16} />
+            <span>{tr("Export LRC")}</span>
+          </Button>
+        </div>
+        <div className="stage-row">
+          <label>
+            {tr("Shift (ms)")}
+            <TextInput
+              type="number"
+              value={delay}
+              step={50}
+              onChange={(e) => setDelay(Number(e.target.value))}
+            />
+          </label>
+          <label>
+            {tr("End drift (ms)")}
+            <TextInput
+              type="number"
+              value={drift}
+              step={50}
+              onChange={(e) => setDrift(Number(e.target.value))}
+            />
+          </label>
+          <Button
+            disabled={busy || (!drift && !delay)}
+            onClick={() =>
+              void run(async () => {
+                const rows = await parsed();
+                const span = rows.at(-1)!.timestampMs - rows[0].timestampMs;
+                if (
+                  !Number.isFinite(delay + drift) ||
+                  rows[0].timestampMs + delay < 0 ||
+                  Math.abs(delay) > 3600000 ||
+                  Math.abs(drift) > 3600000 ||
+                  (drift && (!span || span + drift <= 0))
+                )
+                  throw new Error(tr("Check the timing range."));
+                replace(renderLrc(rows, delay, drift));
+                setDelay(0);
+                setDrift(0);
+              })
+            }
+          >
+            {tr("Apply timing")}
+          </Button>
+        </div>
+      </details>
       {stale && (
         <p role="alert">
           {tr("Lyrics changed. Export your draft or discard it to reload.")}
         </p>
       )}
       {(error || sheet.error) && <p role="alert">{error || sheet.error}</p>}
-      <div className="stage-row stage-end">
+      <div data-dialog-content className="stage-row stage-end">
         {restore ? (
           <>
             <Button disabled={busy} onClick={() => setRestore(false)}>

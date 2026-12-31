@@ -69,11 +69,15 @@ it("shows one settings section at a time and preserves the appearance draft", ()
   });
   select("Lyrics");
   expect(screen.getByText("Lyrics preference")).toBeVisible();
-  expect(screen.getByText("Version")).not.toBeVisible();
+  expect(screen.queryByText("Version")).not.toBeInTheDocument();
   select("Updates");
   expect(screen.getByText("Lyrics preference")).not.toBeVisible();
   expect(screen.getByText("Version")).toBeVisible();
-  select("Appearance");
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "Settings sections" }),
+    { target: { value: "Appearance" } },
+  );
+  expect(screen.queryByText("Version")).not.toBeInTheDocument();
   expect(screen.getByDisplayValue("Edited")).toBeVisible();
   expect(screen.getByRole("button", { name: "Appearance" })).toHaveAttribute(
     "aria-current",

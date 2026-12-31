@@ -8,6 +8,43 @@ pub(in crate::commands::playlists) struct Selection {
     pub name: String,
     pub items: Vec<StaticPlaylistItem>,
     pub skipped: u32,
+    pub unavailable: Vec<String>,
+}
+
+// Display names only. Never surface credentials, query strings or remote hosts.
+pub(super) fn record_missing(out: &mut Vec<String>, raw: &str) {
+    if out.len() >= 6 {
+        return;
+    }
+    let raw = raw.trim();
+    let path = if raw.contains("://") {
+        let Ok(url) = tauri::Url::parse(raw) else {
+            return;
+        };
+        if url.scheme() == "file" && url.host_str().is_none() {
+            url.to_file_path()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        } else {
+            url.path_segments()
+                .and_then(|mut parts| parts.next_back())
+                .unwrap_or_default()
+                .to_owned()
+        }
+    } else {
+        raw.to_owned()
+    };
+    let mut label: Vec<_> = path
+        .chars()
+        .rev()
+        .filter(|c| !c.is_control())
+        .take(256)
+        .collect();
+    label.reverse();
+    if !label.is_empty() {
+        out.push(label.into_iter().collect());
+    }
 }
 fn plain(path: String) -> Entry {
     Entry {
@@ -130,7 +167,31 @@ fn apple_library(
         all.push(item);
         Ok(())
     })?;
+    let locations: HashMap<_, _> = keys
+        .iter()
+        .copied()
+        .zip(tracks.values().map(|t| {
+            t.as_dictionary()
+                .and_then(|d| d.get("Location"))
+                .and_then(Value::as_string)
+        }))
+        .collect();
+    let mut unavailable = Vec::new();
+    let describe = |key: u64, out: &mut Vec<String>| {
+        if out.len() >= 6 {
+            return;
+        }
+        if let Some(Some(raw)) = locations.get(&key) {
+            record_missing(out, raw);
+        } else {
+            out.push(format!("#{key}"));
+        }
+    };
+    for key in keys.into_iter().filter(|key| ids[key].is_none()).take(6) {
+        describe(key, &mut unavailable);
+    }
     let mut result = vec![Selection {
+        unavailable,
         name,
         skipped: (tracks.len() - all.len()) as u32,
         items: all,
@@ -157,18 +218,24 @@ fn apple_library(
             return Err(LARGE.into());
         }
         let mut items = Vec::new();
+        let mut unavailable = Vec::new();
         for index in list.iter().filter_map(|entry| {
             let key = entry
                 .as_dictionary()?
                 .get("Track ID")?
                 .as_unsigned_integer()?;
-            ids.get(&key).copied().flatten()
+            let index = ids.get(&key).copied().flatten();
+            if index.is_none() {
+                describe(key, &mut unavailable);
+            }
+            index
         }) {
             let item = &result[0].items[index];
             budget.charge(item)?;
             items.push(item.clone());
         }
         result.push(Selection {
+            unavailable,
             name: title.into(),
             skipped: (list.len() - items.len()) as u32,
             items,
@@ -206,8 +273,10 @@ pub(in crate::commands::playlists) fn load(
         "m3u" | "m3u8" => parse(text, false)?,
         _ => return Err(INVALID.into()),
     };
-    let (items, skipped) = resolve(library, path, entries, uri_base.as_ref())?;
+    let mut unavailable = Vec::new();
+    let (items, skipped) = resolve(library, path, entries, uri_base.as_ref(), &mut unavailable)?;
     Ok(vec![Selection {
+        unavailable,
         name,
         items,
         skipped,

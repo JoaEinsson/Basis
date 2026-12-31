@@ -16,8 +16,10 @@ import type {
 } from "../lib/types";
 import nocturneTheme from "../../src-tauri/themes/nocturne.json";
 import paperTheme from "../../src-tauri/themes/paper.json";
-import chromaticTheme from "../../src-tauri/themes/chromatic.json";
 
+import iris from "../../src-tauri/themes/iris.json";
+import acid from "../../src-tauri/themes/acid.json";
+const scenes = [iris, acid];
 type FixtureMode =
   "library" | "synced" | "plain" | "instrumental" | "lyrics-error";
 
@@ -198,13 +200,24 @@ let desktopState: DesktopState = {
 
 export async function installVisualFixture(requestedMode: string) {
   const { mockIPC, mockWindows } = await import("@tauri-apps/api/mocks");
-  const fixture = requestedMode.replace(/^(chromatic|paper|nocturne)-/, "");
-  if (requestedMode.startsWith("paper-")) {
+  const fixture = requestedMode.replace(
+    /^(paper|nocturne|iris|lume|acid)-/,
+    "",
+  );
+  const preset = scenes.find(
+    (entry) =>
+      requestedMode.startsWith(entry.id.slice(8) + "-") ||
+      requestedMode.startsWith(entry.name.toLowerCase() + "-"),
+  );
+  if (preset) {
+    window.localStorage.setItem(
+      "basis.theme.manualAppearance",
+      preset.appearance,
+    );
+    activeThemeId = preset.id;
+  } else if (requestedMode.startsWith("paper-")) {
     window.localStorage.setItem("basis.theme.manualAppearance", "light");
     activeThemeId = "builtin:paper";
-  } else if (requestedMode.startsWith("chromatic-")) {
-    window.localStorage.setItem("basis.theme.manualAppearance", "dark");
-    activeThemeId = "builtin:chromatic";
   } else if (requestedMode.startsWith("nocturne-")) {
     window.localStorage.setItem("basis.theme.manualAppearance", "dark");
     activeThemeId = "builtin:nocturne";
@@ -279,6 +292,7 @@ export function handleFixtureCommand(
       return {
         albumKey: albums[0].albumKey,
         artistKey: artists[0].artistKey,
+        artists: [[artists[0].name, artists[0].artistKey]],
         folder: "Northbound/Glass Signals",
       };
     case "desktop_open_files":
@@ -460,13 +474,27 @@ export function handleFixtureCommand(
       });
     case "listening_levels": {
       const time = performance.now() / 320;
-      return Array.from({ length: 64 }, (_, i) => {
+      const peaks = Array.from({ length: 64 }, (_, i) => {
         const level =
           0.44 +
           0.26 * Math.sin(i * 0.36 + time) +
           0.2 * Math.cos(i * 1.37 - time);
         return level * level;
       });
+      return {
+        peaks,
+        bands: [
+          0.03,
+          0.04 + 0.4 * Math.pow(Math.sin(time), 12),
+          0.11,
+          0.08,
+          0.02,
+          0.01,
+        ],
+        rms: 0.22,
+        width: 0.42,
+        centroidHz: 1200,
+      };
     }
     case "listening_notes":
       return {
@@ -638,6 +666,40 @@ export function handleFixtureCommand(
       };
     case "lyrics_prefetch":
       return false;
+    case "credits_read":
+      return {
+        path: tracks.find((track) => track.id === payload.id)?.relPath,
+        items: [],
+        revision: null,
+        undo: null,
+      };
+    case "fields_read":
+      return {
+        fields: [],
+        values: (payload.ids as string[]).map(() => ({})),
+        revision: null,
+        undo: null,
+      };
+    case "metadata_read":
+      return {
+        revision: null,
+        canUndo: false,
+        tracks: tracks
+          .filter((t) => (payload.ids as string[]).includes(t.id))
+          .map((t) => ({
+            id: t.id,
+            path: t.relPath,
+            original: {
+              title: t.title,
+              artist: t.artist,
+              album: t.album,
+              track: String(t.trackNo ?? 1),
+            },
+            changes: {},
+            durationMs: t.durationMs,
+            artworkKey: t.artworkKey,
+          })),
+      };
     case "preview_import":
       return {
         token: "fixture",
@@ -646,12 +708,14 @@ export function handleFixtureCommand(
             name: "Music Library",
             matched: 3,
             skipped: 1,
+            unavailable: ["Old library/Absent signal.flac"],
             sample: tracks.slice(0, 3).map((t) => t.relPath),
           },
           {
             name: "Late Signals",
             matched: 1,
             skipped: 0,
+            unavailable: [],
             sample: [tracks[0].relPath],
           },
         ],
@@ -664,6 +728,7 @@ export function handleFixtureCommand(
             id: payload.id,
             total: 3,
             done: 3,
+            destination: "E:/",
             folder: "E:/Basis - Late Signals",
             running: false,
             error: null,
@@ -705,39 +770,49 @@ export function handleFixtureCommand(
         themes: [
           theme("builtin:nocturne", "Nocturne", "dark"),
           theme("builtin:paper", "Paper", "light"),
-          theme("builtin:chromatic", "Chromatic", "dark"),
+          ...scenes.map((item) =>
+            theme(
+              item.id,
+              item.name,
+              item.appearance === "dark" ? "dark" : "light",
+            ),
+          ),
         ],
         warnings: [],
       };
     case "theme_selection":
       return {
-        lightSelection: "builtin:paper",
-        darkSelection:
-          activeThemeId === "builtin:chromatic"
-            ? "builtin:chromatic"
-            : "builtin:nocturne",
+        lightSelection:
+          activeThemeId === "builtin:iris" ? activeThemeId : "builtin:paper",
+        darkSelection: ["builtin:paper", "builtin:iris"].includes(activeThemeId)
+          ? "builtin:nocturne"
+          : activeThemeId,
         followSystemAppearance: false,
       };
     case "theme_resolve": {
       const id = String(payload.id ?? "builtin:nocturne");
+      const scene = scenes.find((item) => item.id === id);
+      if (scene)
+        return {
+          id,
+          name: scene.name,
+          appearance: scene.appearance,
+          tokens: {
+            ...fixtureThemeDefaults,
+            ...(scene.appearance === "dark" ? nocturneTheme : paperTheme)
+              .tokens,
+            ...scene.tokens,
+          },
+          warnings: [],
+        };
       const paper = id === "builtin:paper";
-      const chromatic = id === "builtin:chromatic";
       return {
         id,
-        name: paper ? "Paper" : chromatic ? "Chromatic" : "Nocturne",
+        name: paper ? "Paper" : "Nocturne",
         appearance: paper ? "light" : "dark",
         tokens: {
           ...fixtureThemeDefaults,
-          ...(paper
-            ? paperTheme.tokens
-            : chromatic
-              ? {
-                  ...nocturneTheme.tokens,
-                  ...chromaticTheme.tokens,
-                  "color.accent.primary": "#ff4f9a",
-                  "color.player.progress": "#ff4f9a",
-                }
-              : nocturneTheme.tokens),
+          ...(paper ? paperTheme.tokens : nocturneTheme.tokens),
         },
         warnings: [],
       };

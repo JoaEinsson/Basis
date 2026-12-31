@@ -196,6 +196,15 @@ export function PersonalFields({
       className="metadata-editor personal-fields"
       origin="center"
       ariaLabelledBy="personal-title"
+      step={
+        !sheet
+          ? "loading"
+          : undo
+            ? "undo"
+            : review
+              ? `review-${page}`
+              : (draft?.mode ?? "list")
+      }
       onClose={cancel}
       initialFocusRef={title}
       dismissible={!busy}
@@ -203,7 +212,7 @@ export function PersonalFields({
       <h2 id="personal-title" ref={title} tabIndex={-1}>
         {heading}
       </h2>
-      <fieldset className="metadata-body" disabled={busy}>
+      <fieldset data-dialog-content className="metadata-body" disabled={busy}>
         {sheet && !draft && !undo && (
           <>
             <div className="personal-heading">

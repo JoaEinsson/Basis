@@ -110,12 +110,28 @@ impl Default for Sharing {
     }
 }
 impl Sharing {
+    fn excludes_artist(&self, credit: &str) -> bool {
+        if self.excluded_artists.is_empty() {
+            return false;
+        }
+        let credit = credit.trim().to_lowercase();
+        // Preserve full-credit exclusions saved before M4A pairs were displayed
+        // with a semicolon. A slash alone never excludes one of its fragments.
+        let previous_pair = credit.split_once(';').filter(|(_, b)| !b.contains(';'));
+        self.excluded_artists.iter().any(|name| {
+            let name = name.trim().to_lowercase();
+            credit == name
+                || credit.split(';').any(|part| part.trim() == name)
+                || previous_pair.is_some_and(|(a, b)| {
+                    name.split_once('/')
+                        .is_some_and(|(x, y)| (a.trim(), b.trim()) == (x.trim(), y.trim()))
+                })
+        })
+    }
+
     fn excludes(&self, artist: &str, path: &str) -> bool {
         self.private
-            || self
-                .excluded_artists
-                .iter()
-                .any(|s| s.trim().to_lowercase() == artist.trim().to_lowercase())
+            || self.excludes_artist(artist)
             || self.excluded_folders.iter().any(|s| {
                 let name = s.trim().trim_matches('/').to_lowercase() + "/";
                 path.to_lowercase().starts_with(&name)
@@ -162,11 +178,7 @@ impl Store {
                 Action::Love | Action::Unlove => self.sharing.mirror_favorites,
                 Action::Listen => true,
             }
-            && !self
-                .sharing
-                .excluded_artists
-                .iter()
-                .any(|a| a.trim().to_lowercase() == song.artist.to_lowercase())
+            && !self.sharing.excludes_artist(&song.artist)
             && !self
                 .sharing
                 .excluded_folders
@@ -547,10 +559,7 @@ impl Hub {
                         !denied.iter().any(|key| p.song.folders.contains(key))
                             && (!matches!(p.action, Action::Love | Action::Unlove)
                                 || sharing.mirror_favorites)
-                            && !sharing
-                                .excluded_artists
-                                .iter()
-                                .any(|a| a.trim().to_lowercase() == p.song.artist.to_lowercase())
+                            && !sharing.excludes_artist(&p.song.artist)
                     });
                     d.sharing = sharing;
                 })?;
@@ -781,6 +790,21 @@ mod tests {
         let old: Sharing=serde_json::from_str(r#"{"private":false,"nowPlaying":true,"mirrorFavorites":false,"excludedArtists":[],"excludedFolders":[]}"#).unwrap();
         assert!(!old.discord_progress && !old.discord_album);
     }
+    #[test]
+    fn sharing_exclusions_cover_individual_and_full_credits() {
+        let mut sharing = Sharing {
+            excluded_artists: vec!["Matt Skiba".into()],
+            ..Default::default()
+        };
+        assert!(sharing.excludes_artist("Andy Black; MATT SKIBA"));
+        assert!(!sharing.excludes_artist("Matt Skiba & Guests"));
+        sharing.excluded_artists = vec!["Andy Black; Matt Skiba".into()];
+        assert!(sharing.excludes_artist("Andy Black; Matt Skiba"));
+        sharing.excluded_artists = vec!["Band/Guest".into()];
+        assert!(sharing.excludes_artist("Band; Guest"));
+        assert!(!sharing.excludes_artist("Band"));
+    }
+
     #[test]
     fn opt_in_threshold_privacy_and_retry_identity() {
         let mut d = Store::default();

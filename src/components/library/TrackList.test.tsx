@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { TrackDto } from "../../lib/types";
 
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
+    scrollToIndex: vi.fn(),
     getTotalSize: () => count * 54,
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({
@@ -22,6 +23,35 @@ vi.mock("../../theme/ThemeProvider", () => ({
 import { TrackList } from "./TrackList";
 
 describe("TrackList actions", () => {
+  it("moves keyboard focus across discs and selects a range without playing", async () => {
+    const play = vi.fn(),
+      select = vi.fn();
+    const tracks = [
+      fixtureTrack("first", "One"),
+      { ...fixtureTrack("second", "Two"), discNo: 2 },
+      { ...fixtureTrack("third", "Three"), discNo: 2 },
+    ];
+    render(
+      <TrackList
+        showDiscs
+        tracks={tracks}
+        onPlayTrack={play}
+        onSelectionChange={select}
+      />,
+    );
+    const [a, b, c] = tracks.map((t) =>
+      screen.getByText(t.title!).closest("button")!,
+    );
+    a.focus();
+    fireEvent.keyDown(a, { key: "ArrowDown", shiftKey: true });
+    await waitFor(() => expect(b).toHaveFocus());
+    expect(select).toHaveBeenCalledWith(["first", "second"]);
+    fireEvent.keyDown(b, { key: "End" });
+    await waitFor(() => expect(c).toHaveFocus());
+    fireEvent.keyDown(c, { key: "Home" });
+    await waitFor(() => expect(a).toHaveFocus());
+    expect(play).not.toHaveBeenCalled();
+  });
   it("keeps disc headers and track actions in one viewport", () => {
     const second = { ...fixtureTrack("second", "Two"), discNo: 2 };
     const play = vi.fn();
@@ -183,15 +213,26 @@ describe("TrackList actions", () => {
   });
 
   it("announces and styles the current playing track", () => {
-    render(
+    const { rerender } = render(
       <TrackList
         tracks={[fixtureTrack("track-id", "Song")]}
+        playing
         playingTrackId="track-id"
       />,
     );
 
     expect(screen.getByRole("option")).toHaveAttribute("aria-current", "true");
-    expect(screen.getByLabelText("Now playing")).toBeInTheDocument();
+    expect(screen.getByLabelText("Now playing")).toHaveAttribute("data-active");
+    rerender(
+      <TrackList
+        tracks={[fixtureTrack("track-id", "Song")]}
+        playing={false}
+        playingTrackId="track-id"
+      />,
+    );
+    expect(screen.getByLabelText("Now playing")).not.toHaveAttribute(
+      "data-active",
+    );
   });
 });
 

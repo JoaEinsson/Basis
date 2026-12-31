@@ -98,6 +98,7 @@ pub struct OpenFilesReview {
 pub struct TrackDestinations {
     pub album_key: Option<Uuid>,
     pub artist_key: Option<Uuid>,
+    pub artists: Vec<(String, Uuid)>,
     pub folder: String,
 }
 

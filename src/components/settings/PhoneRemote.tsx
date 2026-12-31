@@ -163,7 +163,7 @@ export function PhoneRemote() {
                   disabled={busy}
                   onClick={() => void act({ action: "cancel" })}
                 >
-                  {tr("Cancel")}
+                  {tr("Cancel pairing")}
                 </Button>
               </div>
             </div>

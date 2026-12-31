@@ -242,43 +242,7 @@ export function AudioSettings({
           >
             {tr("Bypass audio processing")}
           </Toggle>
-          <div className="gain-row">
-            <label>
-              ReplayGain{" "}
-              <SelectInput
-                disabled={s.bypass}
-                value={s.replayGain}
-                onChange={(e) =>
-                  change({ replayGain: e.target.value as Sound["replayGain"] })
-                }
-              >
-                <option value="off">{tr("Off")}</option>
-                <option value="track">{tr("Track")}</option>
-                <option value="album">{tr("Album")}</option>
-              </SelectInput>
-            </label>
-            {library && (
-              <GainAnalysis
-                key={library.libraryId + library.rootInstanceHash}
-                library={library}
-              />
-            )}
-          </div>
           <fieldset disabled={s.bypass} className="sound-controls">
-            {slider(
-              "speed",
-              50,
-              200,
-              5,
-              tr("Speed"),
-              (v) => (v / 100).toFixed(2) + "×",
-            )}
-            {slider("crossfadeMs", 0, 10000, 250, tr("Crossfade"), (v) =>
-              v ? v / 1000 + " s" : tr("Gapless"),
-            )}
-            {slider("fadeMs", 0, 100, 5, tr("Pause fade"), (v) =>
-              v ? v + " ms" : tr("Off"),
-            )}
             <div className="settings-section-heading">
               <h2>{tr("Equalizer")}</h2>
               <div className="metadata-tools">
@@ -366,10 +330,49 @@ export function AudioSettings({
               )}
             </div>
           </fieldset>
+          <div className="gain-row">
+            <label>
+              ReplayGain{" "}
+              <SelectInput
+                disabled={s.bypass}
+                value={s.replayGain}
+                onChange={(e) =>
+                  change({ replayGain: e.target.value as Sound["replayGain"] })
+                }
+              >
+                <option value="off">{tr("Off")}</option>
+                <option value="track">{tr("Track")}</option>
+                <option value="album">{tr("Album")}</option>
+              </SelectInput>
+            </label>
+            {library && (
+              <GainAnalysis
+                key={library.libraryId + library.rootInstanceHash}
+                library={library}
+              />
+            )}
+          </div>
+          <fieldset disabled={s.bypass} className="sound-controls">
+            {slider(
+              "speed",
+              50,
+              200,
+              5,
+              tr("Speed"),
+              (v) => (v / 100).toFixed(2) + "×",
+            )}
+            {slider("crossfadeMs", 0, 10000, 250, tr("Crossfade"), (v) =>
+              v ? v / 1000 + " s" : tr("Gapless"),
+            )}
+            {slider("fadeMs", 0, 100, 5, tr("Pause fade"), (v) =>
+              v ? v + " ms" : tr("Off"),
+            )}
+          </fieldset>
           {panel && (
             <Dialog
               origin="center"
               ariaLabelledBy="eq-title"
+              step={panel}
               dismissible={!busy}
               onClose={dismiss}
               className="eq-dialog"

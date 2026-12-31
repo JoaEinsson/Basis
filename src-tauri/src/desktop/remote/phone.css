@@ -44,6 +44,7 @@ header {
   justify-content: flex-start;
 }
 header svg {
+  stroke: none;
   color: var(--tint);
 }
 svg {

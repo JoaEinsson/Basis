@@ -79,7 +79,9 @@ export function Discover({ mix }: { mix: Mix }) {
   return (
     <section className="home-section mix-result" aria-labelledby="mix-title">
       <div className="section-heading">
-        <h2 id="mix-title">{mixNames[mix]}</h2>
+        <h2 className="sr-only" id="mix-title">
+          {mixNames[mix]}
+        </h2>
         {!!tracks.length && !failure && (
           <div className="page-actions">
             <Button variant="primary" onClick={() => void play(tracks[0])}>
@@ -118,6 +120,7 @@ export function Discover({ mix }: { mix: Mix }) {
         <TrackList
           tracks={tracks}
           playingTrackId={player.snapshot?.currentTrack?.track.id}
+          playing={player.snapshot?.status === "playing"}
           onPlayTrack={(t) => void play(t)}
           onPlayNext={(t) => void player.playCollection([t.id], t.id, "next")}
           onAddToQueue={(t) =>

@@ -47,15 +47,22 @@ describe("visual regression fixture", () => {
     expect(nocturne.tokens["motion.duration.route"]).toBe(240);
   });
 
-  it("uses one deterministic artwork accent for Chromatic regression", () => {
-    const chromatic = handleFixtureCommand("theme_resolve", {
-      id: "builtin:chromatic",
-      artworkKey: "artwork:fixed-regression-accent",
-    }) as { tokens: Record<string, unknown> };
-
-    expect(chromatic.tokens["color.accent.primary"]).toBe("#ff4f9a");
-    expect(chromatic.tokens["color.player.progress"]).toBe("#ff4f9a");
-    expect(chromatic.tokens["effects.ambientGlowStrength"]).toBe(0.45);
+  it("lists exactly four built-ins with light and dark reactive scenes", () => {
+    const catalog = handleFixtureCommand("themes_list") as {
+      themes: { id: string; name: string }[];
+    };
+    expect(catalog.themes.map((t) => t.name).sort()).toEqual([
+      "Acid",
+      "Nocturne",
+      "Paper",
+      "Íris",
+    ]);
+    for (const id of ["builtin:lume", "builtin:iris"]) {
+      const scene = handleFixtureCommand("theme_resolve", { id }) as {
+        tokens: Record<string, unknown>;
+      };
+      expect(scene.tokens["effects.scene"]).toBe("ink");
+    }
   });
 
   it("fails loudly when a new Tauri command is missing from the fixture", () => {

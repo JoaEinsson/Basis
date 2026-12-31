@@ -117,6 +117,7 @@ function Review({
       ariaLabelledBy="missing-title"
       initialFocusRef={title}
       className="small-dialog missing-review"
+      step={page ? cursors.length : "loading"}
       dismissible={busy !== "saving"}
       onClose={close}
     >
@@ -128,7 +129,7 @@ function Review({
         <p role="status">{tr("No missing tracks found.")}</p>
       )}
       {page && page.tracks.length > 0 && (
-        <div className="missing-list">
+        <div data-dialog-content className="missing-list">
           {page.tracks.map(({ path, candidates }) => {
             const choice = selected.get(path);
             const options =

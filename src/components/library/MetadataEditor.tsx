@@ -69,6 +69,7 @@ function Editor({
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<CoverPreview>();
   const [review, setReview] = useState(false);
+  const [filesPage, setFilesPage] = useState(0);
   const [page, setPage] = useState(0);
   const [index, setIndex] = useState(-1);
   const [discard, setDiscard] = useState(false);
@@ -80,6 +81,7 @@ function Editor({
     setPreview(undefined);
     setIndex(-1);
     setPage(0);
+    setFilesPage(0);
   }
   useEffect(() => {
     let active = true;
@@ -103,6 +105,67 @@ function Editor({
     return changes.length ? [{ before, row, changes, i }] : [];
   });
   const dirty = diffs.length > 0;
+  // Only combine identical before/after pairs across the entire selection.
+  // A per-track exception must keep its own path and undo action.
+  const shared =
+    review && rows.length > 1 && diffs.length === rows.length
+      ? diffs[0].changes.filter((k) =>
+          diffs.every(
+            (d) =>
+              d.changes.includes(k) &&
+              d.before.changes[k] === diffs[0].before.changes[k] &&
+              d.row.changes[k] === diffs[0].row.changes[k] &&
+              value(d.before, k) === value(diffs[0].before, k) &&
+              value(d.row, k) === value(diffs[0].row, k) &&
+              (k !== "cover" ||
+                d.before.artworkKey === diffs[0].before.artworkKey),
+          ),
+        )
+      : [];
+  const individual = review
+    ? diffs
+        .map((d) => ({
+          ...d,
+          changes: d.changes.filter((k) => !shared.includes(k)),
+        }))
+        .filter((d) => d.changes.length)
+    : [];
+  const reviewPage = Math.min(
+    page,
+    Math.max(0, Math.ceil(individual.length / 12) - 1),
+  );
+  function undoField(k: Field, only?: number) {
+    if (!sheet) return;
+    const next = rows.map((r, i) =>
+      only === undefined || i === only
+        ? patch(r, { [k]: sheet.tracks[i].changes[k] ?? null })
+        : r,
+    );
+    setRows(next);
+    if (!next.some((r, i) => changedFields(sheet.tracks[i], r).length))
+      setReview(false);
+  }
+  function diffLine(before: Details, row: Details, k: Field, i?: number) {
+    return (
+      <div key={k} className="metadata-diff">
+        <span>{fields[k]}</span>
+        <del>{describe(before, k)}</del>
+        <strong>{describe(row, k)}</strong>
+        <Button
+          size="compact"
+          variant="text"
+          aria-label={message(
+            "Undo {0} for {1}",
+            fields[k],
+            i === undefined ? tr("All tracks") : row.path,
+          )}
+          onClick={() => undoField(k, i)}
+        >
+          {tr("Undo")}
+        </Button>
+      </div>
+    );
+  }
   function exit() {
     if (!busy) {
       if (dirty && !discard) setDiscard(true);
@@ -123,6 +186,7 @@ function Editor({
       mixed = group.some((r) => value(r, k) !== v);
     const props = {
       value: mixed ? "" : v,
+      spellCheck: k === "comment",
       placeholder: mixed
         ? tr("Mixed values")
         : k === "date"
@@ -182,8 +246,17 @@ function Editor({
   return (
     <Dialog
       ariaLabelledBy="metadata-title"
+      step={
+        !sheet
+          ? "loading"
+          : discard
+            ? "discard"
+            : review
+              ? `review-${reviewPage}-${filesPage}`
+              : index
+      }
       origin="center"
-      className="metadata-editor"
+      className="metadata-editor track-metadata-editor"
       onClose={exit}
       dismissible={!busy}
     >
@@ -208,222 +281,239 @@ function Editor({
       ) : (
         <>
           {sheet && first ? (
-            <fieldset className="metadata-body" disabled={busy}>
-              {review ? (
-                <>
-                  {diffs
-                    .slice(page * 12, page * 12 + 12)
-                    .map(({ before, row, changes, i }) => (
-                      <section key={row.id}>
-                        <Button
-                          variant="text"
-                          onClick={() => {
-                            setIndex(i);
-                            setReview(false);
-                          }}
-                        >
-                          {row.path}
-                        </Button>
-                        {changes.map((k) => (
-                          <div key={k} className="metadata-diff">
-                            <span>{fields[k]}</span>
-                            <del>{describe(before, k)}</del>
-                            <strong>{describe(row, k)}</strong>
-                            <Button
-                              size="compact"
-                              variant="text"
-                              aria-label={
-                                tr("Undo ") + fields[k] + " for " + row.path
-                              }
-                              onClick={() => {
-                                const next = rows.map((r) =>
-                                  r === row
-                                    ? patch(row, {
-                                        [k]: before.changes[k] ?? null,
-                                      })
-                                    : r,
-                                );
-                                setRows(next);
-                                if (diffs.length === 1 && changes.length === 1)
-                                  setReview(false);
-                                if (
-                                  changes.length === 1 &&
-                                  page * 12 === diffs.length - 1
-                                )
-                                  setPage(Math.max(0, page - 1));
-                              }}
-                            >
-                              {tr("Undo")}
-                            </Button>
-                          </div>
-                        ))}
+            <div
+              data-dialog-content
+              key={review ? "review" : "edit"}
+              className="metadata-scroll"
+            >
+              <fieldset className="metadata-body" disabled={busy}>
+                {review ? (
+                  <>
+                    {shared.length > 0 && (
+                      <section className="shared-changes">
+                        <h3>{message("All {0} tracks", rows.length)}</h3>
+                        {shared.map((k) =>
+                          diffLine(diffs[0].before, diffs[0].row, k),
+                        )}
+                        <details>
+                          <summary>{tr("Files to review")}</summary>
+                          {rows
+                            .slice(filesPage * 12, filesPage * 12 + 12)
+                            .map((r) => (
+                              <div key={r.id}>{r.path}</div>
+                            ))}
+                          {rows.length > 12 && (
+                            <div className="metadata-tools">
+                              <Button
+                                variant="text"
+                                disabled={!filesPage}
+                                onClick={() => setFilesPage(filesPage - 1)}
+                              >
+                                {tr("Previous")}
+                              </Button>
+                              <span>
+                                {filesPage + 1} / {Math.ceil(rows.length / 12)}
+                              </span>
+                              <Button
+                                variant="text"
+                                disabled={(filesPage + 1) * 12 >= rows.length}
+                                onClick={() => setFilesPage(filesPage + 1)}
+                              >
+                                {tr("Next")}
+                              </Button>
+                            </div>
+                          )}
+                        </details>
                       </section>
-                    ))}
-                  {diffs.length > 12 && (
-                    <div className="ui-dialog-actions">
-                      <Button
-                        disabled={!page}
-                        onClick={() => setPage(page - 1)}
-                      >
-                        {tr("Previous")}
-                      </Button>
-                      {page + 1} / {Math.ceil(diffs.length / 12)}
-                      <Button
-                        disabled={(page + 1) * 12 >= diffs.length}
-                        onClick={() => setPage(page + 1)}
-                      >
-                        {tr("Next")}
-                      </Button>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  {rows.length > 1 ? (
-                    <select
-                      className="ui-input"
-                      aria-label={tr("Edit selection")}
-                      value={index}
-                      onChange={(e) => setIndex(Number(e.target.value))}
-                    >
-                      <option value={-1}>{tr("All tracks")}</option>
-                      {rows.map((r, i) => (
-                        <option key={r.id} value={i}>
-                          {r.path}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <p>{first.path}</p>
-                  )}
-                  <MetadataLookup
-                    key={index}
-                    rows={group}
-                    library={library}
-                    onCover={(image) => {
-                      setPreview(image);
-                      change("cover", image.digest);
-                    }}
-                    onChange={(updates) => {
-                      const byId = new Map(updates.map((r) => [r.id, r]));
-                      transform((r) => byId.get(r.id) ?? r);
-                    }}
-                  />
-                  <div className="metadata-tools">
-                    {preview && cover === preview.digest ? (
-                      <img
-                        width={72}
-                        height={72}
-                        src={preview.image}
-                        alt={tr("Selected cover")}
-                      />
-                    ) : (
-                      <ArtworkPlaceholder
-                        title={value(first, "album")}
-                        artworkKey={cover === "" ? null : first.artworkKey}
-                        className="metadata-cover"
-                        dimension={128}
-                      />
                     )}
-                    <Button
-                      onClick={() =>
-                        void run(async () => {
-                          const result = await metadataApi.cover();
-                          if (result) {
-                            setPreview(result);
-                            change("cover", result.digest);
-                          }
-                        })
-                      }
-                    >
-                      <ImagePlus size={16} aria-hidden />
-                      {tr("Choose cover")}
-                    </Button>
-                    <Button variant="text" onClick={() => change("cover", "")}>
-                      {tr("Remove cover")}
-                    </Button>
-                    {group.some((r) => "cover" in r.changes) && (
+                    {individual
+                      .slice(reviewPage * 12, reviewPage * 12 + 12)
+                      .map(({ before, row, changes, i }) => (
+                        <section key={row.id}>
+                          <Button
+                            variant="text"
+                            onClick={() => {
+                              setIndex(i);
+                              setReview(false);
+                            }}
+                          >
+                            {row.path}
+                          </Button>
+                          {changes.map((k) => diffLine(before, row, k, i))}
+                        </section>
+                      ))}
+                    {individual.length > 12 && (
+                      <div className="ui-dialog-actions">
+                        <Button
+                          disabled={!reviewPage}
+                          onClick={() => setPage(reviewPage - 1)}
+                        >
+                          {tr("Previous")}
+                        </Button>
+                        {reviewPage + 1} / {Math.ceil(individual.length / 12)}
+                        <Button
+                          disabled={(reviewPage + 1) * 12 >= individual.length}
+                          onClick={() => setPage(reviewPage + 1)}
+                        >
+                          {tr("Next")}
+                        </Button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {rows.length > 1 ? (
+                      <select
+                        className="ui-input"
+                        aria-label={tr("Edit selection")}
+                        value={index}
+                        onChange={(e) => setIndex(Number(e.target.value))}
+                      >
+                        <option value={-1}>{tr("All tracks")}</option>
+                        {rows.map((r, i) => (
+                          <option key={r.id} value={i}>
+                            {r.path}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <p>{first.path}</p>
+                    )}
+
+                    <div className="metadata-tools">
+                      {preview && cover === preview.digest ? (
+                        <img
+                          width={72}
+                          height={72}
+                          src={preview.image}
+                          alt={tr("Selected cover")}
+                        />
+                      ) : (
+                        <ArtworkPlaceholder
+                          title={value(first, "album")}
+                          artworkKey={cover === "" ? null : first.artworkKey}
+                          className="metadata-cover"
+                          dimension={128}
+                        />
+                      )}
+                      <Button
+                        onClick={() =>
+                          void run(async () => {
+                            const result = await metadataApi.cover();
+                            if (result) {
+                              setPreview(result);
+                              change("cover", result.digest);
+                            }
+                          })
+                        }
+                      >
+                        <ImagePlus size={16} aria-hidden />
+                        {tr("Choose cover")}
+                      </Button>
                       <Button
                         variant="text"
-                        onClick={() => change("cover", null)}
+                        onClick={() => change("cover", "")}
                       >
-                        {tr("Restore cover")}
+                        {tr("Remove cover")}
                       </Button>
-                    )}
-                    <Button variant="text" onClick={() => setCredits(true)}>
-                      {tr("Credits")}
-                    </Button>
-                    <Button variant="text" onClick={() => setPersonal(true)}>
-                      {tr("Custom fields")}
-                    </Button>
-                  </div>
-                  <details className="batch-tools">
-                    <summary>
-                      <WandSparkles size={15} />
-                      {tr("Tools")}
-                    </summary>
-                    <div className="metadata-tools">
-                      <Button
-                        size="compact"
-                        onClick={() => transform(titleCase)}
-                      >
-                        {tr("Title case")}
-                      </Button>
-                      <Button
-                        size="compact"
-                        onClick={() => transform(splitGuests)}
-                      >
-                        {tr("Split featured artists")}
-                      </Button>
-                      {group.length > 1 && (
+                      {group.some((r) => "cover" in r.changes) && (
                         <Button
-                          size="compact"
-                          onClick={() =>
-                            transform((r, i) =>
-                              patch(r, { track: String(i + 1) }),
-                            )
-                          }
+                          variant="text"
+                          onClick={() => change("cover", null)}
                         >
-                          {tr("Renumber tracks")}
+                          {tr("Restore cover")}
                         </Button>
                       )}
+                      <Button variant="text" onClick={() => setCredits(true)}>
+                        {tr("Credits")}
+                      </Button>
+                      <Button variant="text" onClick={() => setPersonal(true)}>
+                        {tr("Custom fields")}
+                      </Button>
                     </div>
-                    <FilenameTool
-                      key={index}
-                      rows={group}
-                      apply={(updates) =>
-                        transform((row) => updates.get(row.id) ?? row)
-                      }
-                    />
-                  </details>
-                  <div className="metadata-fields">
-                    {keys
-                      .filter(
-                        (k) =>
-                          ![
-                            "recordingId",
-                            "releaseId",
-                            "artistId",
-                            "cover",
-                          ].includes(k),
-                      )
-                      .map(input)}
-                  </div>
-                  <details>
-                    <summary>{tr("MusicBrainz IDs")}</summary>
+                    <div className="lookup-tools">
+                      <MetadataLookup
+                        key={index}
+                        rows={group}
+                        library={library}
+                        onCover={(image) => {
+                          setPreview(image);
+                          change("cover", image.digest);
+                        }}
+                        onChange={(updates) => {
+                          const byId = new Map(updates.map((r) => [r.id, r]));
+                          transform((r) => byId.get(r.id) ?? r);
+                        }}
+                      />
+                      <details className="batch-tools">
+                        <summary>
+                          <WandSparkles size={15} />
+                          {tr("Tools")}
+                        </summary>
+                        <div className="metadata-tools">
+                          <Button
+                            size="compact"
+                            onClick={() => transform(titleCase)}
+                          >
+                            {tr("Title case")}
+                          </Button>
+                          <Button
+                            size="compact"
+                            onClick={() => transform(splitGuests)}
+                          >
+                            {tr("Split featured artists")}
+                          </Button>
+                          {group.length > 1 && (
+                            <Button
+                              size="compact"
+                              onClick={() =>
+                                transform((r, i) =>
+                                  patch(r, { track: String(i + 1) }),
+                                )
+                              }
+                            >
+                              {tr("Renumber tracks")}
+                            </Button>
+                          )}
+                        </div>
+                        <FilenameTool
+                          key={index}
+                          rows={group}
+                          apply={(updates) =>
+                            transform((row) => updates.get(row.id) ?? row)
+                          }
+                        />
+                      </details>
+                    </div>
                     <div className="metadata-fields">
-                      {keys.slice(11, 14).map(input)}
+                      {keys
+                        .filter(
+                          (k) =>
+                            ![
+                              "recordingId",
+                              "releaseId",
+                              "artistId",
+                              "cover",
+                            ].includes(k),
+                        )
+                        .map(input)}
                     </div>
-                  </details>
-                  <Button
-                    variant="text"
-                    onClick={() => transform((r) => ({ ...r, changes: {} }))}
-                  >
-                    {tr("Restore file tags")}
-                  </Button>
-                </>
-              )}
-            </fieldset>
+                    <details>
+                      <summary>{tr("MusicBrainz IDs")}</summary>
+                      <div className="metadata-fields">
+                        {keys.slice(11, 14).map(input)}
+                      </div>
+                    </details>
+                    <Button
+                      variant="text"
+                      onClick={() => transform((r) => ({ ...r, changes: {} }))}
+                    >
+                      {tr("Restore file tags")}
+                    </Button>
+                  </>
+                )}
+              </fieldset>
+            </div>
           ) : (
             !error && <p role="status">{tr("Reading tags…")}</p>
           )}
@@ -433,6 +523,11 @@ function Editor({
             </p>
           )}
           <div className="ui-dialog-actions">
+            {dirty && (
+              <span className="draft-count">
+                {message("{0} changed", diffs.length)}
+              </span>
+            )}
             {sheet?.canUndo && !dirty && (
               <Button disabled={busy} onClick={() => save(true)}>
                 {tr("Undo last edit")}
@@ -453,6 +548,7 @@ function Editor({
                   ? () => save(false)
                   : () => {
                       setPage(0);
+                      setFilesPage(0);
                       setReview(true);
                     }
               }

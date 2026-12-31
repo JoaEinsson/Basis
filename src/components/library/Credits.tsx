@@ -223,6 +223,15 @@ export function Credits({ rows, back }: { rows: Details[]; back: () => void }) {
       origin="center"
       className="metadata-editor personal-fields credits"
       ariaLabelledBy="credits-title"
+      step={
+        screen === "list"
+          ? sheet
+            ? `track-${index}`
+            : "loading"
+          : screen === "suggestions" && suggestions
+            ? "selection"
+            : screen
+      }
       initialFocusRef={heading}
       onClose={cancel}
       dismissible={!busy}
@@ -230,7 +239,12 @@ export function Credits({ rows, back }: { rows: Details[]; back: () => void }) {
       <h2 id="credits-title" ref={heading} tabIndex={-1}>
         {title}
       </h2>
-      <fieldset className="metadata-body" disabled={busy} ref={body}>
+      <fieldset
+        data-dialog-content
+        className="metadata-body"
+        disabled={busy}
+        ref={body}
+      >
         {rows.length > 1 && screen === "list" ? (
           <select
             className="ui-input"

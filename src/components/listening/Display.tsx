@@ -156,8 +156,8 @@ function Canvas({ floating }: { floating: boolean }) {
               title={title}
               artworkKey={track?.artworkKey}
             />
-            <h1>{title}</h1>
-            <p>{track?.artist}</p>
+            <h1 title={title}>{title}</h1>
+            <p title={track?.artist ?? undefined}>{track?.artist}</p>
           </section>
         </>
       )}
@@ -200,6 +200,7 @@ function Canvas({ floating }: { floating: boolean }) {
           <IconButton
             variant="text"
             aria-label={tr("Toggle full screen")}
+            title={tr("Toggle full screen")}
             onClick={() => void toggle()}
           >
             <Fullscreen size={17} />
@@ -208,6 +209,7 @@ function Canvas({ floating }: { floating: boolean }) {
         <IconButton
           variant="text"
           aria-label={tr("Close window")}
+          title={tr("Close window")}
           onClick={() => void getCurrentWindow().close()}
         >
           <X size={17} />

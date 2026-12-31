@@ -1,3 +1,4 @@
+import { useSceneEnabled } from "../theme/ThemeProvider";
 import { tr } from "../lib/i18n";
 import { LyricPreview } from "../components/listening/LyricSearch";
 import {
@@ -9,7 +10,6 @@ import {
   useState,
 } from "react";
 import {
-  ArrowLeft,
   Fullscreen,
   Minimize,
   SlidersHorizontal,
@@ -26,7 +26,7 @@ import {
   RotateCcw,
   Search,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { ArtworkPlaceholder } from "../components/library/ArtworkPlaceholder";
 import { displayTrackTitle } from "../components/library/format";
 import { useDesktop } from "../components/desktop/DesktopContext";
@@ -37,6 +37,7 @@ import {
 } from "../components/player/PlayerContext";
 import { Button, Dialog, IconButton, InlineStatus } from "../components/ui";
 import {
+  trackDestinations,
   chooseLyricsCandidate,
   clearLyricsSelection,
   resolveLyrics,
@@ -68,7 +69,7 @@ import {
 } from "../components/listening/model";
 
 export function NowPlaying() {
-  const navigate = useNavigate();
+  const scene = useSceneEnabled();
   const player = usePlayer();
   const mini = useDesktop()?.state.mini;
   const visible = useWindowVisible() && !mini;
@@ -517,9 +518,7 @@ export function NowPlaying() {
       <section className="page quiet-state">
         <h1>{tr("Nothing playing")}</h1>
         <p>{tr("Start a track from an album, search result, or View.")}</p>
-        <button type="button" onClick={() => navigate(-1)}>
-          <ArrowLeft aria-hidden="true" size={17} /> {tr("Back")}
-        </button>
+        <Link to="/home">{tr("Home")}</Link>
       </section>
     );
   }
@@ -605,11 +604,13 @@ export function NowPlaying() {
         } as CSSProperties
       }
     >
-      <Ambient
-        art={track.artworkKey}
-        playing={visible && snapshot.status === "playing"}
-        backdrop={centered}
-      />
+      {!scene && (
+        <Ambient
+          art={track.artworkKey}
+          playing={visible && snapshot.status === "playing"}
+          backdrop={centered}
+        />
+      )}
       {zoom && (
         <Dialog
           className="stage-dialog cover-zoom"
@@ -655,15 +656,6 @@ export function NowPlaying() {
       )}
 
       <div className="now-playing-toolbar">
-        {!immersion.full && (
-          <Button
-            className="back-context"
-            variant="text"
-            onClick={() => navigate(-1)}
-          >
-            <ArrowLeft aria-hidden="true" size={17} /> {tr("Back")}
-          </Button>
-        )}
         <NextHint />
         {immersion.error && (
           <InlineStatus tone="error">{immersion.error}</InlineStatus>
@@ -773,8 +765,20 @@ export function NowPlaying() {
                 >
                   {caption}
                 </h1>
-                <p>{item.artist ?? tr("Unknown artist")}</p>
-                <p>{item.album ?? tr("Unknown album")}</p>
+                <Credits
+                  key={JSON.stringify([
+                    item.id,
+                    item.artist,
+                    item.artists,
+                    item.album,
+                    item.albumArtist,
+                    item.year,
+                    outgoing,
+                  ])}
+                  id={outgoing ? null : item.id}
+                  artist={item.artist}
+                  album={item.album}
+                />
                 {!outgoing && visible && !centered && <Visualizer />}
               </div>
             </section>
@@ -1383,4 +1387,66 @@ function writeLyricsPreference(visible: boolean) {
     // A privacy-restricted WebView may deny storage; the in-memory preference
     // remains valid for this session.
   }
+}
+
+function Credits({
+  id,
+  artist,
+  album,
+}: {
+  id: string | null;
+  artist: string | null;
+  album: string | null;
+}) {
+  const [links, setLinks] =
+    useState<Awaited<ReturnType<typeof trackDestinations>>>();
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    void trackDestinations(id)
+      .then((result) => {
+        if (live) setLinks(result);
+      })
+      .catch(() => {
+        /* Offline or missing index. Retain the original credit. */
+      });
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  // Link only indexed names, retaining the original separators and guest credits.
+  const parts = [];
+  let rest = artist ?? "";
+  for (const [name, key] of links?.artists ?? []) {
+    const start = rest.toLowerCase().indexOf(name.toLowerCase());
+    if (start < 0 || !name) continue;
+    parts.push(
+      rest.slice(0, start),
+      <Link key={parts.length} to={"/artists/" + key}>
+        {rest.slice(start, start + name.length)}
+      </Link>,
+    );
+    rest = rest.slice(start + name.length);
+  }
+  return (
+    <>
+      <p>
+        {artist ? (
+          <>
+            {parts}
+            {rest}
+          </>
+        ) : (
+          tr("Unknown artist")
+        )}
+      </p>
+      <p>
+        {album && links?.albumKey ? (
+          <Link to={"/albums/" + links.albumKey}>{album}</Link>
+        ) : (
+          (album ?? tr("Unknown album"))
+        )}
+      </p>
+    </>
+  );
 }

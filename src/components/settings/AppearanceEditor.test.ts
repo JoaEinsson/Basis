@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import paperTheme from "../../../src-tauri/themes/paper.json";
+import iris from "../../../src-tauri/themes/iris.json";
+import acid from "../../../src-tauri/themes/acid.json";
 import { contrastReport } from "./AppearanceEditor";
 
 describe("theme editor contrast report", () => {
+  it.each([iris, acid])("keeps $name text and lyrics legible", (theme) => {
+    const report = contrastReport(theme.tokens);
+    expect(report.ok, report.message).toBe(true);
+  });
   it("validates effective Paper lyric contrast after inactive opacity", () => {
     const report = contrastReport(paperTheme.tokens);
 

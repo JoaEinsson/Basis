@@ -21,6 +21,7 @@ pub struct ImportOption {
     name: String,
     matched: u32,
     skipped: u32,
+    unavailable: Vec<String>,
     sample: Vec<String>,
 }
 #[derive(Serialize, Type)]
@@ -63,6 +64,7 @@ pub async fn preview_import(
                     name: s.name.clone(),
                     matched: s.items.len() as u32,
                     skipped: s.skipped,
+                    unavailable: s.unavailable.clone(),
                     sample: s
                         .items
                         .iter()
@@ -148,6 +150,7 @@ pub struct CopyStatus {
     total: u32,
     done: u32,
     running: bool,
+    destination: String,
     folder: Option<String>,
     error: Option<String>,
 }
@@ -325,6 +328,7 @@ pub async fn playlist_copy(
         done: 0,
         running: true,
         error: None,
+        destination: folder.to_string_lossy().into_owned(),
         folder: None,
     };
     let stop = Arc::new(AtomicBool::new(false));

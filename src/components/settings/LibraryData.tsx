@@ -93,7 +93,7 @@ export function LibraryData({
       className="settings-section library-data"
       aria-labelledby="library-data-title"
     >
-      <h2 id="library-data-title">{tr("Library data")}</h2>
+      <h2 id="library-data-title">{tr("Maintenance")}</h2>
       <div className="library-tools">
         <Button disabled={blocked} onClick={() => void run("check")}>
           <ListChecks size={16} aria-hidden />
@@ -103,6 +103,16 @@ export function LibraryData({
           <RefreshCw size={15} aria-hidden />
           {tr("Rebuild index")}
         </Button>
+      </div>
+      <MissingTracks
+        library={library}
+        disabled={blocked}
+        onComplete={(path, reconnected) =>
+          setResult({ path, restored: false, reconnected })
+        }
+      />
+      <h2>{tr("Backup and restore")}</h2>
+      <div className="library-tools">
         <Button disabled={blocked} onClick={() => void run("backup")}>
           <Archive size={15} aria-hidden />
           {tr("Create backup…")}
@@ -112,13 +122,6 @@ export function LibraryData({
           {tr("Restore backup…")}
         </Button>
       </div>
-      <MissingTracks
-        library={library}
-        disabled={blocked}
-        onComplete={(path, reconnected) =>
-          setResult({ path, restored: false, reconnected })
-        }
-      />
       {busy && !preview ? (
         <span role="status">{tr(activity[busy])}</span>
       ) : (

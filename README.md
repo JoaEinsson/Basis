@@ -100,8 +100,8 @@ review the differences before saving.
   translation, pronunciation or transliteration below each line or beside it.
 - **Queue.** Save up to three sessions, undo a removal or stop after the current
   track. Basis restores your session paused.
-- **Themes.** Choose Nocturne, Paper or Chromatic, which picks its accent from
-  the cover. You can edit a copy of a theme and share it as JSON.
+- **Themes.** Choose Nocturne or Paper for a quiet background, or try Íris
+  and Acid for ink that moves with the bass. Edit a copy and share it as JSON.
 
 <details>
 <summary>Audio settings and ten-band equalizer</summary>

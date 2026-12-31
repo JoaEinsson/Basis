@@ -11,6 +11,7 @@ import { listening } from "../../lib/tauri";
 import { isTauri } from "@tauri-apps/api/core";
 
 export const preferenceKey = "basis.listening.v1";
+export const frameRates = [0, 12, 15, 24, 30];
 export const defaults = {
   ambient: true,
   layout: "split",
@@ -58,7 +59,7 @@ function preferences() {
     result.align = "auto";
   if (!["normal", "medium", "strong"].includes(result.weight))
     result.weight = "strong";
-  if (![0, 15, 24, 30].includes(result.fps)) result.fps = 0;
+  if (!frameRates.includes(result.fps)) result.fps = 0;
   result.scale = Math.min(1.8, Math.max(0.8, result.scale));
   result.spacing = Math.min(2, Math.max(0.6, result.spacing));
   return result;

@@ -11,13 +11,16 @@ import {
   Download,
   FileUp,
   Palette,
+  Play,
+  SkipBack,
+  SkipForward,
   RotateCcw,
   Save,
   Search,
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   deleteTheme as removeTheme,
   duplicateTheme,
@@ -35,6 +38,7 @@ import type {
   ThemeTokenDescriptor,
   ThemeTokenValue,
 } from "../../lib/types";
+import { ScenePreview } from "../../theme/Scene";
 import { useTheme } from "../../theme/ThemeProvider";
 import {
   Button,
@@ -47,6 +51,17 @@ import {
 } from "../ui";
 
 const BASIC_TOKENS = new Set([
+  "effects.scene",
+  "effects.corner",
+  "effects.response",
+  "effects.spread",
+  "effects.decay",
+  "effects.viscosity",
+  "effects.glow",
+  "effects.pigment.outer",
+  "effects.pigment.middle",
+  "effects.pigment.inner",
+  "effects.pigment.light",
   "color.background.canvas",
   "color.background.surface",
   "color.text.primary",
@@ -67,7 +82,15 @@ const BASIC_TOKENS = new Set([
   "component.lyrics.inactiveOpacity",
 ]);
 
-export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
+export function AppearanceEditor({
+  libraryReady,
+  visible = true,
+}: {
+  libraryReady: boolean;
+  visible?: boolean;
+}) {
+  const nameRef = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
   const theme = useTheme();
   const { preview, clearPreview } = theme;
   const [previews, setPreviews] = useState<Record<string, ResolvedTheme>>({});
@@ -84,7 +107,6 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [duplicateSource, setDuplicateSource] = useState<ThemeSummary | null>(
     null,
   );
@@ -100,7 +122,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
   const [confirmingReset, setConfirmingReset] = useState(false);
 
   useEffect(() => {
-    if (!libraryReady) return;
+    if (!libraryReady || !editing) return;
     void getThemeTokenRegistry()
       .then((tokens) =>
         setRegistry(
@@ -112,10 +134,10 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
         ),
       )
       .catch(() => setRegistry([]));
-  }, [libraryReady]);
+  }, [libraryReady, editing]);
 
   useEffect(() => {
-    if (!theme.catalog) return;
+    if (!theme.catalog || !visible || editing) return;
     let active = true;
     void Promise.allSettled(
       theme.catalog.themes.map(
@@ -134,19 +156,48 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
     return () => {
       active = false;
     };
-  }, [theme.catalog]);
+  }, [theme.catalog, visible, editing]);
 
   useEffect(() => {
     if (!editing) return;
-    preview({ ...baseTokens, ...draftTokens });
-  }, [baseTokens, draftTokens, editing, preview]);
-
-  useEffect(() => () => clearPreview(), [clearPreview]);
+    if (visible) preview({ ...baseTokens, ...draftTokens }, editing.appearance);
+  }, [baseTokens, draftTokens, editing, preview, visible]);
+  useEffect(() => {
+    if (!editing || !visible) return;
+    return clearPreview;
+  }, [visible, editing, clearPreview]);
+  useEffect(() => {
+    if (
+      !visible ||
+      busy ||
+      duplicateSource ||
+      importOpen ||
+      confirmingDelete ||
+      confirmingDiscard
+    )
+      return;
+    if (editing) {
+      nameRef.current?.focus({ preventScroll: true });
+      nameRef.current
+        ?.closest(".theme-editor")
+        ?.scrollIntoView?.({ block: "start" });
+    } else if (opener.current) {
+      opener.current.focus();
+      opener.current = null;
+    }
+  }, [
+    editing,
+    visible,
+    busy,
+    duplicateSource,
+    importOpen,
+    confirmingDelete,
+    confirmingDiscard,
+  ]);
 
   async function perform(action: () => Promise<void>) {
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       await action();
     } catch (cause) {
@@ -162,7 +213,6 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
         setDuplicateSource(item);
         return;
       }
-      await theme.select(item.appearance, item.id);
       const editable = await getEditableTheme(item.id);
       const base = await resolveTheme(
         editable.basedOn ??
@@ -193,29 +243,19 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
     await perform(async () => {
       const savedName = draftName.trim();
       await saveThemeEdits(editing.id, savedName, draftTokens);
-      theme.clearPreview();
       setEditing(null);
       await theme.refresh();
-      setNotice(message("{0} saved.", savedName));
     });
   }
 
   async function deleteCurrent() {
     if (!editing) return;
     await perform(async () => {
-      const wasSelected =
-        theme.selection?.lightSelection === editing.id ||
-        theme.selection?.darkSelection === editing.id;
       await removeTheme(editing.id);
       theme.clearPreview();
       setEditing(null);
       setConfirmingDelete(false);
       await theme.refresh();
-      if (wasSelected) {
-        setNotice(tr("Theme deleted. The built-in Theme is active again."));
-      } else {
-        setNotice(tr("Theme deleted."));
-      }
     });
   }
 
@@ -236,9 +276,21 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
     });
   }
 
+  const scene = draftTokens["effects.scene"] ?? baseTokens["effects.scene"];
   const displayedTokens = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     return registry.filter((descriptor) => {
+      if (descriptor.id === "color.background.titlebar") return false;
+      if (descriptor.id === "effects.viscosity" && scene !== "ink")
+        return false;
+      if (
+        mode === "basic" &&
+        (!scene || scene === "none") &&
+        descriptor.id.startsWith("effects.") &&
+        descriptor.id !== "effects.scene" &&
+        descriptor.category === tr("Scene")
+      )
+        return false;
       if (mode === "basic" && !BASIC_TOKENS.has(descriptor.id)) return false;
       return (
         !normalized ||
@@ -247,7 +299,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
         descriptor.category.toLocaleLowerCase().includes(normalized)
       );
     });
-  }, [mode, query, registry]);
+  }, [mode, query, registry, scene]);
 
   const sections = useMemo(() => {
     const grouped = new Map<string, ThemeTokenDescriptor[]>();
@@ -259,7 +311,10 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
     return [...grouped.entries()];
   }, [displayedTokens]);
 
-  const previewTokens = { ...baseTokens, ...draftTokens };
+  const previewTokens = useMemo(
+    () => ({ ...baseTokens, ...draftTokens }),
+    [baseTokens, draftTokens],
+  );
   const contrast = contrastReport(previewTokens);
   const dirty =
     editing !== null &&
@@ -271,7 +326,6 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       setConfirmingDiscard(true);
       return;
     }
-    theme.clearPreview();
     setEditing(null);
   }
 
@@ -288,8 +342,11 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
         </div>
         <button
           type="button"
-          disabled={!libraryReady || busy}
-          onClick={() => setImportOpen(true)}
+          disabled={!libraryReady || busy || !!editing}
+          onClick={(e) => {
+            opener.current = e.currentTarget;
+            setImportOpen(true);
+          }}
         >
           <FileUp aria-hidden="true" size={16} /> {tr("Import Theme")}
         </button>
@@ -305,11 +362,6 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
           {error ?? theme.error}
         </p>
       )}
-      {notice && (
-        <p className="theme-notice" role="status">
-          {notice}
-        </p>
-      )}
       {theme.catalog?.warnings.map((warning) => (
         <p className="theme-warning" key={warning}>
           {warning}
@@ -319,7 +371,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       <Toggle
         className="system-theme-toggle"
         checked={theme.selection?.followSystemAppearance ?? false}
-        disabled={!libraryReady || busy || !theme.selection}
+        disabled={!libraryReady || busy || !!editing || !theme.selection}
         onChange={(event) =>
           void perform(() => theme.setFollowSystem(event.target.checked))
         }
@@ -343,9 +395,11 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
             >
               <button
                 className="theme-preview"
-                aria-pressed={active}
+                aria-pressed={
+                  theme.selection?.followSystemAppearance ? selected : active
+                }
                 type="button"
-                disabled={busy}
+                disabled={busy || !!editing}
                 aria-label={message(
                   "Use {0} for {1} appearance",
                   item.name,
@@ -356,6 +410,7 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
                 }
                 style={previewStyle(colors)}
               >
+                {colors && <ScenePreview tokens={colors} />}
                 <span className="theme-preview-surface">
                   <span className="theme-preview-accent" />
                   <span className="theme-preview-lyric" data-state="past" />
@@ -375,16 +430,19 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
               <div className="theme-card-actions">
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !!editing}
                   aria-label={`${item.builtIn ? tr("Duplicate") : tr("Edit")} ${item.name}`}
                   title={item.builtIn ? tr("Duplicate") : tr("Edit")}
-                  onClick={() => void beginEdit(item)}
+                  onClick={(e) => {
+                    opener.current = e.currentTarget;
+                    void beginEdit(item);
+                  }}
                 >
                   <Palette aria-hidden="true" size={16} />
                 </button>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !!editing}
                   title={tr("Export")}
                   aria-label={message("Export {0}", item.name)}
                   onClick={() => void prepareExport(item)}
@@ -400,21 +458,23 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
       {editing && (
         <div
           className="theme-editor"
+          data-basic={mode === "basic" || undefined}
           aria-label={message("Edit {0}", editing.name)}
         >
           <div className="theme-editor-heading">
             <label>
               <span>{tr("Theme name")}</span>
               <input
+                ref={nameRef}
                 value={draftName}
                 onChange={(event) => setDraftName(event.target.value)}
               />
             </label>
             <div className="theme-editor-actions">
               <span className="theme-editor-state" role="status">
-                {dirty ? tr("Unsaved changes") : tr("Saved")}
+                {dirty ? tr("Unsaved changes") : null}
               </span>
-              <button type="button" onClick={closeEditor}>
+              <button type="button" disabled={busy} onClick={closeEditor}>
                 <X aria-hidden="true" size={16} /> {tr("Close")}
               </button>
               <button
@@ -465,16 +525,40 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
             </button>
           </div>
 
-          <div
-            className="contrast-status"
-            data-warning={!contrast.ok || undefined}
-          >
-            <strong>
-              {contrast.ok ? tr("Contrast AA") : tr("Contrast warning")}
-            </strong>
-            <span>{contrast.message}</span>
+          <div className="theme-live" style={previewStyle(previewTokens)}>
+            <ScenePreview tokens={previewTokens} interactive>
+              <div className="theme-live-sample" aria-hidden="true">
+                <div>
+                  <small>{tr("Now playing")}</small>
+                  <strong>Signal Bloom</strong>
+                  <span>Northbound</span>
+                </div>
+                <div>
+                  <small>{tr("Lyrics")}</small>
+                  <strong>Afterimage</strong>
+                  <span>Low Tide</span>
+                </div>
+                <div>
+                  <SkipBack size={16} />
+                  <Play size={30} fill="currentColor" />
+                  <SkipForward size={16} />
+                </div>
+              </div>
+            </ScenePreview>
           </div>
-
+          <details
+            className="contrast-status"
+            data-warning={contrast.ok === false || undefined}
+          >
+            <summary>
+              {contrast.ok === null
+                ? tr("Contrast")
+                : contrast.ok
+                  ? tr("Contrast AA")
+                  : tr("Contrast warning")}
+            </summary>
+            <span>{contrast.message}</span>
+          </details>
           <div className="theme-token-sections">
             {sections.length === 0 && (
               <p className="theme-token-empty" role="status">
@@ -603,7 +687,6 @@ export function AppearanceEditor({ libraryReady }: { libraryReady: boolean }) {
               type="button"
               onClick={() => {
                 setConfirmingDiscard(false);
-                theme.clearPreview();
                 setEditing(null);
               }}
             >
@@ -709,6 +792,22 @@ function ThemeTokenControl({
               }}
             />
           </>
+        ) : descriptor.id === "effects.scene" ||
+          descriptor.id === "effects.corner" ? (
+          <select
+            id={id}
+            value={String(value)}
+            onChange={(event) => onChange(event.target.value)}
+          >
+            {(descriptor.id === "effects.scene"
+              ? ["none", "ink"]
+              : ["left", "right"]
+            ).map((key) => (
+              <option key={key} value={key}>
+                {tr(key[0].toUpperCase() + key.slice(1))}
+              </option>
+            ))}
+          </select>
         ) : descriptor.kind === "boolean" ? (
           <Checkbox
             id={id}
@@ -921,6 +1020,11 @@ function previewStyle(tokens?: Record<string, ThemeTokenValue>) {
       "color.background.canvas",
       "transparent",
     ),
+    "--theme-preview-on-accent": colorToken(
+      tokens,
+      "color.accent.onAccent",
+      "currentColor",
+    ),
     "--theme-preview-surface": colorToken(
       tokens,
       "color.background.surface",
@@ -1032,7 +1136,7 @@ export function contrastReport(tokens: Record<string, ThemeTokenValue>) {
   ];
   if (values.some((value) => value === null)) {
     return {
-      ok: true,
+      ok: null,
       message: tr(
         "OKLCH contrast is checked again by the Theme Engine when saved.",
       ),
@@ -1043,7 +1147,13 @@ export function contrastReport(tokens: Record<string, ThemeTokenValue>) {
   const ok = values.every((value) => value !== null && value >= 4.5);
   return {
     ok,
-    message: `Text ${safeBody.toFixed(2)}:1 · Accent ${safeControl.toFixed(2)}:1 · Lyrics active ${active.toFixed(2)}:1, past ${past.toFixed(2)}:1, upcoming ${upcoming.toFixed(2)}:1, translation ${translation.toFixed(2)}:1${ok ? "" : " — target 4.5:1"}`,
+    message:
+      message(
+        "Text {0}:1 · Accent {1}:1 · Lyrics active {2}:1, past {3}:1, upcoming {4}:1, translation {5}:1",
+        ...[safeBody, safeControl, active, past, upcoming, translation].map(
+          (x) => x.toFixed(2),
+        ),
+      ) + (ok ? "" : tr(" — target 4.5:1")),
   };
 }
 

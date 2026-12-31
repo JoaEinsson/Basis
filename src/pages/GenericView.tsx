@@ -1,3 +1,4 @@
+import { PlayingWave } from "../components/player/PlayingWave";
 import { message } from "../lib/i18n";
 import { tr, viewTitle } from "../lib/i18n";
 import { SelectionActions } from "../components/library/SelectionActions";
@@ -1252,6 +1253,11 @@ function PlayableTracks({
                     seed={track.relPath}
                   />
                   <span className="entity-title">
+                    {playing && (
+                      <PlayingWave
+                        active={player.snapshot?.status === "playing"}
+                      />
+                    )}
                     {displayTrackTitle(track.title, track.relPath)}
                   </span>
                   <span className="entity-subtitle">
@@ -1338,6 +1344,7 @@ function PlayableTracks({
       <TrackList
         tracks={tracks}
         playingTrackId={player.snapshot?.currentTrack?.track.id}
+        playing={player.snapshot?.status === "playing"}
         density={entry.density}
         layout={entry.layout}
         visibleFields={

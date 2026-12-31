@@ -1,3 +1,4 @@
+import { PlayingWave } from "./PlayingWave";
 import { focusableElements } from "../ui/Dialog";
 import { message } from "../../lib/i18n";
 import { tr } from "../../lib/i18n";
@@ -7,6 +8,7 @@ import {
   ArrowUp,
   ListPlus,
   ListX,
+  CircleStop,
   PanelTopOpen,
   Infinity as RepeatInfinity,
   Undo2,
@@ -171,16 +173,6 @@ export function QueuePane() {
           </IconButton>
         </header>
         <div className="queue-actions">
-          <button
-            className="stop-after"
-            disabled={!currentId}
-            aria-pressed={!!currentId && snapshot.stopAfter === currentId}
-            onClick={() => void player.queueAction({ action: "stop_after" })}
-          >
-            {currentId && snapshot.stopAfter === currentId
-              ? tr("Cancel stop")
-              : tr("Stop after this track")}
-          </button>
           <IconButton
             aria-label={tr("Continue with daily mix")}
             title={tr("Continue with daily mix")}
@@ -414,7 +406,15 @@ export function QueuePane() {
                     }}
                   >
                     <InsertionMarker active={dropIndex === index} />
-                    <span className="queue-position">{index + 1}</span>
+                    <span className="queue-position">
+                      {queueState === "current" ? (
+                        <span aria-hidden>
+                          <PlayingWave active={snapshot.status === "playing"} />
+                        </span>
+                      ) : (
+                        index + 1
+                      )}
+                    </span>
                     <span className="queue-item-copy">
                       <strong title={title}>{title}</strong>
                       <small>{item.track.artist ?? tr("Unknown artist")}</small>
@@ -434,6 +434,27 @@ export function QueuePane() {
                             ? tr("Up next")
                             : tr("Upcoming")}
                     </span>
+                    {queueState === "current" && (
+                      <IconButton
+                        className="stop-after"
+                        aria-pressed={snapshot.stopAfter === currentId}
+                        aria-label={
+                          snapshot.stopAfter === currentId
+                            ? tr("Cancel stop")
+                            : tr("Stop after this track")
+                        }
+                        title={
+                          snapshot.stopAfter === currentId
+                            ? tr("Cancel stop")
+                            : tr("Stop after this track")
+                        }
+                        onClick={() =>
+                          void player.queueAction({ action: "stop_after" })
+                        }
+                      >
+                        <CircleStop size={17} />
+                      </IconButton>
+                    )}
                     {reorderable && (
                       <span className="queue-reorder-controls">
                         <IconButton

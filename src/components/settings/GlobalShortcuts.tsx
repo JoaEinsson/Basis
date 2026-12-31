@@ -138,9 +138,9 @@ export function GlobalShortcuts({ local }: { local: ShortcutBinding[] }) {
                       );
                   }}
                 />
-                {!state.portal && (
+                {!state.portal && chord && (
                   <Button
-                    disabled={!chord || busy}
+                    disabled={busy}
                     aria-label={message("Clear global shortcut for {0}", label)}
                     onClick={() => bind(action, "")}
                   >

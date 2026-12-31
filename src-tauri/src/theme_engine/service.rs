@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     domain::theme::{
         EditableTheme, ResolvedTheme, ThemeAppearance, ThemeCatalog, ThemeDocument,
-        ThemeSelectionDto, ThemeSummary, ThemeTokenValue, CHROMATIC_ID, NOCTURNE_ID, PAPER_ID,
+        ThemeSelectionDto, ThemeSummary, ThemeTokenValue, ACID_ID, IRIS_ID, NOCTURNE_ID, PAPER_ID,
         THEME_FORMAT, THEME_SCHEMA_VERSION,
     },
     portable::{
@@ -24,6 +24,7 @@ use super::registry::{
     validate_and_canonicalize,
 };
 
+const RETIRED_CHROMATIC: &str = "builtin:chromatic";
 const MAX_THEME_BYTES: u64 = 512 * 1024;
 const MAX_THEME_TOKENS: usize = 512;
 const THEME_SCHEMA_URL: &str =
@@ -67,7 +68,7 @@ pub fn resolve_theme(
     runtime_accent: Option<&str>,
 ) -> Result<ResolvedTheme, String> {
     let mut warnings = Vec::new();
-    let requested = find_theme(root, requested_id)?;
+    let requested = find_theme(root, current_theme_id(requested_id))?;
     let selected = if let Some(theme) = requested {
         theme
     } else {
@@ -135,7 +136,7 @@ pub fn duplicate_theme(root: &Path, source_id: &str, name: &str) -> Result<Theme
         find_theme(root, source_id)?.ok_or_else(|| format!("Theme {source_id} does not exist"))?;
     let trimmed_name = validate_name(name)?;
     let based_on = ultimate_builtin_base(&source)?;
-    let source_is_builtin = source.id.starts_with("builtin:");
+    let source_is_builtin = source.id.starts_with("builtin:") && source.based_on.is_none();
     let mut duplicate = source;
     duplicate.id = Uuid::new_v4().to_string();
     duplicate.name = trimmed_name;
@@ -189,7 +190,11 @@ pub fn import_theme(root: &Path, json: &str, replace: bool) -> Result<ThemeSumma
 }
 
 pub fn export_theme(root: &Path, id: &str) -> Result<String, String> {
-    let document = find_theme(root, id)?.ok_or_else(|| format!("Theme {id} does not exist"))?;
+    let mut document = find_theme(root, id)?.ok_or_else(|| format!("Theme {id} does not exist"))?;
+    if id.starts_with("builtin:") {
+        document.based_on = Some(ultimate_builtin_base(&document)?);
+        document.id = Uuid::new_v4().to_string();
+    }
     serde_json::to_string_pretty(&document)
         .map(|json| format!("{json}\n"))
         .map_err(|error| format!("Could not export theme: {error}"))
@@ -238,10 +243,17 @@ pub fn set_theme_selection(
 }
 
 pub fn built_in_themes() -> Result<Vec<ThemeDocument>, String> {
+    static THEMES: std::sync::OnceLock<Result<Vec<ThemeDocument>, String>> =
+        std::sync::OnceLock::new();
+    THEMES.get_or_init(load_presets).clone()
+}
+
+fn load_presets() -> Result<Vec<ThemeDocument>, String> {
     [
         include_str!("../../themes/paper.json"),
         include_str!("../../themes/nocturne.json"),
-        include_str!("../../themes/chromatic.json"),
+        include_str!("../../themes/iris.json"),
+        include_str!("../../themes/acid.json"),
     ]
     .into_iter()
     .map(|source| {
@@ -287,7 +299,8 @@ pub fn validate_theme(document: &ThemeDocument, allow_builtin: bool) -> Result<(
         }
     }
     if document.id.starts_with("builtin:") {
-        if !allow_builtin || ![PAPER_ID, NOCTURNE_ID, CHROMATIC_ID].contains(&document.id.as_str())
+        if !allow_builtin
+            || ![PAPER_ID, NOCTURNE_ID, IRIS_ID, ACID_ID].contains(&document.id.as_str())
         {
             return Err("Theme uses a reserved built-in ID".to_owned());
         }
@@ -297,7 +310,7 @@ pub fn validate_theme(document: &ThemeDocument, allow_builtin: bool) -> Result<(
             .based_on
             .as_deref()
             .ok_or_else(|| "Custom themes must inherit from a permanent built-in".to_owned())?;
-        if ![PAPER_ID, NOCTURNE_ID, CHROMATIC_ID].contains(&base) {
+        if ![PAPER_ID, NOCTURNE_ID].contains(&base) {
             return Err("Custom themes may inherit only from permanent built-ins".to_owned());
         }
     }
@@ -413,7 +426,19 @@ fn migrate_theme(document: &mut ThemeDocument) -> Result<(), String> {
             Ok(())
         }
         version => Err(format!("Theme schema version {version} is unsupported")),
+    }?;
+    // Old sparse themes may still name the retired base. Carry its two
+    // distinct defaults forward without replacing any authored overrides.
+    if document.based_on.as_deref() == Some(RETIRED_CHROMATIC) {
+        document.based_on = Some(NOCTURNE_ID.to_owned());
+        for (key, value) in [
+            ("effects.ambientGlowStrength", serde_json::json!(0.45)),
+            ("motion.duration.normal", serde_json::json!(200)),
+        ] {
+            document.tokens.entry(key.to_owned()).or_insert(value);
+        }
     }
+    Ok(())
 }
 
 fn apply_document_tokens(
@@ -483,7 +508,7 @@ fn apply_contrast_policy(
 }
 
 fn ultimate_builtin_base(document: &ThemeDocument) -> Result<String, String> {
-    if document.id.starts_with("builtin:") {
+    if document.id.starts_with("builtin:") && document.based_on.is_none() {
         return Ok(document.id.clone());
     }
     let base = document
@@ -618,10 +643,18 @@ fn theme_summary(document: &ThemeDocument) -> ThemeSummary {
     }
 }
 
+fn current_theme_id(id: &str) -> &str {
+    if id == RETIRED_CHROMATIC {
+        NOCTURNE_ID
+    } else {
+        id
+    }
+}
+
 fn selection_dto(selection: &crate::portable::workspace::ThemeSelection) -> ThemeSelectionDto {
     ThemeSelectionDto {
         light_selection: selection.light_selection.clone(),
-        dark_selection: selection.dark_selection.clone(),
+        dark_selection: current_theme_id(&selection.dark_selection).to_owned(),
         follow_system_appearance: selection.follow_system_appearance,
     }
 }
@@ -694,7 +727,13 @@ mod tests {
         assert_eq!(schema["properties"]["format"]["const"], "basis-theme");
         let validator = jsonschema::JSONSchema::compile(&schema).unwrap();
         let themes = built_in_themes().unwrap();
-        assert_eq!(themes.len(), 3);
+        assert_eq!(
+            themes
+                .iter()
+                .map(|theme| theme.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Paper", "Nocturne", "Íris", "Acid"]
+        );
         for theme in &themes {
             let document = serde_json::to_value(theme).unwrap();
             assert!(
@@ -714,6 +753,85 @@ mod tests {
                 "Paper must explicitly override the dark color default {token}"
             );
         }
+    }
+
+    #[test]
+    fn retired_selection_and_custom_base_are_read_without_rewriting_user_data() {
+        let root = root();
+        let mut workspace = ensure_workspace(&root).unwrap();
+        workspace.theme.dark_selection = super::RETIRED_CHROMATIC.to_owned();
+        super::write_workspace(&root, &workspace).unwrap();
+        assert_eq!(theme_selection(&root).unwrap().dark_selection, NOCTURNE_ID);
+        assert_eq!(
+            ensure_workspace(&root).unwrap().theme.dark_selection,
+            super::RETIRED_CHROMATIC
+        );
+        let fallback = resolve_theme(&root, super::RETIRED_CHROMATIC, None).unwrap();
+        assert_eq!(fallback.id, NOCTURNE_ID);
+        assert!(fallback.warnings.is_empty());
+        let id = uuid::Uuid::new_v4().to_string();
+        let source = serde_json::json!({
+            "format":"basis-theme","schema_version":1,"id":id,"name":"Studio",
+            "based_on":super::RETIRED_CHROMATIC, "appearance":"dark",
+            "tokens":{"motion.duration.normal":210, "future.token":true},
+            "behavior":{"accent_source":"artwork"}
+        });
+        let path = super::theme_path(&root, &id).unwrap();
+        super::write_atomic_json(&path, &source).unwrap();
+        let original = fs::read(&path).unwrap();
+        let custom = resolve_theme(&root, &id, Some("#ff4f9a")).unwrap();
+        assert_eq!(
+            custom.tokens["color.accent.primary"],
+            ThemeTokenValue::Text("#ff4f9a".into())
+        );
+        assert_eq!(
+            custom.tokens["motion.duration.normal"],
+            ThemeTokenValue::Number(210.0)
+        );
+        assert_eq!(
+            custom.tokens["effects.ambientGlowStrength"],
+            ThemeTokenValue::Number(0.45)
+        );
+        let imported = import_theme(&root, &source.to_string(), false).unwrap();
+        let exported: ThemeDocument =
+            serde_json::from_str(&export_theme(&root, &imported.id).unwrap()).unwrap();
+        assert_eq!(exported.based_on.as_deref(), Some(NOCTURNE_ID));
+        assert_eq!(exported.tokens["future.token"], true);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scenes_roundtrip_as_portable_overrides_of_existing_bases() {
+        let root = root();
+        for id in [super::IRIS_ID, super::ACID_ID] {
+            let source = resolve_theme(&root, id, None).unwrap();
+            let copy = duplicate_theme(&root, id, "Custom scene").unwrap();
+            let json = export_theme(&root, id).unwrap();
+            let imported = import_theme(&root, &json, false).unwrap();
+            for entry in [copy, imported] {
+                let doc = editable_theme(&root, &entry.id).unwrap();
+                assert!(matches!(
+                    doc.based_on.as_deref(),
+                    Some(PAPER_ID | NOCTURNE_ID)
+                ));
+                assert_eq!(
+                    source.tokens,
+                    resolve_theme(&root, &entry.id, None).unwrap().tokens
+                );
+            }
+            set_theme_selection(&root, source.appearance, id, false).unwrap();
+        }
+        for (key, bad) in [
+            ("effects.scene", serde_json::json!("script")),
+            ("effects.corner", serde_json::json!("top")),
+            ("effects.glow", serde_json::json!(7)),
+            ("effects.viscosity", serde_json::json!(-0.1)),
+            ("effects.viscosity", serde_json::json!(1.1)),
+        ] {
+            assert!(super::validate_and_canonicalize(key, &bad).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

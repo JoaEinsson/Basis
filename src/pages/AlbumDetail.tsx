@@ -179,6 +179,7 @@ export function AlbumDetail() {
               albumArtist={detail.album.albumArtist}
               tracks={detail.tracks}
               playingTrackId={player.snapshot?.currentTrack?.track.id}
+              playing={player.snapshot?.status === "playing"}
               onPlayTrack={(track) => void startAlbum(track.id)}
               onPlayNext={(track) =>
                 void player.playCollection([track.id], track.id, "next")

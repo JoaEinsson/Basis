@@ -38,7 +38,10 @@ type ThemeContextValue = {
   refresh: () => Promise<void>;
   select: (appearance: ThemeAppearance, id: string) => Promise<void>;
   setFollowSystem: (follow: boolean) => Promise<void>;
-  preview: (overrides: Record<string, ThemeTokenValue>) => void;
+  preview: (
+    overrides: Record<string, ThemeTokenValue>,
+    appearance: ThemeAppearance,
+  ) => void;
   clearPreview: () => void;
 };
 
@@ -54,10 +57,10 @@ export function ThemeProvider({
   const [catalog, setCatalog] = useState<ThemeCatalog | null>(null);
   const [selection, setSelection] = useState<ThemeSelectionDto | null>(null);
   const [resolved, setResolved] = useState<ResolvedTheme | null>(null);
-  const [previewOverrides, setPreviewOverrides] = useState<Record<
-    string,
-    ThemeTokenValue
-  > | null>(null);
+  const [draft, setDraft] = useState<{
+    tokens: Record<string, ThemeTokenValue>;
+    appearance: ThemeAppearance;
+  } | null>(null);
   const [systemAppearance, setSystemAppearance] =
     useState<ThemeAppearance>(readSystemAppearance);
   const [manualAppearance, setManualAppearance] =
@@ -71,13 +74,8 @@ export function ThemeProvider({
     ? systemAppearance
     : manualAppearance;
   const effectiveTokens = useMemo(
-    () =>
-      resolved
-        ? previewOverrides
-          ? { ...resolved.tokens, ...previewOverrides }
-          : resolved.tokens
-        : {},
-    [previewOverrides, resolved],
+    () => draft?.tokens ?? resolved?.tokens ?? {},
+    [draft, resolved],
   );
 
   const refresh = useCallback(async () => {
@@ -139,7 +137,6 @@ export function ThemeProvider({
       .then((next) => {
         if (generation !== requestGeneration.current) return;
         setResolved(next);
-        setPreviewOverrides(null);
         setError(null);
       })
       .catch((cause) => {
@@ -165,9 +162,6 @@ export function ThemeProvider({
       window.localStorage.setItem(MANUAL_APPEARANCE_KEY, appearance);
       setManualAppearance(appearance);
       setSelection(next);
-      setPreviewOverrides(null);
-      const nextCatalog = await listThemes();
-      setCatalog(nextCatalog);
     },
     [selection?.followSystemAppearance],
   );
@@ -186,23 +180,25 @@ export function ThemeProvider({
   );
 
   const preview = useCallback(
-    (overrides: Record<string, ThemeTokenValue>) =>
-      setPreviewOverrides(overrides),
+    (tokens: Record<string, ThemeTokenValue>, appearance: ThemeAppearance) =>
+      setDraft({ tokens, appearance }),
     [],
   );
-  const clearPreview = useCallback(() => setPreviewOverrides(null), []);
+  const clearPreview = useCallback(() => setDraft(null), []);
 
   useLayoutEffect(() => {
     if (!resolved) return;
     applyCssVariables(resolveCssVariables(effectiveTokens));
     document.documentElement.dataset.themeId = resolved.id;
-    document.documentElement.dataset.themeAppearance = resolved.appearance;
+    document.documentElement.dataset.themeAppearance =
+      draft?.appearance ?? resolved.appearance;
     document.documentElement.dataset.themeReducedMotion = String(
       osReducedMotion &&
         effectiveTokens["motion.reduceWhenOsRequestsReducedMotion"] !== false,
     );
-    document.documentElement.style.colorScheme = resolved.appearance;
-  }, [effectiveTokens, osReducedMotion, resolved]);
+    document.documentElement.style.colorScheme =
+      draft?.appearance ?? resolved.appearance;
+  }, [effectiveTokens, osReducedMotion, resolved, draft]);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
@@ -238,6 +234,11 @@ export function ThemeProvider({
   return (
     <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
   );
+}
+
+export function useSceneEnabled() {
+  const scene = useContext(ThemeContext)?.tokens["effects.scene"];
+  return scene === "ink";
 }
 
 export function useTheme() {

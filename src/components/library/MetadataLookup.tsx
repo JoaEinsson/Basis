@@ -169,7 +169,7 @@ export function MetadataLookup({
     onChange([applyFields(row, choice, selected)]);
     setMessage(tr("Added to draft"));
   }
-  function fillMatches() {
+  function prepareMatches() {
     const populated: Details[] = [];
     const byId = new Map(rows.map((r) => [r.id, r]));
     let skipped = 0;
@@ -197,6 +197,13 @@ export function MetadataLookup({
       );
       if (updates.length) populated.push(applyFields(target, match, updates));
     }
+    return { populated, skipped };
+  }
+  const prepared =
+    rows.length > 1 && status === "done" ? prepareMatches() : null;
+  function fillMatches() {
+    if (!prepared) return;
+    const { populated, skipped } = prepared;
     if (populated.length) onChange(populated);
     setMessage(
       !populated.length && !skipped
@@ -345,9 +352,23 @@ export function MetadataLookup({
                 {tr("Replace existing values")}
               </Toggle>
               {rows.length > 1 && status === "done" && (
-                <Button onClick={fillMatches}>
-                  {tr("Autofill matched tracks")}
-                </Button>
+                <>
+                  {!message && prepared && (
+                    <span role="status">
+                      {formatMessage(
+                        "{0} ready · {1} skipped",
+                        prepared.populated.length,
+                        prepared.skipped,
+                      )}
+                    </span>
+                  )}
+                  <Button
+                    disabled={!prepared?.populated.length}
+                    onClick={fillMatches}
+                  >
+                    {tr("Autofill matched tracks")}
+                  </Button>
+                </>
               )}
               {rows.length > 1 && message && (
                 <span role="status">{message}</span>
@@ -396,7 +417,7 @@ export function MetadataLookup({
                   </option>
                 ))}
               </select>
-              {item.response?.cached && <small>{tr("Cached result")}</small>}
+
               {changes.map((k) => (
                 <label key={k} className="metadata-diff">
                   <span>{fields[k]}</span>

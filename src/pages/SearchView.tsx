@@ -1,7 +1,14 @@
-import { message } from "../lib/i18n";
-import { tr } from "../lib/i18n";
+import { message, tr, viewTitle } from "../lib/i18n";
 import { LyricSearch } from "../components/listening/LyricSearch";
-import { Folder } from "lucide-react";
+import {
+  Folder,
+  Clock3,
+  Heart,
+  Disc3,
+  Users,
+  Music2,
+  Library,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Link,
@@ -27,13 +34,21 @@ import type { GlobalSearchResults, TrackDto } from "../lib/types";
 import { useNavigationStore } from "../stores/navigation";
 
 const EMPTY_SELECTION: string[] = [];
+const destinations = [
+  ["builtin:recently-played", Clock3],
+  ["builtin:favorites", Heart],
+  ["builtin:recently-added", Library],
+  ["builtin:artists", Users],
+  ["builtin:albums", Disc3],
+  ["builtin:tracks", Music2],
+] as const;
 
 export function SearchView() {
   const navigate = useNavigate();
   const location = useLocation();
   const player = usePlayer();
   const [params] = useSearchParams();
-  const { library } = useLibraryContext();
+  const { library, views } = useLibraryContext();
   const query = params.get("q") ?? "";
   const [results, setResults] = useState<GlobalSearchResults | null>(null);
   const [loading, setLoading] = useState(false);
@@ -88,10 +103,19 @@ export function SearchView() {
 
   useEffect(() => {
     function handleEscape(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        document.querySelector(
+          '[role="dialog"],[role="menu"],[aria-modal="true"]',
+        )
+      )
+        return;
       event.preventDefault();
       if (query) navigate("/search", { replace: true });
-      else navigate(-1);
+      else if (window.history.state?.idx > 0) navigate(-1);
+      else navigate("/home", { replace: true });
     }
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
@@ -123,11 +147,18 @@ export function SearchView() {
           {tr("Add a folder before searching your library.")}
         </EmptyState>
       )}
-      {library !== null && !query && (
-        <EmptyState
-          className="search-prompt"
-          title={tr("Search your library")}
-        />
+      {library && !query.trim() && (
+        <nav className="search-shortcuts" aria-label={tr("Library")}>
+          {destinations.map(([id, Icon]) => {
+            const view = views.find((v) => v.id === id);
+            return view ? (
+              <Link key={id} to={`/views/${encodeURIComponent(id)}`}>
+                <Icon size={18} aria-hidden="true" />
+                {viewTitle(view)}
+              </Link>
+            ) : null;
+          })}
+        </nav>
       )}
       {loading && !results && <SearchLoading />}
       {loading && results && (
@@ -164,6 +195,7 @@ export function SearchView() {
               <TrackList
                 tracks={results.tracks}
                 playingTrackId={player.snapshot?.currentTrack?.track.id}
+                playing={player.snapshot?.status === "playing"}
                 selectedIds={selectedTrackIds}
                 onSelectionChange={(ids) =>
                   saveSearchSelection(location.key, ids)
@@ -224,7 +256,7 @@ export function SearchView() {
                         : `/views/${encodeURIComponent(view.id)}`
                     }
                   >
-                    <span className="entity-title">{view.name}</span>
+                    <span className="entity-title">{viewTitle(view)}</span>
                     <span className="entity-subtitle">{tr("View")}</span>
                   </Link>
                 ))}

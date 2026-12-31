@@ -15,6 +15,7 @@ import {
   formatDuration,
 } from "../components/library/format";
 import { useLibraryContext } from "../components/shell/LibraryContext";
+import { PlayingWave } from "../components/player/PlayingWave";
 import { usePlayer } from "../components/player/PlayerContext";
 import {
   ActionMenu,
@@ -236,6 +237,21 @@ export function Insights() {
             <small> · {report.total}</small>
           )}
         </h1>
+      </header>
+      <div className="report-toolbar">
+        {kind !== "history" && (
+          <nav aria-label={tr("Insights")}>
+            {(Object.keys(tabs) as InsightTab[]).map((t) => (
+              <button
+                key={t}
+                aria-pressed={kind === t}
+                onClick={() => change(t)}
+              >
+                {tabs[t]}
+              </button>
+            ))}
+          </nav>
+        )}
         {timed && (
           <div className="period-controls">
             <select
@@ -300,16 +316,7 @@ export function Insights() {
             )}
           </div>
         )}
-      </header>
-      {kind !== "history" && (
-        <nav aria-label={tr("Insights")}>
-          {(Object.keys(tabs) as InsightTab[]).map((t) => (
-            <button key={t} aria-pressed={kind === t} onClick={() => change(t)}>
-              {tabs[t]}
-            </button>
-          ))}
-        </nav>
-      )}
+      </div>
       {error ? (
         <LocalErrorState
           title={
@@ -334,9 +341,7 @@ export function Insights() {
         report.summary?.plays ||
         report.summary?.skips ? (
           <>
-            {period && report.summary && (
-              <Recap period={period} data={report.summary} />
-            )}
+            {period && report.summary && <Recap data={report.summary} />}
             {report.summary && <ListeningTotals data={report.summary} />}
             <div className="insight-ranks">
               <Rankings items={report.artists} kind="artists" />
@@ -473,23 +478,11 @@ export function Insights() {
   );
 }
 
-function Recap({
-  period,
-  data,
-}: {
-  period: NonNullable<ReturnType<typeof calendarRange>>;
-  data: NonNullable<LibraryReport["summary"]>;
-}) {
+function Recap({ data }: { data: NonNullable<LibraryReport["summary"]> }) {
   const player = usePlayer();
   const top = data.topTracks;
   const first = top[0]?.track;
-  const caption =
-    period.month === null
-      ? String(period.year)
-      : new Intl.DateTimeFormat(locale, {
-          month: "long",
-          year: "numeric",
-        }).format(new Date(period.from));
+
   return (
     <section aria-label={tr("Top tracks")} className="recap">
       <div className="recap-cover">
@@ -502,7 +495,6 @@ function Recap({
           />
         )}
         <div>
-          <h2>{caption}</h2>
           <span>
             {message(
               data.activeDays === 1
@@ -527,7 +519,11 @@ function Recap({
                 )
               }
             >
-              <span>{index + 1}</span>
+              {player.snapshot?.currentTrack?.track.id === track.id ? (
+                <PlayingWave active={player.snapshot.status === "playing"} />
+              ) : (
+                <span>{index + 1}</span>
+              )}
               <span className="entity-title">
                 {displayTrackTitle(track.title, track.relPath)}
                 {track.artist && <small> · {track.artist}</small>}
