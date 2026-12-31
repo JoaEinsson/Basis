@@ -4,12 +4,13 @@
 </h1>
 
 <p align="center">
-  A local music player for Windows and Linux.
+  An offline music player for Windows and Linux that keeps your library portable.
 </p>
 
 <p align="center">
   <a href="https://github.com/JoaEinsson/Basis/releases/latest"><strong>Download</strong></a> &nbsp;·&nbsp;
   <a href="#installation">Install</a> &nbsp;·&nbsp;
+  <a href="https://joaeinsson.github.io/Basis-themes/">Themes</a> &nbsp;·&nbsp;
   <a href="#build-from-source">Build</a> &nbsp;·&nbsp;
   <a href="https://github.com/JoaEinsson/Basis/issues">Issues</a>
 </p>
@@ -100,8 +101,6 @@ review the differences before saving.
   translation, pronunciation or transliteration below each line or beside it.
 - **Queue.** Save up to three sessions, undo a removal or stop after the current
   track. Basis restores your session paused.
-- **Themes.** Choose Nocturne or Paper for a quiet background, or try Íris
-  and Acid for ink that moves with the bass. Edit a copy and share it as JSON.
 
 <details>
 <summary>Audio settings and ten-band equalizer</summary>
@@ -136,6 +135,23 @@ shortcuts** to control playback from another app. Linux uses the desktop's
 shortcut settings.
 
 </details>
+
+## Themes
+
+Open **Settings → Appearance** to choose one of four built-in themes.
+Nocturne and Paper keep the background still. In Acid and Íris, ink spreads
+with the bass. Choose **Duplicate** to edit your own copy.
+
+[Browse the theme gallery](https://joaeinsson.github.io/Basis-themes/) to
+preview **Now Playing** and **Library** before downloading a theme.
+
+1. Download the `.basis-theme` file for Basis 0.25.0 or later. On 0.24.0,
+   choose **JSON** for compatible themes.
+2. Open **Settings → Appearance → Import Theme** and select the file.
+3. Choose **Import**, then select the theme to use it.
+
+Use **Export** to share your edits. A `.basis-theme` file includes any
+custom artwork and icons.
 
 ## Control playback from your phone
 
