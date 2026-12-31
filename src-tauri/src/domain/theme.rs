@@ -35,6 +35,8 @@ pub struct ThemeDocument {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub tokens: BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixel_art: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub behavior: ThemeBehavior,
     #[serde(flatten)]
@@ -103,6 +105,9 @@ pub struct ResolvedTheme {
     pub name: String,
     pub appearance: ThemeAppearance,
     pub tokens: BTreeMap<String, ThemeTokenValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub pixel_art: Option<BTreeMap<String, String>>,
     pub warnings: Vec<String>,
 }
 
@@ -115,6 +120,9 @@ pub struct EditableTheme {
     pub based_on: Option<String>,
     pub built_in: bool,
     pub tokens: BTreeMap<String, ThemeTokenValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub pixel_art: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Type)]

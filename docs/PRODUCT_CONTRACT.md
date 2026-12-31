@@ -97,6 +97,14 @@ here before implementation; listing it in the roadmap does not silently change i
 - Layout owns structure and transitions. The Theme Engine owns all visual
   treatment through semantic tokens, including motion. Themes are sparse,
   non-executable JSON, with no CSS/JS/HTML or remote URLs.
+- A user can exchange a theme as plain JSON or as a versioned
+  `.basis-theme` ZIP. Package v1 carries only a manifest and one theme
+  document. Reject unsupported entries and versions before import. Keep
+  the same validated JSON in the library and never extract archive paths.
+  Package v2 adds local pixel art in named PNG slots. Store the images in
+  the same bounded portable document so backups, edits and duplication
+  retain them. Only Basis supplies the renderer, styles, fonts and motion.
+  Keep the artwork optional and outside the installed preset catalog.
 - Optional scenes use built-in renderers with bounded theme parameters.
   Rich themes can target more capable hardware on both desktop platforms.
   Keep basic themes free of scene work. Respect reduced motion, visibility

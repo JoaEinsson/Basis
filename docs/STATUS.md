@@ -1,9 +1,21 @@
 # Current status
 
-Release metadata is prepared for 0.24.0 on top of 0.22.0.
+Release metadata is prepared for 0.25.0 on top of 0.24.0.
 Packaging, publishing and tagging are separate. See the
 [earlier implementation evidence](legacy/history/STATUS_through_0.15.md),
 [architecture](ARCHITECTURE.md) and [release runbook](RELEASE_AND_SIGNING.md).
+
+## 0.25.0 — Portable theme packages
+
+Appearance exchanges JSON, stored ZIP v1 themes and v2 packages with PNG
+artwork. Pixel themes support Night and Dusk palettes. The four built-ins
+stay unchanged. The gallery is maintained in a separate repository.
+All 236 frontend tests passed. Rust imported the unpacked sample in a
+temporary library, selected it, duplicated it and reimported the export.
+Edge fixtures verified both palettes, volume dragging, the editor and
+cleanup on switching to Nocturne and Paper. Next check native file
+selection, export, reimport and playback in a disposable library on
+Windows and Linux. Pages deployment remains manual.
 
 ## 0.23 interface and 0.24 UX audit
 
@@ -58,13 +70,8 @@ view options and filter fixtures also animated without horizontal overflow.
 Recheck the editor transitions in packaged WebView2 and WebKitGTK.
 
 Edge captured four opening rings and the final Basis mark in all four
-palettes. Reduced motion skipped the intro. The separate local Overgrowth
-V3 study ran offline in Edge with synthetic levels, staggered lake shores
-and two palettes. Checked 32 views and states at two sizes, including
-same-tab display previews and first use. No horizontal overflow found in
-measured panels. The waterfall followed pause/resume and reduced motion.
-It is outside the release and the portable theme format. Check the new
-intro in packaged Windows and Linux builds.
+palettes. Reduced motion skipped the intro. Check the new intro in
+packaged Windows and Linux builds.
 
 The track editor has a dedicated scroll region and space for focus rings.
 Edge fixture drags at 1280 × 720, 960 × 600 (125%) and 800 × 1000 moved

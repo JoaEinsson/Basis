@@ -1,6 +1,6 @@
 # Basis roadmap
 
-The current cycle covers 0.24.0 on top of 0.22.0. See [STATUS.md](STATUS.md)
+The current cycle covers 0.25.0 on top of 0.24.0. See [STATUS.md](STATUS.md)
 for implementation evidence and remaining checks. Version numbers below
 identify development scope. Publishing and tagging are separate operations.
 
@@ -204,6 +204,12 @@ and long metadata. Include Paper, Nocturne, Íris, Acid and a custom
 theme from an earlier version. Verify text at 4.5:1, large text and essential
 controls at 3:1 against composited backgrounds at rest and peak. Record
 actual desktop checks separately from mock data and simulated beats.
+
+## 0.25.0 — Portable theme packages
+
+Import and export theme packages alongside JSON. Preserve local pixel
+art through editing, duplication and export. Keep the four built-in themes
+and verify that switching themes clears custom styling.
 
 ## Earlier cycle references
 

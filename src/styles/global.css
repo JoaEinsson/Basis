@@ -4295,6 +4295,23 @@ button.list-entity {
   cursor: pointer;
 }
 
+.theme-file-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mv-space-3);
+  overflow-wrap: anywhere;
+}
+
+.theme-file-selection button {
+  flex-shrink: 0;
+}
+
+.file-input-action:focus-within {
+  outline: var(--mv-focus-outline);
+  outline-offset: 2px;
+}
+
 .file-input-action input {
   position: absolute;
   width: 1px;

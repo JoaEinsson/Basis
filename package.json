@@ -1,7 +1,7 @@
 {
   "name": "basis",
   "private": true,
-  "version": "0.24.0",
+  "version": "0.25.0",
   "license": "Apache-2.0",
   "packageManager": "pnpm@11.17.0",
   "type": "module",
@@ -27,6 +27,7 @@
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-process": "^2.3.1",
     "@tauri-apps/plugin-updater": "^2.10.1",
+    "@zip.js/zip.js": "2.31.0",
     "lucide-react": "^0.468.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

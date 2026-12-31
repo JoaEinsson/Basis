@@ -92,6 +92,44 @@ beforeEach(() => {
   mocks.refresh.mockResolvedValue(undefined);
 });
 
+it("clears stale import data after a failed package and accepts JSON again", async () => {
+  render(<AppearanceEditor libraryReady />);
+  fireEvent.click(screen.getByRole("button", { name: "Import Theme" }));
+  const field = await screen.findByLabelText("Theme JSON");
+  const submit = screen.getByRole("button", { name: "Import" });
+  fireEvent.change(field, { target: { value: '{"name":"old"}' } });
+  expect(submit).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Choose theme file"), {
+    target: { files: [{ name: "bad.basis-theme", size: 1024 * 1024 }] },
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not read");
+  expect(field).toHaveValue("");
+  expect(submit).toBeDisabled();
+  expect(mocks.importTheme).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: '{"name":"new"}' } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(submit).toBeEnabled();
+});
+
+it("shows the chosen file and keeps editing its JSON optional", async () => {
+  render(<AppearanceEditor libraryReady />);
+  fireEvent.click(screen.getByRole("button", { name: "Import Theme" }));
+  const content = '{"name":"Studio"}';
+  const file = {
+    name: "studio.basis-theme.json",
+    size: content.length,
+    arrayBuffer: async () => new TextEncoder().encode(content).buffer,
+  };
+  fireEvent.change(await screen.findByLabelText("Choose theme file"), {
+    target: { files: [file] },
+  });
+  expect(await screen.findByText(file.name)).toBeInTheDocument();
+  expect(screen.queryByLabelText("Theme JSON")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Edit JSON" }));
+  expect(screen.getByLabelText("Theme JSON")).toHaveValue(content);
+  expect(mocks.importTheme).not.toHaveBeenCalled();
+});
+
 it("applies the language directly from the selector", () => {
   const choose = vi.spyOn(i18n, "chooseLanguage").mockImplementation(() => {});
   try {
@@ -181,6 +219,58 @@ it("previews only in Appearance, retains drafts and leaves the selected theme un
   expect(mocks.select).not.toHaveBeenCalled();
   expect(mocks.saveThemeEdits).not.toHaveBeenCalled();
   await waitFor(() => expect(edit).toHaveFocus());
+});
+
+it("keeps the palette picker visible when editing a pixel frame", async () => {
+  const pixelArt = { sky: "AA==", "sky-dusk": "AA==" };
+  mocks.getEditableTheme.mockResolvedValueOnce({
+    id: "custom:test",
+    name: "Custom Test",
+    appearance: "dark",
+    basedOn: "builtin:nocturne",
+    builtIn: false,
+    pixelArt,
+    tokens: { "effects.pixelPalette": "night", "pixel.dusk.accent": "#ffbb55" },
+  });
+  mocks.getThemeTokenRegistry.mockResolvedValueOnce([
+    {
+      id: "effects.pixelPalette",
+      label: "Pixel palette",
+      category: "Scene",
+      kind: "text",
+      defaultValue: "none",
+    },
+    {
+      id: "effects.scene",
+      label: "Background scene",
+      category: "Scene",
+      kind: "text",
+      defaultValue: "none",
+    },
+  ]);
+  render(<AppearanceEditor libraryReady />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Custom Test" }),
+  );
+  const select = await screen.findByRole("combobox", { name: /Pixel palette/ });
+  expect(select).toHaveValue("night");
+  expect(
+    screen.queryByRole("combobox", { name: /Background scene/ }),
+  ).toBeNull();
+  fireEvent.change(select, { target: { value: "dusk" } });
+  expect(mocks.preview).toHaveBeenLastCalledWith(
+    expect.objectContaining({ "color.accent.primary": "#ffbb55" }),
+    "dark",
+    pixelArt,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(mocks.saveThemeEdits).toHaveBeenCalledWith(
+      "custom:test",
+      "Custom Test",
+      { "effects.pixelPalette": "dusk", "pixel.dusk.accent": "#ffbb55" },
+    ),
+  );
 });
 
 it("edits a scene, previews a bass hit and saves the portable override", async () => {

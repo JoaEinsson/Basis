@@ -87,6 +87,9 @@ pub fn validate_and_canonicalize(
                 .ok_or_else(|| format!("Theme token {id} must be text"))?;
             validate_safe_text(text)?;
             match id {
+                "effects.pixelPalette" if !matches!(text, "none" | "night" | "dusk") => {
+                    return Err("Invalid pixel palette".to_owned())
+                }
                 "effects.scene" if !matches!(text, "none" | "ink") => {
                     return Err("Invalid scene".to_owned())
                 }
@@ -194,6 +197,24 @@ fn definitions() -> &'static [Definition] {
 
 fn build_registry() -> Vec<Definition> {
     let mut result = vec![
+        text("effects.pixelPalette", "Pixel palette", "Scene", "none"),
+        color("pixel.dusk.canvas", "Dusk canvas", "Pixel art", "#1c1427"),
+        color("pixel.dusk.surface", "Dusk surface", "Pixel art", "#392337"),
+        color("pixel.dusk.menu", "Dusk menu", "Pixel art", "#29182c"),
+        color("pixel.dusk.player", "Dusk player", "Pixel art", "#1b101f"),
+        color("pixel.dusk.accent", "Dusk accent", "Pixel art", "#ffc05f"),
+        color(
+            "pixel.dusk.progress",
+            "Dusk progress",
+            "Pixel art",
+            "#ffba63",
+        ),
+        color(
+            "pixel.dusk.secondary",
+            "Dusk secondary text",
+            "Pixel art",
+            "#eed5c7",
+        ),
         text("effects.scene", "Background scene", "Scene", "none"),
         text("effects.corner", "Corner", "Scene", "left"),
         color("effects.pigment.outer", "Outer pigment", "Scene", "#125745"),

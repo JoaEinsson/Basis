@@ -395,6 +395,30 @@ their appearance is theme-controlled. See D80.
 
 ## Theme Engine
 
+The desktop file picker accepts plain JSON and `.basis-theme` packages.
+Package v1 is a stored ZIP (method 0) with exactly two root UTF-8 files.
+`manifest.json` (4 KiB) contains `format: "basis-theme-package"`,
+`package_version: 1` and `theme_id` matching the custom UUID in
+`theme.json` (512 KiB). The importer caps the whole file at 520 KiB,
+checks entry names, sizes, CRC and the package and app versions in memory,
+then passes the theme document to the existing Rust import command.
+The ZIP codec loads on demand. No entry is extracted to disk.
+Export uses the same Rust document for both formats. The static gallery
+ships screenshots and download hashes separately from the package.
+
+Package v2 keeps the two root files and adds stored `art/<slot>.png`
+entries. The reader caps the archive at 584 KiB. It rebuilds the optional
+`pixel_art` map in the same 512 KiB portable JSON document, with no sidecar
+paths. Rust validates 20 fixed scene and interface slots, up to 140 optional
+icon masks and per-slot geometry. It accepts only static 8-bit RGBA PNGs
+and decodes them before import. Editing, duplicating and exporting preserve
+the images. Ordinary themes continue to use v1.
+
+`effects.pixelPalette` selects the night or dusk frame. Dusk colors resolve
+before contrast checks. Basis supplies the lazy stylesheet, font and motion.
+The frame uses the existing audio analysis and removes its styles on theme
+switch. The preset artwork is distributed separately. Import stays local.
+
 The canonical token registry must be a shareable data artifact containing a
 stable ID, type, hard-default value, range/unit, and category. Resolution is:
 

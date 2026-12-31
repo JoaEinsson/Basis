@@ -24,6 +24,7 @@ import type {
   ThemeTokenValue,
 } from "../lib/types";
 import { applyCssVariables, resolveCssVariables } from "./cssVariables";
+import { pixelPalette, type PixelArt } from "./pixelArt";
 
 const MANUAL_APPEARANCE_KEY = "basis.theme.manualAppearance";
 
@@ -41,6 +42,7 @@ type ThemeContextValue = {
   preview: (
     overrides: Record<string, ThemeTokenValue>,
     appearance: ThemeAppearance,
+    pixelArt?: PixelArt,
   ) => void;
   clearPreview: () => void;
 };
@@ -60,6 +62,7 @@ export function ThemeProvider({
   const [draft, setDraft] = useState<{
     tokens: Record<string, ThemeTokenValue>;
     appearance: ThemeAppearance;
+    pixelArt?: PixelArt;
   } | null>(null);
   const [systemAppearance, setSystemAppearance] =
     useState<ThemeAppearance>(readSystemAppearance);
@@ -180,11 +183,33 @@ export function ThemeProvider({
   );
 
   const preview = useCallback(
-    (tokens: Record<string, ThemeTokenValue>, appearance: ThemeAppearance) =>
-      setDraft({ tokens, appearance }),
+    (
+      tokens: Record<string, ThemeTokenValue>,
+      appearance: ThemeAppearance,
+      pixelArt?: PixelArt,
+    ) => setDraft({ tokens, appearance, pixelArt }),
     [],
   );
   const clearPreview = useCallback(() => setDraft(null), []);
+
+  const art = draft ? draft.pixelArt : resolved?.pixelArt;
+  const palette = pixelPalette(effectiveTokens["effects.pixelPalette"]);
+  useLayoutEffect(() => {
+    if (!art || !palette || !enabled) return;
+    let cancelled = false;
+    let dispose: (() => void) | undefined;
+    void import("./pixelFrame")
+      .then(({ mountFrame }) => {
+        if (!cancelled) dispose = mountFrame(art, palette);
+      })
+      .catch(() => {
+        if (!cancelled) setError(tr("Could not load theme artwork."));
+      });
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, [art, palette, enabled]);
 
   useLayoutEffect(() => {
     if (!resolved) return;
@@ -237,8 +262,11 @@ export function ThemeProvider({
 }
 
 export function useSceneEnabled() {
-  const scene = useContext(ThemeContext)?.tokens["effects.scene"];
-  return scene === "ink";
+  const tokens = useContext(ThemeContext)?.tokens;
+  return (
+    tokens?.["effects.scene"] === "ink" ||
+    !!pixelPalette(tokens?.["effects.pixelPalette"])
+  );
 }
 
 export function useTheme() {

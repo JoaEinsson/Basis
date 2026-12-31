@@ -148,6 +148,17 @@
 .scene-swatch .scene-art {
   width: 88%;
 }
+.pixel-swatch {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.scene-study .pixel-swatch {
+  z-index: -1;
+  opacity: 0.55;
+}
 .scene-study {
   position: relative;
   isolation: isolate;

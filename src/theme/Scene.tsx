@@ -17,6 +17,7 @@ import {
 } from "../components/listening/audioFrames";
 import { tr } from "../lib/i18n";
 import { inkSimulation, quiet, type Motion } from "./ink";
+import { pixelPalette, type PixelArt } from "./pixelArt";
 import "./scene.css";
 
 type Tokens = Record<string, ThemeTokenValue>;
@@ -208,9 +209,48 @@ function Surface({
   );
 }
 
+function FrameMotion({ tokens }: { tokens: Tokens }) {
+  const { running, fps } = useAudioMotion();
+  const { snapshot } = usePlayer();
+  const track = snapshot?.currentTrack?.queueId;
+  const decay = bounded(tokens, "decay", 300, 2000, 640);
+  const response = bounded(tokens, "response", 0, 1.5, 1);
+  useEffect(() => {
+    if (!running || !response) return;
+    const root = document.documentElement;
+    const envelope = motionEnvelope(decay);
+    const reset = () => {
+      delete root.dataset.pixelLive;
+      root.style.removeProperty("--mv-pixel-hit");
+    };
+    let last = performance.now();
+    const stop = subscribeAudio({
+      fps,
+      failed: reset,
+      draw: (frame) => {
+        const now = performance.now();
+        const { hit } = envelope(frame, Math.max(16, now - last));
+        last = now;
+        if (!root.dataset.pixelLive) root.dataset.pixelLive = "true";
+        root.style.setProperty(
+          "--mv-pixel-hit",
+          Math.min(1, hit * response).toFixed(2),
+        );
+      },
+    });
+    return () => {
+      stop();
+      reset();
+    };
+  }, [fps, running, track, decay, response]);
+  return null;
+}
+
 export function ThemeScene({ stage }: { stage: boolean }) {
   const { tokens } = useTheme();
   const mini = useDesktop()?.state.mini;
+  if (pixelPalette(tokens["effects.pixelPalette"]))
+    return stage && !mini ? <FrameMotion tokens={tokens} /> : null;
   if (mini || !hasScene(tokens)) return null;
   return (
     <div className="theme-scene" data-stage={stage}>
@@ -223,10 +263,12 @@ function hasScene(tokens: Tokens) {
 }
 export function ScenePreview({
   tokens,
+  art,
   interactive = false,
   children,
 }: {
   tokens: Tokens;
+  art?: PixelArt | null;
   interactive?: boolean;
   children?: ReactNode;
 }) {
@@ -268,6 +310,27 @@ export function ScenePreview({
     if (!reduced || hit % 2) handle = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(handle);
   }, [tokens, hit, interactive, strength]);
+  const palette = pixelPalette(tokens["effects.pixelPalette"]);
+  if (art && palette) {
+    const image = (
+      <img
+        className="pixel-swatch"
+        src={
+          "data:image/png;base64," +
+          art[palette === "night" ? "sky" : "sky-dusk"]
+        }
+        alt=""
+      />
+    );
+    return interactive ? (
+      <div className="scene-study">
+        {image}
+        {children}
+      </div>
+    ) : (
+      <span className="scene-swatch">{image}</span>
+    );
+  }
   if (!hasScene(tokens) && !interactive) return null;
   if (!interactive)
     return (

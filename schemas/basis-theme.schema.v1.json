@@ -33,6 +33,42 @@
       "maxProperties": 512,
       "additionalProperties": true
     },
+    "pixel_art": {
+      "type": "object",
+      "description": "Static RGBA PNGs encoded in base64. Package v2 stores each image separately under art/.",
+      "maxProperties": 160,
+      "required": [
+        "sky",
+        "sky-dusk",
+        "moon",
+        "falls",
+        "falls-dusk",
+        "branch",
+        "moss",
+        "wood",
+        "fitting",
+        "leaf",
+        "jade",
+        "iris",
+        "amber",
+        "gem",
+        "timber",
+        "sprig",
+        "fern",
+        "lamp",
+        "word",
+        "picker"
+      ],
+      "patternProperties": {
+        "^icon-[a-z0-9-]{1,48}$": {
+          "allOf": [{ "$ref": "#/definitions/png" }, { "maxLength": 4096 }]
+        },
+        "^(sky(-dusk)?|moon|falls(-dusk)?|branch|moss|wood|fitting|leaf|jade|iris|amber|gem|timber|sprig|fern|lamp|word|picker)$": {
+          "$ref": "#/definitions/png"
+        }
+      },
+      "additionalProperties": false
+    },
     "behavior": {
       "type": "object",
       "required": ["accent_source", "contrast_policy"],
@@ -41,6 +77,14 @@
         "contrast_policy": { "enum": ["warn", "correct-critical"] }
       },
       "additionalProperties": true
+    }
+  },
+  "definitions": {
+    "png": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 163840,
+      "pattern": "^iVBORw0KGgoAAAANSUhEUg[A-Za-z0-9+/]+={0,2}$"
     }
   },
   "additionalProperties": true

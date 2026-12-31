@@ -38,7 +38,9 @@ import type {
   ThemeTokenDescriptor,
   ThemeTokenValue,
 } from "../../lib/types";
+import { packTheme, readThemeFile } from "../../theme/package";
 import { ScenePreview } from "../../theme/Scene";
+import { duskRoles, previewPalette } from "../../theme/pixelArt";
 import { useTheme } from "../../theme/ThemeProvider";
 import {
   Button,
@@ -51,6 +53,7 @@ import {
 } from "../ui";
 
 const BASIC_TOKENS = new Set([
+  "effects.pixelPalette",
   "effects.scene",
   "effects.corner",
   "effects.response",
@@ -160,7 +163,12 @@ export function AppearanceEditor({
 
   useEffect(() => {
     if (!editing) return;
-    if (visible) preview({ ...baseTokens, ...draftTokens }, editing.appearance);
+    if (visible)
+      preview(
+        previewPalette({ ...baseTokens, ...draftTokens }),
+        editing.appearance,
+        editing.pixelArt ?? undefined,
+      );
   }, [baseTokens, draftTokens, editing, preview, visible]);
   useEffect(() => {
     if (!editing || !visible) return;
@@ -178,9 +186,15 @@ export function AppearanceEditor({
       return;
     if (editing) {
       nameRef.current?.focus({ preventScroll: true });
-      nameRef.current
-        ?.closest(".theme-editor")
-        ?.scrollIntoView?.({ block: "start" });
+      const editor = nameRef.current?.closest(".theme-editor");
+      const canvas = editor?.closest(".main-canvas");
+      if (canvas && editor) {
+        // scrollIntoView would also move the fixed window chrome for tall themes.
+        canvas.scrollTop +=
+          editor.getBoundingClientRect().top -
+          canvas.getBoundingClientRect().top -
+          20;
+      }
     } else if (opener.current) {
       opener.current.focus();
       opener.current = null;
@@ -277,21 +291,43 @@ export function AppearanceEditor({
   }
 
   const scene = draftTokens["effects.scene"] ?? baseTokens["effects.scene"];
+  const hasArt = !!editing?.pixelArt;
+  const palette = hasArt ? draftTokens["effects.pixelPalette"] : undefined;
+  const framed = palette === "night" || palette === "dusk";
   const displayedTokens = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     return registry.filter((descriptor) => {
+      if (descriptor.id === "effects.pixelPalette" && !hasArt) return false;
+      const dusk = palette === "dusk";
+      if (descriptor.id.startsWith("pixel.dusk.") && !dusk) return false;
+      if (dusk && Object.hasOwn(duskRoles, descriptor.id)) return false;
+      if (
+        framed &&
+        descriptor.category === tr("Scene") &&
+        !["effects.pixelPalette", "effects.response", "effects.decay"].includes(
+          descriptor.id,
+        )
+      )
+        return false;
       if (descriptor.id === "color.background.titlebar") return false;
       if (descriptor.id === "effects.viscosity" && scene !== "ink")
         return false;
       if (
         mode === "basic" &&
+        !framed &&
         (!scene || scene === "none") &&
         descriptor.id.startsWith("effects.") &&
+        descriptor.id !== "effects.pixelPalette" &&
         descriptor.id !== "effects.scene" &&
         descriptor.category === tr("Scene")
       )
         return false;
-      if (mode === "basic" && !BASIC_TOKENS.has(descriptor.id)) return false;
+      if (
+        mode === "basic" &&
+        !BASIC_TOKENS.has(descriptor.id) &&
+        !descriptor.id.startsWith("pixel.dusk.")
+      )
+        return false;
       return (
         !normalized ||
         descriptor.id.toLocaleLowerCase().includes(normalized) ||
@@ -299,7 +335,7 @@ export function AppearanceEditor({
         descriptor.category.toLocaleLowerCase().includes(normalized)
       );
     });
-  }, [mode, query, registry, scene]);
+  }, [mode, query, registry, scene, hasArt, framed, palette]);
 
   const sections = useMemo(() => {
     const grouped = new Map<string, ThemeTokenDescriptor[]>();
@@ -312,7 +348,7 @@ export function AppearanceEditor({
   }, [displayedTokens]);
 
   const previewTokens = useMemo(
-    () => ({ ...baseTokens, ...draftTokens }),
+    () => previewPalette({ ...baseTokens, ...draftTokens }),
     [baseTokens, draftTokens],
   );
   const contrast = contrastReport(previewTokens);
@@ -345,6 +381,8 @@ export function AppearanceEditor({
           disabled={!libraryReady || busy || !!editing}
           onClick={(e) => {
             opener.current = e.currentTarget;
+            setImportSource("");
+            setError(null);
             setImportOpen(true);
           }}
         >
@@ -357,7 +395,7 @@ export function AppearanceEditor({
           {tr("Add a music folder to manage themes.")}
         </p>
       )}
-      {(error ?? theme.error) && (
+      {!importOpen && (error ?? theme.error) && (
         <p className="inline-error" role="alert">
           {error ?? theme.error}
         </p>
@@ -410,7 +448,12 @@ export function AppearanceEditor({
                 }
                 style={previewStyle(colors)}
               >
-                {colors && <ScenePreview tokens={colors} />}
+                {colors && (
+                  <ScenePreview
+                    tokens={colors}
+                    art={previews[item.id]?.pixelArt}
+                  />
+                )}
                 <span className="theme-preview-surface">
                   <span className="theme-preview-accent" />
                   <span className="theme-preview-lyric" data-state="past" />
@@ -526,7 +569,11 @@ export function AppearanceEditor({
           </div>
 
           <div className="theme-live" style={previewStyle(previewTokens)}>
-            <ScenePreview tokens={previewTokens} interactive>
+            <ScenePreview
+              tokens={previewTokens}
+              art={editing.pixelArt}
+              interactive
+            >
               <div className="theme-live-sample" aria-hidden="true">
                 <div>
                   <small>{tr("Now playing")}</small>
@@ -625,15 +672,20 @@ export function AppearanceEditor({
       )}
       {importOpen && (
         <JsonDialog
-          title={tr("Import Theme JSON")}
+          title={tr("Import Theme")}
+          error={error}
           value={importSource}
           busy={busy}
           primaryLabel={tr("Import")}
-          onChange={setImportSource}
+          onChange={(value) => {
+            setError(null);
+            setImportSource(value);
+          }}
           replace={importReplace}
           onReplace={setImportReplace}
           onCancel={() => {
             setImportOpen(false);
+            setError(null);
             setImportReplace(false);
           }}
           onPrimary={() => void importJson()}
@@ -792,16 +844,19 @@ function ThemeTokenControl({
               }}
             />
           </>
-        ) : descriptor.id === "effects.scene" ||
+        ) : descriptor.id === "effects.pixelPalette" ||
+          descriptor.id === "effects.scene" ||
           descriptor.id === "effects.corner" ? (
           <select
             id={id}
             value={String(value)}
             onChange={(event) => onChange(event.target.value)}
           >
-            {(descriptor.id === "effects.scene"
-              ? ["none", "ink"]
-              : ["left", "right"]
+            {(descriptor.id === "effects.pixelPalette"
+              ? ["none", "night", "dusk"]
+              : descriptor.id === "effects.scene"
+                ? ["none", "ink"]
+                : ["left", "right"]
             ).map((key) => (
               <option key={key} value={key}>
                 {tr(key[0].toUpperCase() + key.slice(1))}
@@ -892,6 +947,7 @@ function NameDialog({
 
 function JsonDialog({
   title,
+  error,
   value,
   busy,
   primaryLabel,
@@ -902,6 +958,7 @@ function JsonDialog({
   onPrimary,
 }: {
   title: string;
+  error: string | null;
   value: string;
   busy: boolean;
   primaryLabel: string;
@@ -911,33 +968,78 @@ function JsonDialog({
   onCancel: () => void;
   onPrimary: () => void;
 }) {
+  const [reading, setReading] = useState(false);
+  const [problem, setProblem] = useState(false);
+  const [filename, setFilename] = useState("");
+  async function load(file: File) {
+    setReading(true);
+    setProblem(false);
+    setFilename("");
+    onChange("");
+    try {
+      onChange(await readThemeFile(file));
+      setFilename(file.name);
+    } catch {
+      setProblem(true);
+    } finally {
+      setReading(false);
+    }
+  }
   return (
     <Dialog
       className="small-dialog json-dialog"
       ariaLabel={title}
-      dismissible={!busy}
+      dismissible={!busy && !reading}
       onClose={onCancel}
     >
       <h2>{title}</h2>
       <div className="dialog-fields">
         <label className="file-input-action">
-          <FileUp aria-hidden="true" size={16} /> {tr("Choose JSON file")}
+          <FileUp aria-hidden="true" size={16} /> {tr("Choose theme file")}
           <input
             type="file"
-            accept="application/json,.json"
+            accept=".basis-theme,application/json,.json"
+            disabled={busy || reading}
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) void file.text().then(onChange);
+              event.target.value = "";
+              if (file) void load(file);
             }}
           />
         </label>
-        <textarea
-          autoFocus
-          aria-label={title}
-          spellCheck={false}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        />
+        {(error || problem) && (
+          <p role="alert" className="inline-error">
+            {error ||
+              tr(
+                "Could not read this theme. Choose a supported .basis-theme or JSON file.",
+              )}
+          </p>
+        )}
+        {filename ? (
+          <div className="theme-file-selection">
+            <strong role="status">{filename}</strong>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setFilename("")}
+            >
+              {tr("Edit JSON")}
+            </button>
+          </div>
+        ) : (
+          <textarea
+            autoFocus
+            disabled={busy || reading}
+            aria-label={tr("Theme JSON")}
+            placeholder={tr("Paste theme JSON")}
+            spellCheck={false}
+            value={value}
+            onChange={(event) => {
+              setProblem(false);
+              onChange(event.target.value);
+            }}
+          />
+        )}
         <Checkbox
           className="import-replace-option"
           checked={replace}
@@ -947,13 +1049,13 @@ function JsonDialog({
         </Checkbox>
       </div>
       <DialogActions>
-        <button type="button" onClick={onCancel}>
+        <button type="button" disabled={reading || busy} onClick={onCancel}>
           {tr("Cancel")}
         </button>
         <button
           type="button"
           className="primary-action"
-          disabled={busy || !value.trim()}
+          disabled={busy || reading || !value.trim()}
           onClick={onPrimary}
         >
           {primaryLabel}
@@ -970,15 +1072,26 @@ function ExportDialog({
   exported: { name: string; source: string };
   onClose: () => void;
 }) {
-  function download() {
-    const url = URL.createObjectURL(
-      new Blob([exported.source], { type: "application/json" }),
-    );
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${safeFilename(exported.name)}.basis-theme.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+  const [failure, setFailure] = useState(false);
+  async function download(asPackage: boolean) {
+    try {
+      setFailure(false);
+      const blob = asPackage
+        ? new Blob([new Uint8Array(await packTheme(exported.source))], {
+            type: "application/octet-stream",
+          })
+        : new Blob([exported.source], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download =
+        safeFilename(exported.name) +
+        (asPackage ? ".basis-theme" : ".basis-theme.json");
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setFailure(true);
+    }
   }
   return (
     <Dialog
@@ -1002,8 +1115,18 @@ function ExportDialog({
         >
           <Copy aria-hidden="true" size={15} /> {tr("Copy")}
         </button>
-        <button type="button" className="primary-action" onClick={download}>
+        {failure && (
+          <span role="alert">{tr("Could not export this theme.")}</span>
+        )}
+        <button type="button" onClick={() => void download(false)}>
           <Download aria-hidden="true" size={15} /> {tr("Download JSON")}
+        </button>
+        <button
+          type="button"
+          className="primary-action"
+          onClick={() => void download(true)}
+        >
+          <Download aria-hidden="true" size={15} /> {tr("Download package")}
         </button>
         <button type="button" onClick={onClose}>
           {tr("Close")}

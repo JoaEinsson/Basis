@@ -53,6 +53,7 @@ pub fn editable_theme(root: &Path, id: &str) -> Result<EditableTheme, String> {
         })
         .collect();
     Ok(EditableTheme {
+        pixel_art: document.pixel_art,
         id: document.id.clone(),
         name: document.name,
         appearance: document.appearance,
@@ -120,9 +121,23 @@ pub fn resolve_theme(
             }
         }
     }
+    if selected.pixel_art.is_some() && token_text(&tokens, "effects.pixelPalette") == Some("dusk") {
+        for (role, source) in [
+            ("color.background.canvas", "pixel.dusk.canvas"),
+            ("color.background.surface", "pixel.dusk.surface"),
+            ("color.background.menu", "pixel.dusk.menu"),
+            ("color.background.player", "pixel.dusk.player"),
+            ("color.accent.primary", "pixel.dusk.accent"),
+            ("color.player.progress", "pixel.dusk.progress"),
+            ("color.text.secondary", "pixel.dusk.secondary"),
+        ] {
+            tokens.insert(role.into(), tokens[source].clone());
+        }
+    }
     apply_contrast_policy(&mut tokens, &mut warnings);
 
     Ok(ResolvedTheme {
+        pixel_art: selected.pixel_art,
         id: selected.id,
         name: selected.name,
         appearance: selected.appearance,
@@ -185,6 +200,9 @@ pub fn import_theme(root: &Path, json: &str, replace: bool) -> Result<ThemeSumma
         document.id = Uuid::new_v4().to_string();
     }
     validate_theme(&document, false)?;
+    if let Some(art) = &document.pixel_art {
+        super::pixel::check_pixels(art)?;
+    }
     write_custom_theme(root, &document)?;
     Ok(theme_summary(&document))
 }
@@ -327,6 +345,15 @@ pub fn validate_theme(document: &ThemeDocument, allow_builtin: bool) -> Result<(
     }
     for (id, value) in &document.tokens {
         validate_and_canonicalize(id, value)?;
+    }
+    if let Some(art) = &document.pixel_art {
+        super::pixel::validate(art)?;
+    } else if document
+        .tokens
+        .get("effects.pixelPalette")
+        .is_some_and(|v| v != "none")
+    {
+        return Err("Pixel palettes require local artwork".into());
     }
     validate_untrusted_json(&document.extra)?;
     validate_untrusted_json(&document.behavior.extra)?;
@@ -717,6 +744,64 @@ mod tests {
         ensure_layout(&root).unwrap();
         ensure_workspace(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn pixel_themes_survive_edit_duplicate_and_export() {
+        let root = root();
+        let mut doc =
+            serde_json::from_str::<ThemeDocument>(&export_theme(&root, NOCTURNE_ID).unwrap())
+                .unwrap();
+        doc.tokens
+            .insert("effects.pixelPalette".into(), serde_json::json!("night"));
+        assert!(validate_theme(&doc, false).is_err());
+        doc.pixel_art = Some(super::super::pixel::tests::sample());
+        let theme = import_theme(&root, &serde_json::to_string(&doc).unwrap(), false).unwrap();
+        let mut edit = editable_theme(&root, &theme.id).unwrap();
+        assert_eq!(edit.pixel_art, doc.pixel_art);
+        edit.tokens.insert(
+            "effects.pixelPalette".into(),
+            ThemeTokenValue::Text("dusk".into()),
+        );
+        save_theme_edits(&root, &theme.id, "Twilight", edit.tokens).unwrap();
+        let copy = duplicate_theme(&root, &theme.id, "Second").unwrap();
+        let resolved = resolve_theme(&root, &copy.id, None).unwrap();
+        assert_eq!(
+            resolved.tokens["color.accent.primary"],
+            resolved.tokens["pixel.dusk.accent"]
+        );
+        assert_eq!(resolved.pixel_art, doc.pixel_art);
+        let exported: ThemeDocument =
+            serde_json::from_str(&export_theme(&root, &copy.id).unwrap()).unwrap();
+        assert_eq!(exported.tokens["effects.pixelPalette"], "dusk");
+        assert_eq!(exported.pixel_art, doc.pixel_art);
+        assert_eq!(built_in_themes().unwrap().len(), 4);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "Set BASIS_THEME_SAMPLE to a local unpacked theme to exercise the portable import path"]
+    fn import_external_theme_sample() {
+        let root = root();
+        let source = fs::read_to_string(std::env::var_os("BASIS_THEME_SAMPLE").unwrap()).unwrap();
+        let original: ThemeDocument = serde_json::from_str(&source).unwrap();
+        let schema =
+            serde_json::from_str(include_str!("../../../schemas/basis-theme.schema.v1.json"))
+                .unwrap();
+        let validator = jsonschema::JSONSchema::compile(&schema).unwrap();
+        assert!(validator.is_valid(&serde_json::from_str(&source).unwrap()));
+        let theme = import_theme(&root, &source, false).unwrap();
+        set_theme_selection(&root, theme.appearance, &theme.id, false).unwrap();
+        let resolved = resolve_theme(&root, &theme.id, None).unwrap();
+        assert_eq!(resolved.pixel_art, original.pixel_art);
+        let copy = duplicate_theme(&root, &theme.id, "Copy").unwrap();
+        let exported = export_theme(&root, &copy.id).unwrap();
+        let second = import_theme(&root, &exported, false).unwrap();
+        assert_eq!(
+            resolve_theme(&root, &second.id, None).unwrap().pixel_art,
+            original.pixel_art
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

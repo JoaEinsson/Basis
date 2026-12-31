@@ -192,8 +192,8 @@ export const commands = {
 	smartPlaylistIds: (id: string) => typedError<string[], string>(__TAURI_INVOKE("smart_playlist_ids", { id })),
 	favoriteSet: (trackId: string, value: boolean) => typedError<HistoryEvent, string>(__TAURI_INVOKE("favorite_set", { trackId, value })),
 	themesList: () => typedError<ThemeCatalog, string>(__TAURI_INVOKE("themes_list")),
-	themeGetEditable: (id: string) => typedError<EditableTheme, string>(__TAURI_INVOKE("theme_get_editable", { id })),
-	themeResolve: (id: string, artworkKey: string | null) => typedError<ResolvedTheme, string>(__TAURI_INVOKE("theme_resolve", { id, artworkKey })),
+	themeGetEditable: (id: string) => typedError<EditableTheme_Serialize, string>(__TAURI_INVOKE("theme_get_editable", { id })),
+	themeResolve: (id: string, artworkKey: string | null) => typedError<ResolvedTheme_Serialize, string>(__TAURI_INVOKE("theme_resolve", { id, artworkKey })),
 	themeDuplicate: (sourceId: string, name: string) => typedError<ThemeSummary, string>(__TAURI_INVOKE("theme_duplicate", { sourceId, name })),
 	themeSaveEdits: (id: string, name: string, tokens: { [key in string]: ThemeTokenValue }) => typedError<ThemeSummary, string>(__TAURI_INVOKE("theme_save_edits", { id, name, tokens })),
 	themeImport: (json: string, replace: boolean) => typedError<ThemeSummary, string>(__TAURI_INVOKE("theme_import", { json, replace })),
@@ -406,13 +406,26 @@ export type Discovery_Serialize = {
 
 export type DisplayAction = "open" | "close" | "lock" | "unlock" | "status";
 
-export type EditableTheme = {
+export type EditableTheme = EditableTheme_Serialize | EditableTheme_Deserialize;
+
+export type EditableTheme_Deserialize = {
 	id: string,
 	name: string,
 	appearance: ThemeAppearance,
 	basedOn: string | null,
 	builtIn: boolean,
 	tokens: { [key in string]: ThemeTokenValue },
+	pixelArt?: { [key in string]: string } | null,
+};
+
+export type EditableTheme_Serialize = {
+	id: string,
+	name: string,
+	appearance: ThemeAppearance,
+	basedOn: string | null,
+	builtIn: boolean,
+	tokens: { [key in string]: ThemeTokenValue },
+	pixelArt?: { [key in string]: string } | null,
 };
 
 export type EditedTrack = {
@@ -1155,11 +1168,23 @@ export type ResolvedPlaylist_Serialize = {
 	page_only: boolean,
 };
 
-export type ResolvedTheme = {
+export type ResolvedTheme = ResolvedTheme_Serialize | ResolvedTheme_Deserialize;
+
+export type ResolvedTheme_Deserialize = {
 	id: string,
 	name: string,
 	appearance: ThemeAppearance,
 	tokens: { [key in string]: ThemeTokenValue },
+	pixelArt?: { [key in string]: string } | null,
+	warnings: string[],
+};
+
+export type ResolvedTheme_Serialize = {
+	id: string,
+	name: string,
+	appearance: ThemeAppearance,
+	tokens: { [key in string]: ThemeTokenValue },
+	pixelArt?: { [key in string]: string } | null,
 	warnings: string[],
 };
 
